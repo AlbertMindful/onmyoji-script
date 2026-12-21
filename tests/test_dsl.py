@@ -279,7 +279,7 @@ def test_dsl_keyword_condition_and_unknown_argument_error() -> None:
     interp.execute("explore.run_when(condition=not tickets_full)")
     assert calls == ["explore"]
 
-    with pytest.raises(ScriptRuntimeError):
+    with pytest.raises(ScriptSyntaxError):
         interp.execute("explore.run(nonexistent_param=1)")
 
 
@@ -540,4 +540,57 @@ log(f"{elapsed_minutes:.0f}m|{stamina_per_hour:.0f}/h")
     assert "run_while" in [it.label for it in items]
     _, top_items = get_completions(snippet + "\nmy_h", 4, 4)
     assert any(it.label == "my_helper" for it in top_items)
+
+
+def test_dsl_static_validation_catches_missing_and_invalid_arguments() -> None:
+    # 1. 自定义 def 函数缺少必填参数 / 多传参数 / 未知关键字 / 重复传参
+    with pytest.raises(ScriptSyntaxError, match="missing required argument.*'b'"):
+        validate_script("def run_step(a, b, c=1):\n    return a + b + c\nrun_step(1)")
+    with pytest.raises(ScriptSyntaxError, match="takes at most 2"):
+        validate_script("def f(a, b=1):\n    return a\nf(1, 2, 3)")
+    with pytest.raises(ScriptSyntaxError, match="unexpected keyword argument"):
+        validate_script("def f(a):\n    return a\nf(1, bad=2)")
+    with pytest.raises(ScriptSyntaxError, match="multiple values"):
+        validate_script("def f(a):\n    return a\nf(1, a=2)")
+
+    # 2. equip_souls 缺少必填 team 参数或空字符串
+    for bad_code in (
+        "equip_souls.run()",
+        "equip_souls.use()",
+        "equip_souls.ensure()",
+        "equip_souls.run_when(has_tickets)",
+        "equip_souls.use('')",
+        "p = equip_souls.preset(group='御魂')\np.ensure()",
+    ):
+        with pytest.raises(ScriptSyntaxError):
+            validate_script(bad_code)
+
+    # preset 已绑定 team 时允许无参调用
+    validate_script("p = equip_souls.preset(group='御魂', team='魂土')\np.ensure()")
+
+    # 3. 内置函数缺少必填参数或多余参数
+    for bad_code in (
+        "range()",
+        "len()",
+        "abs()",
+        "min()",
+        "round()",
+        "enumerate()",
+        "sorted()",
+        "return_courtyard(1)",
+        "wait(1, 2)",
+        "explore.fly()",
+        "farm_cycle(unknown_opt=1)",
+    ):
+        with pytest.raises(ScriptSyntaxError):
+            validate_script(bad_code)
+
+    # 4. 合法调用（含默认参数、关键字参数与前向调用）通过静态检查
+    validate_script(
+        "def outer():\n"
+        "    return inner(1, b=2)\n"
+        "def inner(a, b, c=3):\n"
+        "    return a + b + c\n"
+        "outer()\n"
+    )
 
