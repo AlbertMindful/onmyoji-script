@@ -175,6 +175,7 @@ class SceneElement(enum.Enum):
     BTN_CHALLENGE = enum.auto()
     BTN_SOUL_SHIKIGAMI_MINI = enum.auto()
     BTN_SOUL_TEAM_PRESET = enum.auto()
+    ICON_SOUL_TEAM_UNLOCKED = enum.auto()
     OCR_SOUL_STORAGE = enum.auto()
     OCR_SOUL_TICKET = enum.auto()
     OCR_SOUL_OROCHI_CARD = enum.auto()

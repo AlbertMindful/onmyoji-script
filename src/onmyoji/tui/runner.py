@@ -30,6 +30,11 @@ from onmyoji.tasks import (
     RealmRaidConfig,
     RealmRaidRunner,
     RealmRaidStats,
+    SoulDungeon,
+    SoulZoneConfig,
+    SoulZoneRunner,
+    SoulZoneStats,
+    normalize_soul_dungeon,
 )
 from onmyoji.types.scene import Scene
 from onmyoji.types.types import Point
@@ -77,6 +82,10 @@ _STOP_REASON_LABELS: dict[str, str] = {
     "team_not_found": "未找到阵容",
     "invalid_config": "未填阵容名",
     "failed_to_open_preset": "未打开预设",
+    "insufficient_tickets": "卷轴不足",
+    "storage_full": "御魂满仓",
+    "stage_not_found": "未找到层数",
+    "failed_to_enter_detail": "进详情失败",
     "user_stopped": "手动停止",
     "completed": "已完成",
 }
@@ -122,6 +131,7 @@ def format_stamina_eta(stamina_consumed: int, elapsed_seconds: float) -> str:
 class TaskType(enum.Enum):
     EXPLORATION = "exploration"
     REALM_RAID = "realm_raid"
+    SOUL_ZONE = "soul_zone"
     EQUIP_SOULS = "equip_souls"
     CUSTOM_SCRIPT = "custom_script"
 
@@ -131,6 +141,8 @@ class TaskType(enum.Enum):
             return "探索"
         if self is TaskType.REALM_RAID:
             return "结界突破"
+        if self is TaskType.SOUL_ZONE:
+            return "御魂副本"
         if self is TaskType.EQUIP_SOULS:
             return "装备御魂"
         return "自定义脚本"
@@ -181,6 +193,7 @@ class QueuedTask:
     config: Union[
         ExplorationConfig,
         RealmRaidConfig,
+        SoulZoneConfig,
         EquipSoulsConfig,
         CustomScriptConfig,
     ]
@@ -194,6 +207,20 @@ class QueuedTask:
         if isinstance(self.config, CustomScriptConfig):
             lines = [ln.strip() for ln in self.config.code.splitlines() if ln.strip() and not ln.strip().startswith("#")]
             return f"{self.config.name} ({len(lines)}行脚本)"
+        if isinstance(self.config, SoulZoneConfig):
+            cfg = self.config
+            parts = [f"{cfg.dungeon.label}·{cfg.resolved_stage}"]
+            parts.append(f"{cfg.max_battles}场" if cfg.max_battles > 0 else "无限场")
+            if cfg.max_stamina_consume:
+                parts.append(f"体力≤{cfg.max_stamina_consume}")
+            if cfg.stop_on_storage_full and cfg.dungeon in (
+                SoulDungeon.OROCHI,
+                SoulDungeon.HIMIKO,
+            ):
+                parts.append("满仓停")
+            if not cfg.ensure_team_locked:
+                parts.append("不锁阵容")
+            return " · ".join(parts)
         if isinstance(self.config, EquipSoulsConfig):
             cfg = self.config
             target = (
@@ -434,6 +461,8 @@ class QueueExecutor:
             Scene.EXPLORATION_CHAPTER,
             Scene.EXPLORATION_STAGE,
             Scene.REALM_RAID,
+            Scene.SOUL_ZONE,
+            Scene.SOUL_ZONE_DETAIL,
         }
     )
     _SAFE_MAIL_SCENES = frozenset(
@@ -442,6 +471,8 @@ class QueueExecutor:
             Scene.EXPLORATION_MAP,
             Scene.EXPLORATION_CHAPTER,
             Scene.EXPLORATION_STAGE,
+            Scene.SOUL_ZONE,
+            Scene.SOUL_ZONE_DETAIL,
         }
     )
 
@@ -454,6 +485,7 @@ class QueueExecutor:
         on_task_update: Optional[Callable[[int, QueuedTask], None]] = None,
         explore_runner_factory=ExplorationRunner,
         realm_runner_factory=RealmRaidRunner,
+        soul_zone_runner_factory=SoulZoneRunner,
         equip_souls_runner_factory=EquipSoulsRunner,
         return_to_courtyard_on_finish: bool = False,
         human_guard: Optional[HumanBehaviorGuard] = None,
@@ -465,6 +497,7 @@ class QueueExecutor:
         self._on_task_update = on_task_update
         self._explore_factory = explore_runner_factory
         self._realm_factory = realm_runner_factory
+        self._soul_zone_factory = soul_zone_runner_factory
         self._equip_souls_factory = equip_souls_runner_factory
         self._return_to_courtyard = return_to_courtyard_on_finish
         self._human_guard = human_guard if human_guard is not None else HumanBehaviorGuard()
@@ -526,6 +559,12 @@ class QueueExecutor:
                     snapshot.realm_tickets = (
                         f"{stats.last_tickets[0]}/{stats.last_tickets[1]}"
                     )
+            elif isinstance(stats, SoulZoneStats):
+                snapshot.total_battles = base_battles + stats.battles_completed
+                snapshot.total_losses = base_losses + stats.battles_lost
+                snapshot.stamina_consumed = base_stamina + stats.stamina_consumed
+                if stats.last_stamina is not None:
+                    snapshot.current_stamina = stats.last_stamina
 
         def _on_live_scene(scene: Scene, screen: Any = None) -> None:
             nonlocal last_scene, last_screen
@@ -695,6 +734,45 @@ class QueueExecutor:
                         f"胜{rstats.battles_won}/负{rstats.battles_lost}/"
                         f"刷新{rstats.refreshes}"
                     )
+                elif task.task_type is TaskType.SOUL_ZONE:
+                    assert isinstance(task.config, SoulZoneConfig)
+                    if scene not in (Scene.SOUL_ZONE, Scene.SOUL_ZONE_DETAIL):
+                        _navigate_with_control(
+                            bot, Scene.SOUL_ZONE, self.controller
+                        )
+                    snapshot.progress_text = f"御魂中：{task.config_summary()}"
+                    self._emit_snapshot(snapshot)
+
+                    runner = self._soul_zone_factory(
+                        bot,
+                        task.config,
+                        sleep_fn=_live_sleep,
+                    )
+                    active_runner = runner
+                    try:
+                        sstats: SoulZoneStats = runner.run()
+                    finally:
+                        active_runner = None
+
+                    base_battles += sstats.battles_completed
+                    base_losses += sstats.battles_lost
+                    base_stamina += sstats.stamina_consumed
+                    snapshot.total_battles = base_battles
+                    snapshot.total_losses = base_losses
+                    snapshot.stamina_consumed = base_stamina
+                    if sstats.last_stamina is not None:
+                        snapshot.current_stamina = sstats.last_stamina
+                    snapshot.current_scene = format_scene_name(sstats.stopped_scene)
+                    raw_reason = (
+                        sstats.stop_reason.value if sstats.stop_reason else "completed"
+                    )
+                    snapshot.last_stop_reason = format_stop_reason(raw_reason)
+                    if sstats.dungeon is SoulDungeon.SOUGENBI:
+                        task.result_summary = f"{sstats.battles_completed}战"
+                    else:
+                        task.result_summary = (
+                            f"{sstats.battles_completed}战/体力-{sstats.stamina_consumed}"
+                        )
                 elif task.task_type is TaskType.EQUIP_SOULS:
                     assert isinstance(task.config, EquipSoulsConfig)
                     snapshot.progress_text = f"装备御魂：{task.config_summary()}"
@@ -856,6 +934,50 @@ class QueueExecutor:
                         self._emit_snapshot(snapshot)
                         return estats_local
 
+                    def _script_run_soul_zone(
+                        soul_cfg: SoulZoneConfig,
+                    ) -> SoulZoneStats:
+                        nonlocal active_runner, base_battles, base_losses, base_stamina
+                        cur_scene, _ = bot.detect_current_scene()
+                        if cur_scene == Scene.TITLE_SCREEN:
+                            _navigate_with_control(
+                                bot, Scene.COURTYARD, self.controller
+                            )
+                            cur_scene = Scene.COURTYARD
+                        if cur_scene not in (Scene.SOUL_ZONE, Scene.SOUL_ZONE_DETAIL):
+                            _navigate_with_control(
+                                bot, Scene.SOUL_ZONE, self.controller
+                            )
+                        snapshot.progress_text = (
+                            f"[{task.config.name}] 御魂({soul_cfg.dungeon.label}·{soul_cfg.resolved_stage})"
+                        )
+                        self._emit_snapshot(snapshot)
+                        runner = self._soul_zone_factory(
+                            bot, soul_cfg, sleep_fn=_live_sleep
+                        )
+                        active_runner = runner
+                        try:
+                            sstats_local: SoulZoneStats = runner.run()
+                        finally:
+                            active_runner = None
+                        base_battles += sstats_local.battles_completed
+                        base_losses += sstats_local.battles_lost
+                        base_stamina += sstats_local.stamina_consumed
+                        snapshot.total_battles = base_battles
+                        snapshot.total_losses = base_losses
+                        snapshot.stamina_consumed = base_stamina
+                        if sstats_local.last_stamina is not None:
+                            snapshot.current_stamina = sstats_local.last_stamina
+                        snapshot.current_scene = format_scene_name(
+                            sstats_local.stopped_scene
+                        )
+                        if sstats_local.stop_reason is not None:
+                            snapshot.last_stop_reason = format_stop_reason(
+                                sstats_local.stop_reason.value
+                            )
+                        self._emit_snapshot(snapshot)
+                        return sstats_local
+
                     def _script_return_courtyard() -> None:
                         _navigate_with_control(
                             bot, Scene.COURTYARD, self.controller
@@ -864,6 +986,7 @@ class QueueExecutor:
                     interp = ScriptInterpreter(
                         run_exploration=_script_run_explore,
                         run_realm_raid=_script_run_realm,
+                        run_soul_zone=_script_run_soul_zone,
                         run_equip_souls=_script_run_equip_souls,
                         return_courtyard=_script_return_courtyard,
                         sleep_fn=_live_sleep,
@@ -1016,4 +1139,36 @@ def build_default_equip_souls_config(
         max_team_scrolls=max_team_scrolls,
         action_retries=action_retries,
         scene_wait_timeout=scene_wait_timeout,
+    )
+
+
+def build_default_soul_zone_config(
+    *,
+    dungeon: Union[SoulDungeon, str] = SoulDungeon.OROCHI,
+    stage: str = "",
+    max_battles: int = 20,
+    max_stamina_consume: Optional[int] = None,
+    min_stamina: int = 12,
+    stop_on_storage_full: bool = True,
+    ensure_team_locked: bool = True,
+    ensure_auto_battle: bool = True,
+    max_stage_scrolls: int = 5,
+    action_retries: int = 4,
+    scene_wait_timeout: float = 25.0,
+) -> SoulZoneConfig:
+    """构造 TUI 御魂副本任务配置。"""
+    parsed_dungeon = normalize_soul_dungeon(dungeon)
+    resolved_stage = stage.strip() or parsed_dungeon.default_stage
+    return SoulZoneConfig(
+        dungeon=parsed_dungeon,
+        stage=resolved_stage,
+        max_battles=max(0, max_battles),
+        max_stamina_consume=max_stamina_consume,
+        min_stamina=max(0, min_stamina),
+        stop_on_storage_full=stop_on_storage_full,
+        ensure_team_locked=ensure_team_locked,
+        ensure_auto_battle=ensure_auto_battle,
+        max_stage_scrolls=max(0, max_stage_scrolls),
+        action_retries=max(1, action_retries),
+        scene_wait_timeout=max(1.0, scene_wait_timeout),
     )

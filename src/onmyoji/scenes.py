@@ -142,9 +142,11 @@ class SoulZone:
 
     LABEL_SOUL_ZONE = Template(AssetsPath.LABEL_SOUL_ZONE, roi=(Point(120, 0), Point(345, 130)))
     BTN_TEAM_UP = Template(AssetsPath.BTN_SOUL_TEAM_UP)
-    BTN_CHALLENGE = Template(AssetsPath.BTN_CHALLENGE, roi=(Point(1365, 685), Point(1600, 860)))
+    # 业原火无「组队」按钮，挑战按钮左移至 x≈1314，故 ROI 向左覆盖至 x=1260
+    BTN_CHALLENGE = Template(AssetsPath.BTN_CHALLENGE, roi=(Point(1260, 685), Point(1600, 860)))
     BTN_SHIKIGAMI_MINI = Template(AssetsPath.BTN_SOUL_SHIKIGAMI_MINI)
     BTN_TEAM_PRESET = Template(AssetsPath.BTN_SOUL_TEAM_PRESET)
+    ICON_TEAM_UNLOCKED = Template(AssetsPath.ICON_SOUL_TEAM_UNLOCKED, roi=(Point(820, 770), Point(960, 895)))
     BTN_ONMYOJI_MINI = Template(AssetsPath.BTN_ONMYOJI_MINI)
     OCR_STORAGE = OcrTemplate(roi=(Point(628, 17), Point(801, 62)))
     OCR_TICKET = OcrTemplate(roi=(Point(915, 20), Point(1025, 78)))

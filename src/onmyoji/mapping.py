@@ -313,6 +313,7 @@ TEMPLATES: dict[SceneElement, Template | Sequence[np.ndarray] | OcrTemplate] = {
     SceneElement.BTN_CHALLENGE: SoulZone.BTN_CHALLENGE,
     SceneElement.BTN_SOUL_SHIKIGAMI_MINI: SoulZone.BTN_SHIKIGAMI_MINI,
     SceneElement.BTN_SOUL_TEAM_PRESET: SoulZone.BTN_TEAM_PRESET,
+    SceneElement.ICON_SOUL_TEAM_UNLOCKED: SoulZone.ICON_TEAM_UNLOCKED,
     SceneElement.OCR_SOUL_STORAGE: SoulZone.OCR_STORAGE,
     SceneElement.OCR_SOUL_TICKET: SoulZone.OCR_TICKET,
     SceneElement.OCR_SOUL_OROCHI_CARD: SoulZone.OCR_OROCHI_CARD,

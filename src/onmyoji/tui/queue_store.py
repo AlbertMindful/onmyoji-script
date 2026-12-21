@@ -12,6 +12,8 @@ from onmyoji.tasks import (
     ExplorationConfig,
     MonsterBuff,
     RealmRaidConfig,
+    SoulDungeon,
+    SoulZoneConfig,
 )
 from onmyoji.tui.runner import ConfigMode, CustomScriptConfig, QueuedTask, TaskType
 from onmyoji.types.types import Point
@@ -35,6 +37,20 @@ def _serialize_queued_task(task: QueuedTask) -> dict[str, Any]:
             "return_after_equip": cfg.return_after_equip,
             "max_group_scrolls": cfg.max_group_scrolls,
             "max_team_scrolls": cfg.max_team_scrolls,
+            "action_retries": cfg.action_retries,
+            "scene_wait_timeout": cfg.scene_wait_timeout,
+        }
+    elif isinstance(task.config, SoulZoneConfig):
+        cfg = task.config
+        cfg_data = {
+            "dungeon": cfg.dungeon.value,
+            "stage": cfg.stage,
+            "max_battles": cfg.max_battles,
+            "max_stamina_consume": cfg.max_stamina_consume,
+            "min_stamina": cfg.min_stamina,
+            "stop_on_storage_full": cfg.stop_on_storage_full,
+            "ensure_team_locked": cfg.ensure_team_locked,
+            "ensure_auto_battle": cfg.ensure_auto_battle,
             "action_retries": cfg.action_retries,
             "scene_wait_timeout": cfg.scene_wait_timeout,
         }
@@ -129,6 +145,29 @@ def _deserialize_queued_task(
             return QueuedTask(
                 task_type=TaskType.EQUIP_SOULS,
                 config=ecfg,
+                config_mode=mode,
+            )
+
+        if task_type is TaskType.SOUL_ZONE:
+            dungeon = SoulDungeon(str(cfg_data.get("dungeon", SoulDungeon.OROCHI.value)))
+            max_stamina_raw = cfg_data.get("max_stamina_consume")
+            scfg = SoulZoneConfig(
+                dungeon=dungeon,
+                stage=str(cfg_data.get("stage", dungeon.default_stage)).strip() or dungeon.default_stage,
+                max_battles=max(0, int(cfg_data.get("max_battles", 20))),
+                max_stamina_consume=(
+                    int(max_stamina_raw) if max_stamina_raw is not None else None
+                ),
+                min_stamina=max(0, int(cfg_data.get("min_stamina", 12))),
+                stop_on_storage_full=bool(cfg_data.get("stop_on_storage_full", True)),
+                ensure_team_locked=bool(cfg_data.get("ensure_team_locked", True)),
+                ensure_auto_battle=bool(cfg_data.get("ensure_auto_battle", True)),
+                action_retries=max(1, int(cfg_data.get("action_retries", 4))),
+                scene_wait_timeout=float(cfg_data.get("scene_wait_timeout", 25.0)),
+            )
+            return QueuedTask(
+                task_type=TaskType.SOUL_ZONE,
+                config=scfg,
                 config_mode=mode,
             )
 

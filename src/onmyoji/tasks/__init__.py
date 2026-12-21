@@ -33,6 +33,20 @@ from .realm_raid import (
     RealmTarget,
     scan_realm_targets,
 )
+from .soul_zone import (
+    SoulDungeon,
+    SoulZoneConfig,
+    SoulZoneRunner,
+    SoulZoneStats,
+    SoulZoneStopReason,
+    detect_active_soul_dungeon,
+    normalize_soul_dungeon,
+    normalize_soul_stage,
+    parse_sougenbi_ticket_count,
+    parse_soul_storage,
+    scan_visible_soul_stages,
+    stamina_cost_for_stage,
+)
 
 __all__ = [
     "EquipSoulsConfig",
@@ -62,4 +76,16 @@ __all__ = [
     "RealmRaidStopReason",
     "RealmTarget",
     "scan_realm_targets",
+    "SoulDungeon",
+    "SoulZoneConfig",
+    "SoulZoneRunner",
+    "SoulZoneStats",
+    "SoulZoneStopReason",
+    "detect_active_soul_dungeon",
+    "normalize_soul_dungeon",
+    "normalize_soul_stage",
+    "parse_sougenbi_ticket_count",
+    "parse_soul_storage",
+    "scan_visible_soul_stages",
+    "stamina_cost_for_stage",
 ]

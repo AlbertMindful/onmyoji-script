@@ -85,6 +85,7 @@ class AssetsPath:
     BTN_CHALLENGE = ASSETS_DIR / "button_challenge.png"
     BTN_SOUL_SHIKIGAMI_MINI = ASSETS_DIR / "button_soul_shikigami_mini.png"
     BTN_SOUL_TEAM_PRESET = ASSETS_DIR / "button_soul_team_preset.png"
+    ICON_SOUL_TEAM_UNLOCKED = ASSETS_DIR / "icon_soul_team_unlocked.png"
     BTN_ZONE_PYTHON = ASSETS_DIR / "button_zone_python.png"
     CALENDER_SOUL = ASSETS_DIR / "calender_soul.png"
 

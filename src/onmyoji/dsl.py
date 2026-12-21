@@ -32,7 +32,11 @@ from onmyoji.tasks import (
     RealmRaidConfig,
     RealmRaidStats,
     RealmRaidStopReason,
+    SoulZoneConfig,
+    SoulZoneStats,
+    SoulZoneStopReason,
     StopReason,
+    normalize_soul_dungeon,
 )
 from onmyoji.types.types import Point
 
@@ -42,7 +46,7 @@ DEFAULT_SCRIPTS_FILE = Path("configs") / "custom_scripts.json"
 
 DEFAULT_SCRIPT_TEMPLATE = """\
 # Custom workflow — supports def/return, f-strings, task presets & farm_cycle()
-# Tasks:   explore / realm_raid / equip_souls (.run / .run_when / .run_until / .run_while / .preset)
+# Tasks:   explore / realm_raid / soul_zone / equip_souls (.run / .run_when / .run_until / .run_while / .preset)
 # High-level: farm_cycle(until, target_stamina=None, max_minutes=None, explore_team=None, raid_team=None, ...)
 # Helpers: return_courtyard(), wait(seconds=1.0), log(*args), stop(reason="")
 # State:   tickets, ticket_cap, tickets_full, tickets_empty, has_tickets,
@@ -264,6 +268,18 @@ _REALM_TERMINAL_REASONS = frozenset(
     }
 )
 
+_SOUL_ZONE_TERMINAL_REASONS = frozenset(
+    {
+        SoulZoneStopReason.INSUFFICIENT_STAMINA.value,
+        SoulZoneStopReason.STAMINA_CONSUMED_LIMIT.value,
+        SoulZoneStopReason.INSUFFICIENT_TICKETS.value,
+        SoulZoneStopReason.STORAGE_FULL.value,
+        SoulZoneStopReason.STAGE_NOT_FOUND.value,
+        SoulZoneStopReason.FAILED_TO_ENTER_DETAIL.value,
+        SoulZoneStopReason.UNSUPPORTED_SCENE.value,
+    }
+)
+
 _EXPLORE_OPTION_KEYS = frozenset(
     {
         "difficulty",
@@ -287,6 +303,20 @@ _REALM_OPTION_KEYS = frozenset(
         "refresh_on_fail",
         "auto_refresh",
         "min_tickets",
+    }
+)
+
+_SOUL_ZONE_OPTION_KEYS = frozenset(
+    {
+        "dungeon",
+        "stage",
+        "max_battles",
+        "max_stamina",
+        "min_stamina",
+        "stop_on_storage_full",
+        "lock_team",
+        "auto_battle",
+        "max_stage_scrolls",
     }
 )
 
@@ -625,6 +655,146 @@ class _RealmRaidTaskAPI:
         )
 
 
+class _SoulZoneTaskAPI:
+    """Script-facing `soul_zone` object with `.run()`, `.run_when()`, `.run_until()`, `.run_while()`, `.preset()`."""
+
+    def __init__(
+        self,
+        executor: Optional[Callable[[SoulZoneConfig], SoulZoneStats]],
+        state: ScriptState,
+        checkpoint_fn: Callable[[], None],
+        defaults: Optional[dict[str, Any]] = None,
+    ) -> None:
+        self._executor = executor
+        self._state = state
+        self._checkpoint = checkpoint_fn
+        self._defaults: dict[str, Any] = dict(defaults or {})
+
+    def preset(self, **overrides: Any) -> _SoulZoneTaskAPI:
+        """Create a reusable configured `soul_zone` preset with bound default options."""
+        _validate_option_keys(overrides, _SOUL_ZONE_OPTION_KEYS, "soul_zone.preset()")
+        merged = {**self._defaults, **overrides}
+        return _SoulZoneTaskAPI(
+            self._executor, self._state, self._checkpoint, defaults=merged
+        )
+
+    def _merge(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        _validate_option_keys(kwargs, _SOUL_ZONE_OPTION_KEYS, "soul_zone")
+        return {**self._defaults, **kwargs}
+
+    def _build_config(
+        self,
+        *,
+        dungeon: str = "orochi",
+        stage: str = "",
+        max_battles: int = 1,
+        max_stamina: Optional[int] = None,
+        min_stamina: int = 12,
+        stop_on_storage_full: bool = True,
+        lock_team: bool = True,
+        auto_battle: bool = True,
+        max_stage_scrolls: int = 5,
+    ) -> SoulZoneConfig:
+        try:
+            parsed_dungeon = normalize_soul_dungeon(dungeon)
+        except ValueError as exc:
+            raise ScriptRuntimeError(str(exc)) from exc
+        resolved_stage = str(stage or "").strip() or parsed_dungeon.default_stage
+        parsed_max_stamina = int(max_stamina) if max_stamina is not None else None
+        return SoulZoneConfig(
+            dungeon=parsed_dungeon,
+            stage=resolved_stage,
+            max_battles=max(0, int(max_battles)),
+            max_stamina_consume=parsed_max_stamina,
+            min_stamina=max(0, int(min_stamina)),
+            stop_on_storage_full=bool(stop_on_storage_full),
+            ensure_team_locked=bool(lock_team),
+            ensure_auto_battle=bool(auto_battle),
+            max_stage_scrolls=max(0, int(max_stage_scrolls)),
+        )
+
+    def run(self, **kwargs: Any) -> TaskRunResult:
+        self._checkpoint()
+        if self._executor is None:
+            raise ScriptRuntimeError("soul_zone is not configured in this runtime")
+        opts = self._merge(kwargs)
+        cfg = self._build_config(**opts)
+        stats = self._executor(cfg)
+        reason = stats.stop_reason.value if stats.stop_reason else "completed"
+        self._state.total_battles += stats.battles_completed
+        self._state.total_losses += stats.battles_lost
+        self._state.stamina_consumed += stats.stamina_consumed
+        self._state.last_stop_reason = reason
+        if stats.last_stamina is not None:
+            self._state.stamina = stats.last_stamina
+        if stats.stop_reason in (
+            SoulZoneStopReason.INSUFFICIENT_STAMINA,
+            SoulZoneStopReason.STAMINA_CONSUMED_LIMIT,
+        ):
+            self._state.out_of_stamina = True
+        return TaskRunResult(
+            ran=True,
+            battles=stats.battles_completed,
+            losses=stats.battles_lost,
+            stamina=stats.stamina_consumed,
+            stop_reason=reason,
+        )
+
+    def run_when(
+        self,
+        condition: Optional[Callable[[], bool]] = None,
+        **kwargs: Any,
+    ) -> TaskRunResult:
+        opts = self._merge(kwargs)
+        cond_fn = condition or (lambda: self._state.has_stamina)
+        if not bool(cond_fn()):
+            logger.info("[script] soul_zone.run_when condition is False, skipping")
+            return TaskRunResult(ran=False, stop_reason="condition_false")
+        return self.run(**opts)
+
+    def run_until(
+        self,
+        condition: Optional[Callable[[], bool]] = None,
+        *,
+        max_iterations: int = 200,
+        **kwargs: Any,
+    ) -> TaskRunResult:
+        opts = self._merge(kwargs)
+        cond_fn = condition or (lambda: not self._state.has_stamina)
+        total = TaskRunResult(ran=False)
+        for _ in range(max(1, int(max_iterations))):
+            self._checkpoint()
+            if bool(cond_fn()):
+                break
+            step = self.run(**opts)
+            total.ran = True
+            total.battles += step.battles
+            total.losses += step.losses
+            total.stamina += step.stamina
+            total.stop_reason = step.stop_reason
+            if bool(cond_fn()):
+                break
+            if step.stop_reason in _SOUL_ZONE_TERMINAL_REASONS:
+                break
+            if step.battles == 0:
+                break
+        return total
+
+    def run_while(
+        self,
+        condition: Optional[Callable[[], bool]] = None,
+        *,
+        max_iterations: int = 200,
+        **kwargs: Any,
+    ) -> TaskRunResult:
+        cond_fn = condition or (lambda: self._state.has_stamina)
+        return self.run_until(
+            lambda: not bool(cond_fn()),
+            max_iterations=max_iterations,
+            **kwargs,
+        )
+
+
 class _EquipSoulsTaskAPI:
     """Script-facing `equip_souls` object with `.run()`, `.use()`, `.ensure()`, `.run_when()`, `.preset()`."""
 
@@ -940,8 +1110,13 @@ def _check_task_method_call(
     callee = f"{display_obj}.{method}()"
     n_pos = len(call.args)
 
-    if task_type in ("explore", "realm_raid"):
-        opt_keys = _EXPLORE_OPTION_KEYS if task_type == "explore" else _REALM_OPTION_KEYS
+    if task_type in ("explore", "realm_raid", "soul_zone"):
+        if task_type == "explore":
+            opt_keys = _EXPLORE_OPTION_KEYS
+        elif task_type == "realm_raid":
+            opt_keys = _REALM_OPTION_KEYS
+        else:
+            opt_keys = _SOUL_ZONE_OPTION_KEYS
         if method in ("run", "preset"):
             if n_pos > 0:
                 raise ScriptSyntaxError(
@@ -1115,6 +1290,7 @@ def _validate_script_calls(tree: ast.Module) -> None:
         {
             "explore": _StaticPresetBinding("explore"),
             "realm_raid": _StaticPresetBinding("realm_raid"),
+            "soul_zone": _StaticPresetBinding("soul_zone"),
             "equip_souls": _StaticPresetBinding("equip_souls"),
         }
     ]
@@ -1279,6 +1455,7 @@ class ScriptInterpreter:
         *,
         run_exploration: Callable[[ExplorationConfig], ExplorationStats],
         run_realm_raid: Callable[[RealmRaidConfig], RealmRaidStats],
+        run_soul_zone: Optional[Callable[[SoulZoneConfig], SoulZoneStats]] = None,
         run_equip_souls: Optional[Callable[[EquipSoulsConfig], EquipSoulsStats]] = None,
         return_courtyard: Optional[Callable[[], None]] = None,
         sleep_fn: Callable[[float], None] = lambda _: None,
@@ -1302,6 +1479,7 @@ class ScriptInterpreter:
 
         self._explore = _ExploreTaskAPI(run_exploration, self.state, checkpoint_fn)
         self._realm_raid = _RealmRaidTaskAPI(run_realm_raid, self.state, checkpoint_fn)
+        self._soul_zone = _SoulZoneTaskAPI(run_soul_zone, self.state, checkpoint_fn)
         self._equip_souls = _EquipSoulsTaskAPI(run_equip_souls, self.state, checkpoint_fn)
 
         def _log_msg(*args: Any) -> None:
@@ -1368,6 +1546,7 @@ class ScriptInterpreter:
             # Core task objects
             "explore": self._explore,
             "realm_raid": self._realm_raid,
+            "soul_zone": self._soul_zone,
             "equip_souls": self._equip_souls,
             "state": self.state,
             # High-level workflow & helper actions
@@ -1882,7 +2061,7 @@ class ScriptInterpreter:
             "run_while",
         ):
             target_obj = self._eval_expr(call.func.value)
-            if isinstance(target_obj, (_ExploreTaskAPI, _RealmRaidTaskAPI)):
+            if isinstance(target_obj, (_ExploreTaskAPI, _RealmRaidTaskAPI, _SoulZoneTaskAPI)):
                 if len(call.args) > 1:
                     raise ScriptRuntimeError(
                         f"{call.func.attr}() accepts at most 1 positional condition expression"
@@ -2132,6 +2311,18 @@ _REALM_PARAMS: tuple[CompletionItem, ...] = (
     CompletionItem("max_battles=", "max_battles=", "param", "0", "Max battles per call (0 = unlimited)"),
 )
 
+_SOUL_ZONE_PARAMS: tuple[CompletionItem, ...] = (
+    CompletionItem("dungeon=", "dungeon=", "param", "'orochi'", "Dungeon: 'orochi'/八岐大蛇, 'sougenbi'/业原火, 'himiko'/日轮之陨, 'sea'/永生之海"),
+    CompletionItem("stage=", "stage=", "param", "'悲鸣'", "Target stage (e.g. '悲鸣', '神罚', '拾层', '痴之阵', '日蚀', '肆层')"),
+    CompletionItem("max_battles=", "max_battles=", "param", "1", "Max battles per call (0 = unlimited)"),
+    CompletionItem("max_stamina=", "max_stamina=", "param", "None", "Max stamina to spend (None = unlimited)"),
+    CompletionItem("min_stamina=", "min_stamina=", "param", "12", "Minimum stamina threshold to stop"),
+    CompletionItem("stop_on_storage_full=", "stop_on_storage_full=", "param", "True", "Stop when soul storage reaches cap"),
+    CompletionItem("lock_team=", "lock_team=", "param", "True", "Ensure team lock icon is locked before challenge"),
+    CompletionItem("auto_battle=", "auto_battle=", "param", "True", "Switch manual battle to auto"),
+    CompletionItem("max_stage_scrolls=", "max_stage_scrolls=", "param", "5", "Max stage list swipes"),
+)
+
 _EQUIP_SOULS_PARAMS: tuple[CompletionItem, ...] = (
     CompletionItem("team=", "team=", "param", "str", "Preset team name to equip"),
     CompletionItem("group=", "group=", "param", "''", "Optional preset group name"),
@@ -2180,6 +2371,13 @@ _MEMBER_COMPLETIONS: dict[str, tuple[CompletionItem, ...]] = {
         CompletionItem("run_until", "run_until(", "method", "(cond=tickets_empty, ...)", "Loop realm raid until condition is True"),
         CompletionItem("run_while", "run_while(", "method", "(cond=has_tickets, ...)", "Loop realm raid while condition is True"),
         CompletionItem("preset", "preset(", "method", "(max_attempts=2, refresh_on_fail=True, ...)", "Create reusable configured realm_raid preset"),
+    ),
+    "soul_zone": (
+        CompletionItem("run", "run(", "method", "(dungeon='orochi', stage='悲鸣', max_battles=1, ...)", "Run soul zone battles"),
+        CompletionItem("run_when", "run_when(", "method", "(cond=has_stamina, dungeon='orochi', ...)", "Run soul zone if condition is True"),
+        CompletionItem("run_until", "run_until(", "method", "(cond=not has_stamina, dungeon='orochi', ...)", "Loop soul zone until condition is True"),
+        CompletionItem("run_while", "run_while(", "method", "(cond=has_stamina, dungeon='orochi', ...)", "Loop soul zone while condition is True"),
+        CompletionItem("preset", "preset(", "method", "(dungeon='orochi', stage='悲鸣', ...)", "Create reusable configured soul_zone preset"),
     ),
     "equip_souls": (
         CompletionItem("run", "run(", "method", "(team, group='', return_after=True)", "Equip preset soul team"),
@@ -2236,6 +2434,7 @@ _STATE_COMPLETIONS: tuple[CompletionItem, ...] = (
 _TOP_LEVEL_COMPLETIONS: tuple[CompletionItem, ...] = (
     CompletionItem("explore", "explore", "task", "task", "Exploration task (.run / .run_when / .run_until / .run_while / .preset)"),
     CompletionItem("realm_raid", "realm_raid", "task", "task", "Realm Raid task (.run / .run_when / .run_until / .run_while / .preset)"),
+    CompletionItem("soul_zone", "soul_zone", "task", "task", "Soul Zone task (.run / .run_when / .run_until / .run_while / .preset)"),
     CompletionItem("equip_souls", "equip_souls", "task", "task", "Equip preset souls (.run / .use / .ensure / .run_when / .preset)"),
     CompletionItem("farm_cycle", "farm_cycle(", "func", "(until, target_stamina=..., explore_team=..., raid_team=...)", "Explore <-> Realm Raid loop with auto soul switching"),
     *_STATE_COMPLETIONS,
@@ -2275,6 +2474,11 @@ _CALL_SIGNATURES: dict[str, str] = {
     "realm_raid.run_until": "realm_raid.run_until(cond, rounds=1/step, max_attempts=2, refresh_on_fail=True)  # default: tickets_empty",
     "realm_raid.run_while": "realm_raid.run_while(cond, rounds=1/step, max_attempts=2, refresh_on_fail=True)  # default: has_tickets",
     "realm_raid.preset": "realm_raid.preset(rounds=0, max_attempts=2, refresh_on_fail=True, ...) -> reusable realm_raid preset",
+    "soul_zone.run": "soul_zone.run(dungeon='orochi', stage='悲鸣', max_battles=1, max_stamina=None, stop_on_storage_full=True, lock_team=True)",
+    "soul_zone.run_when": "soul_zone.run_when(cond, dungeon='orochi', stage='悲鸣', ...)  # default: has_stamina",
+    "soul_zone.run_until": "soul_zone.run_until(cond, dungeon='orochi', stage='悲鸣', ...)  # default: not has_stamina",
+    "soul_zone.run_while": "soul_zone.run_while(cond, dungeon='orochi', stage='悲鸣', ...)  # default: has_stamina",
+    "soul_zone.preset": "soul_zone.preset(dungeon='orochi', stage='悲鸣', ...) -> reusable soul_zone preset",
     "equip_souls.run": "equip_souls.run(team, group='', return_after=True, skip_if_same=False)",
     "equip_souls.use": "equip_souls.use(team, group='', return_after=True) — Equip preset soul team",
     "equip_souls.ensure": "equip_souls.ensure(team, group='', return_after=True) — Equip only if not already active",
@@ -2293,6 +2497,7 @@ _PARAM_HINTS: dict[str, str] = {
     for item in (
         *_EXPLORE_PARAMS,
         *_REALM_PARAMS,
+        *_SOUL_ZONE_PARAMS,
         *_EQUIP_SOULS_PARAMS,
         *_FARM_CYCLE_PARAMS,
         _CONDITION_PARAM,
@@ -2344,13 +2549,39 @@ _PARAM_VALUE_COMPLETIONS: dict[str, tuple[CompletionItem, ...]] = {
         CompletionItem("True", "True", "value", "bool", "Skip if team is already equipped"),
         CompletionItem("False", "False", "value", "default", "Always verify and equip"),
     ),
+    "dungeon": (
+        CompletionItem("'orochi'", "'orochi'", "value", "default", "八岐大蛇 (魂一~魂十/悲鸣/神罚)"),
+        CompletionItem("'sougenbi'", "'sougenbi'", "value", "str", "业原火 (贪/嗔/痴之阵)"),
+        CompletionItem("'himiko'", "'himiko'", "value", "str", "日轮之陨 / 卑弥呼 (壹~叁/日蚀)"),
+        CompletionItem("'sea'", "'sea'", "value", "str", "永生之海 (壹~肆层)"),
+    ),
+    "stage": (
+        CompletionItem("'悲鸣'", "'悲鸣'", "value", "orochi", "八岐大蛇·悲鸣 (魂土)"),
+        CompletionItem("'神罚'", "'神罚'", "value", "orochi", "八岐大蛇·神罚 (魂王)"),
+        CompletionItem("'拾层'", "'拾层'", "value", "orochi", "八岐大蛇·拾层 (魂十)"),
+        CompletionItem("'痴之阵'", "'痴之阵'", "value", "sougenbi", "业原火·痴之阵"),
+        CompletionItem("'日蚀'", "'日蚀'", "value", "himiko", "日轮之陨·日蚀"),
+        CompletionItem("'肆层'", "'肆层'", "value", "sea", "永生之海·肆层"),
+    ),
+    "stop_on_storage_full": (
+        CompletionItem("True", "True", "value", "default", "Stop when soul storage is full"),
+        CompletionItem("False", "False", "value", "bool", "Keep running even if storage is full"),
+    ),
+    "lock_team": (
+        CompletionItem("True", "True", "value", "default", "Ensure team lock icon is locked"),
+        CompletionItem("False", "False", "value", "bool", "Do not touch team lock"),
+    ),
+    "auto_battle": (
+        CompletionItem("True", "True", "value", "default", "Ensure auto battle in combat"),
+        CompletionItem("False", "False", "value", "bool", "Keep current battle mode"),
+    ),
 }
 
 _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ASSIGN_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=", re.MULTILINE)
 _DEF_RE = re.compile(r"^\s*def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", re.MULTILINE)
 _PRESET_RE = re.compile(
-    r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(explore|realm_raid|equip_souls)\.preset\s*\(",
+    r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(explore|realm_raid|soul_zone|equip_souls)\.preset\s*\(",
     re.MULTILINE,
 )
 
@@ -2411,6 +2642,12 @@ def _params_for_callee(callee: str) -> tuple[CompletionItem, ...]:
         return (_CONDITION_PARAM, *_REALM_PARAMS)
     if callee in ("realm_raid.run_until", "realm_raid.run_while"):
         return (_CONDITION_PARAM, *_REALM_PARAMS, _MAX_ITER_PARAM)
+    if callee in ("soul_zone.run", "soul_zone.preset"):
+        return _SOUL_ZONE_PARAMS
+    if callee == "soul_zone.run_when":
+        return (_CONDITION_PARAM, *_SOUL_ZONE_PARAMS)
+    if callee in ("soul_zone.run_until", "soul_zone.run_while"):
+        return (_CONDITION_PARAM, *_SOUL_ZONE_PARAMS, _MAX_ITER_PARAM)
     if callee in ("equip_souls.run", "equip_souls.use", "equip_souls.ensure", "equip_souls.preset"):
         return _EQUIP_SOULS_PARAMS
     if callee == "equip_souls.run_when":
@@ -2589,6 +2826,14 @@ raid_fast = realm_raid.preset(max_attempts=2, refresh_on_fail=True)
 - `realm_raid.run_until(cond, rounds=1/step, ..., max_iterations=200)`：默认 `tickets_empty`
 - `realm_raid.run_while(cond, rounds=1/step, ..., max_iterations=200)`：默认 `has_tickets`
 - `realm_raid.preset(...)`：返回绑定默认参数的结界突破对象
+
+### `soul_zone`（御魂副本）
+- `soul_zone.run(dungeon="orochi", stage="悲鸣", max_battles=1, max_stamina=None, min_stamina=12, stop_on_storage_full=True, lock_team=True, auto_battle=True)`
+  - `dungeon` 支持 `"orochi"`(八岐大蛇) / `"sougenbi"`(业原火) / `"himiko"`(日轮之陨) / `"sea"`(永生之海)
+- `soul_zone.run_when(cond, ...)`：默认 `has_stamina`
+- `soul_zone.run_until(cond, ..., max_iterations=200)`：默认 `not has_stamina`
+- `soul_zone.run_while(cond, ..., max_iterations=200)`：默认 `has_stamina`
+- `soul_zone.preset(...)`：返回绑定默认参数的御魂副本对象
 
 ### `equip_souls`（装备御魂预设）
 - `equip_souls.run(team, group="", return_after=True, skip_if_same=False)`

@@ -61,7 +61,7 @@ from onmyoji.dsl import (
     validate_script,
 )
 from onmyoji.logger import DEFAULT_LOG_FILE, ROOT_LOGGER_NAME, get_logger, setup_logging
-from onmyoji.tasks import MonsterBuff
+from onmyoji.tasks import MonsterBuff, SoulDungeon, stamina_cost_for_stage
 from onmyoji.tui.queue_store import DEFAULT_QUEUE_FILE, QueueStore
 from onmyoji.tui.runner import (
     ConfigMode,
@@ -77,6 +77,7 @@ from onmyoji.tui.runner import (
     build_default_equip_souls_config,
     build_default_exploration_config,
     build_default_realm_config,
+    build_default_soul_zone_config,
     format_stamina_display,
     format_stamina_eta,
 )
@@ -191,7 +192,7 @@ _PYTHON_LEXER = (
     else None
 )
 
-_DSL_TASK_NAMES = frozenset({"explore", "realm_raid", "equip_souls", "state"})
+_DSL_TASK_NAMES = frozenset({"explore", "realm_raid", "soul_zone", "equip_souls", "state"})
 _DSL_STATE_NAMES = frozenset(
     {
         "tickets",
@@ -1478,7 +1479,7 @@ class OnmyojiTUI(App[None]):
         padding-right: 1;
     }
 
-    #form-explore, #form-realm, #form-equip-souls, #form-script, #explore-advanced, #realm-advanced, #equip-souls-advanced {
+    #form-explore, #form-realm, #form-soul-zone, #form-equip-souls, #form-script, #explore-advanced, #realm-advanced, #soul-zone-advanced, #equip-souls-advanced {
         height: auto;
         width: auto;
         min-width: 100%;
@@ -1639,6 +1640,7 @@ class OnmyojiTUI(App[None]):
         bot_factory: Callable[[], Bot] = _default_bot_factory,
         explore_runner_factory=None,
         realm_runner_factory=None,
+        soul_zone_runner_factory=None,
         equip_souls_runner_factory=None,
         log_file: Optional[Path] = DEFAULT_LOG_FILE,
         scripts_file: Optional[Path] = DEFAULT_SCRIPTS_FILE,
@@ -1648,6 +1650,7 @@ class OnmyojiTUI(App[None]):
         self._bot_factory = bot_factory
         self._explore_factory = explore_runner_factory
         self._realm_factory = realm_runner_factory
+        self._soul_zone_factory = soul_zone_runner_factory
         self._equip_souls_factory = equip_souls_runner_factory
         self._log_file = log_file
         self._script_store = ScriptStore(scripts_file)
@@ -1669,6 +1672,7 @@ class OnmyojiTUI(App[None]):
         options: list[tuple[str, str]] = [
             ("探索副本", TaskType.EXPLORATION.value),
             ("结界突破", TaskType.REALM_RAID.value),
+            ("御魂副本", TaskType.SOUL_ZONE.value),
             ("装备御魂", TaskType.EQUIP_SOULS.value),
         ]
         for script in self._script_store.list_all():
@@ -1943,6 +1947,103 @@ class OnmyojiTUI(App[None]):
                                             value="30",
                                             compact=True,
                                             id="realm-timeout",
+                                            classes="field-input",
+                                        )
+
+                            # --- 御魂副本配置表单 ---
+                            with Vertical(id="form-soul-zone", classes="hidden"):
+                                with Horizontal(classes="form-row"):
+                                    yield Label("御魂副本", classes="field-label")
+                                    yield Select(
+                                        [
+                                            ("八岐大蛇", SoulDungeon.OROCHI.value),
+                                            ("业原火", SoulDungeon.SOUGENBI.value),
+                                            ("日轮之陨", SoulDungeon.HIMIKO.value),
+                                            ("永生之海", SoulDungeon.SEA.value),
+                                        ],
+                                        value=SoulDungeon.OROCHI.value,
+                                        allow_blank=False,
+                                        compact=True,
+                                        id="soul-dungeon",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="form-row"):
+                                    yield Label("目标层数", classes="field-label")
+                                    yield Input(
+                                        value="悲鸣",
+                                        placeholder="如:悲鸣/神罚/拾层/痴之阵",
+                                        compact=True,
+                                        id="soul-stage",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="form-row"):
+                                    yield Label("刷取场数", classes="field-label")
+                                    yield Input(
+                                        value="20",
+                                        placeholder="0=不限",
+                                        compact=True,
+                                        id="soul-max-battles",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="form-row"):
+                                    yield Label("体力上限", classes="field-label")
+                                    yield Input(
+                                        value="",
+                                        placeholder="留空不限",
+                                        compact=True,
+                                        id="soul-max-stamina",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="form-row"):
+                                    yield Label("满仓停止", classes="field-label")
+                                    yield Checkbox(
+                                        "御魂满仓停",
+                                        value=True,
+                                        compact=True,
+                                        id="soul-stop-storage-full",
+                                    )
+
+                                # 御魂副本复杂配置区（默认隐藏）
+                                with Vertical(id="soul-zone-advanced", classes="hidden"):
+                                    yield Static("— 高级参数 —", classes="section-divider")
+                                    with Horizontal(classes="form-row"):
+                                        yield Label("最低体力", classes="field-label")
+                                        yield Input(
+                                            value="12",
+                                            compact=True,
+                                            id="soul-min-stamina",
+                                            classes="field-input",
+                                        )
+                                    with Horizontal(classes="form-row"):
+                                        yield Label("固定阵容", classes="field-label")
+                                        yield Checkbox(
+                                            "未锁自动锁",
+                                            value=True,
+                                            compact=True,
+                                            id="soul-lock-team",
+                                        )
+                                    with Horizontal(classes="form-row"):
+                                        yield Label("自动战斗", classes="field-label")
+                                        yield Checkbox(
+                                            "手动切自动",
+                                            value=True,
+                                            compact=True,
+                                            id="soul-auto-battle",
+                                        )
+                                    with Horizontal(classes="form-row"):
+                                        yield Label("重试次数", classes="field-label")
+                                        yield Input(
+                                            value="4",
+                                            compact=True,
+                                            id="soul-retries",
+                                            classes="field-input",
+                                        )
+                                    with Horizontal(classes="form-row"):
+                                        yield Label("等待超时", classes="field-label")
+                                        yield Input(
+                                            value="25",
+                                            compact=True,
+                                            id="soul-timeout",
                                             classes="field-input",
                                         )
 
@@ -2256,11 +2357,13 @@ class OnmyojiTUI(App[None]):
     def _apply_task_type_visibility(self, value: str) -> None:
         is_explore = value == TaskType.EXPLORATION.value
         is_realm = value == TaskType.REALM_RAID.value
+        is_soul_zone = value == TaskType.SOUL_ZONE.value
         is_equip = value == TaskType.EQUIP_SOULS.value
         is_script = value.startswith(_SCRIPT_SELECT_PREFIX)
 
         self.query_one("#form-explore", Vertical).set_class(not is_explore, "hidden")
         self.query_one("#form-realm", Vertical).set_class(not is_realm, "hidden")
+        self.query_one("#form-soul-zone", Vertical).set_class(not is_soul_zone, "hidden")
         self.query_one("#form-equip-souls", Vertical).set_class(not is_equip, "hidden")
         self.query_one("#form-script", Vertical).set_class(not is_script, "hidden")
         self.query_one("#select-config-mode", Select).set_class(is_script, "hidden")
@@ -2277,6 +2380,18 @@ class OnmyojiTUI(App[None]):
             return
         self._apply_task_type_visibility(str(event.value))
 
+    @on(Select.Changed, "#soul-dungeon")
+    def _handle_soul_dungeon_changed(self, event: Select.Changed) -> None:
+        if not self.is_mounted:
+            return
+        try:
+            dungeon = SoulDungeon(str(event.value))
+        except ValueError:
+            return
+        self.query_one("#soul-stage", Input).value = dungeon.default_stage
+        default_cost = stamina_cost_for_stage(dungeon, dungeon.default_stage)
+        self.query_one("#soul-min-stamina", Input).value = str(default_cost)
+
     @on(Select.Changed, "#select-config-mode")
     def _handle_config_mode_changed(self, event: Select.Changed) -> None:
         if not self.is_mounted:
@@ -2286,6 +2401,9 @@ class OnmyojiTUI(App[None]):
             not is_advanced, "hidden"
         )
         self.query_one("#realm-advanced", Vertical).set_class(
+            not is_advanced, "hidden"
+        )
+        self.query_one("#soul-zone-advanced", Vertical).set_class(
             not is_advanced, "hidden"
         )
         self.query_one("#equip-souls-advanced", Vertical).set_class(
@@ -2447,6 +2565,61 @@ class OnmyojiTUI(App[None]):
             return QueuedTask(
                 task_type=TaskType.REALM_RAID,
                 config=cfg,
+                config_mode=mode,
+            )
+
+        if task_type is TaskType.SOUL_ZONE:
+            dungeon_raw = str(self.query_one("#soul-dungeon", Select).value)
+            dungeon = SoulDungeon(dungeon_raw)
+            stage = self.query_one("#soul-stage", Input).value.strip() or dungeon.default_stage
+            max_battles = _parse_int(
+                self.query_one("#soul-max-battles", Input).value, 20, minimum=0
+            )
+            max_stamina = _parse_optional_int(
+                self.query_one("#soul-max-stamina", Input).value, minimum=1
+            )
+            stop_storage_full = self.query_one(
+                "#soul-stop-storage-full", Checkbox
+            ).value
+
+            if mode is ConfigMode.SIMPLE:
+                scfg = build_default_soul_zone_config(
+                    dungeon=dungeon,
+                    stage=stage,
+                    max_battles=max_battles,
+                    max_stamina_consume=max_stamina,
+                    min_stamina=stamina_cost_for_stage(dungeon, stage),
+                    stop_on_storage_full=stop_storage_full,
+                )
+            else:
+                min_stamina = _parse_int(
+                    self.query_one("#soul-min-stamina", Input).value,
+                    stamina_cost_for_stage(dungeon, stage),
+                    minimum=0,
+                )
+                lock_team = self.query_one("#soul-lock-team", Checkbox).value
+                auto_battle = self.query_one("#soul-auto-battle", Checkbox).value
+                retries = _parse_int(
+                    self.query_one("#soul-retries", Input).value, 4, minimum=1
+                )
+                timeout = _parse_float(
+                    self.query_one("#soul-timeout", Input).value, 25.0, minimum=1.0
+                )
+                scfg = build_default_soul_zone_config(
+                    dungeon=dungeon,
+                    stage=stage,
+                    max_battles=max_battles,
+                    max_stamina_consume=max_stamina,
+                    min_stamina=min_stamina,
+                    stop_on_storage_full=stop_storage_full,
+                    ensure_team_locked=lock_team,
+                    ensure_auto_battle=auto_battle,
+                    action_retries=retries,
+                    scene_wait_timeout=timeout,
+                )
+            return QueuedTask(
+                task_type=TaskType.SOUL_ZONE,
+                config=scfg,
                 config_mode=mode,
             )
 
@@ -2642,6 +2815,8 @@ class OnmyojiTUI(App[None]):
             kwargs["explore_runner_factory"] = self._explore_factory
         if self._realm_factory is not None:
             kwargs["realm_runner_factory"] = self._realm_factory
+        if self._soul_zone_factory is not None:
+            kwargs["soul_zone_runner_factory"] = self._soul_zone_factory
         if self._equip_souls_factory is not None:
             kwargs["equip_souls_runner_factory"] = self._equip_souls_factory
 
@@ -2730,6 +2905,7 @@ class OnmyojiTUI(App[None]):
             and (
                 snapshot.progress_text.startswith("探索中：")
                 or snapshot.progress_text.startswith("结界突破中：")
+                or snapshot.progress_text.startswith("御魂中：")
                 or snapshot.progress_text.startswith("执行脚本：")
             )
         ):
