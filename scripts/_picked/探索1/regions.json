@@ -1,0 +1,116 @@
+{
+  "scene": "探索1",
+  "resolution": [
+    1600,
+    900
+  ],
+  "items": [
+    {
+      "index": 1,
+      "tag": "[1]O",
+      "usage": "ocr",
+      "text_hint": "困难",
+      "score": 0.9931,
+      "top_left": [
+        86,
+        386
+      ],
+      "bottom_right": [
+        185,
+        447
+      ],
+      "code": "OcrTemplate(roi=(Point(86, 386), Point(185, 447)))",
+      "kind": "rect",
+      "x1": 86,
+      "y1": 386,
+      "x2": 185,
+      "y2": 447,
+      "center": [
+        135,
+        416
+      ]
+    },
+    {
+      "index": 2,
+      "tag": "[2]O",
+      "usage": "ocr",
+      "text_hint": "普通",
+      "score": 0.9959,
+      "top_left": [
+        88,
+        279
+      ],
+      "bottom_right": [
+        177,
+        347
+      ],
+      "code": "OcrTemplate(roi=(Point(88, 279), Point(177, 347)))",
+      "kind": "rect",
+      "x1": 88,
+      "y1": 279,
+      "x2": 177,
+      "y2": 347,
+      "center": [
+        132,
+        313
+      ]
+    },
+    {
+      "index": 3,
+      "tag": "[3]O",
+      "usage": "ocr",
+      "text_hint": "第十八章",
+      "score": 0.9992,
+      "top_left": [
+        191,
+        5
+      ],
+      "bottom_right": [
+        406,
+        68
+      ],
+      "code": "OcrTemplate(roi=(Point(191, 5), Point(406, 68)))",
+      "kind": "rect",
+      "x1": 191,
+      "y1": 5,
+      "x2": 406,
+      "y2": 68,
+      "center": [
+        298,
+        36
+      ]
+    },
+    {
+      "index": 4,
+      "tag": "[4]S",
+      "usage": "static",
+      "temp_file": "04.png",
+      "filename": "04.png",
+      "kind": "rect",
+      "x1": 1117,
+      "y1": 743,
+      "x2": 1236,
+      "y2": 821,
+      "center": [
+        1176,
+        782
+      ]
+    },
+    {
+      "index": 5,
+      "tag": "[5]S",
+      "usage": "static",
+      "temp_file": "05.png",
+      "filename": "05.png",
+      "kind": "rect",
+      "x1": 1360,
+      "y1": 736,
+      "x2": 1469,
+      "y2": 826,
+      "center": [
+        1414,
+        781
+      ]
+    }
+  ]
+}

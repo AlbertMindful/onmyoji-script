@@ -1,0 +1,692 @@
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+
+import numpy as np
+from textual.widgets import Button, Checkbox, Input, ListView, RichLog, Select, TabbedContent
+
+from onmyoji.logger import get_logger
+from onmyoji.tasks import (
+    ExplorationStats,
+    MonsterBuff,
+    RealmRaidStats,
+    RealmRaidStopReason,
+    StopReason,
+)
+from onmyoji.tui import (
+    ConfigMode,
+    ExecutionController,
+    OnmyojiTUI,
+    QueuedTask,
+    QueueExecutor,
+    RunState,
+    TaskStatus,
+    TaskType,
+)
+from onmyoji.tui.runner import (
+    build_default_exploration_config,
+    build_default_realm_config,
+)
+from onmyoji.types.scene import Scene
+
+
+class _FakeBot:
+    def __init__(self, scene: Scene = Scene.COURTYARD) -> None:
+        self.current_scene = scene
+        self.navigated: list[Scene] = []
+
+    def detect_current_scene(self) -> tuple[Scene, np.ndarray]:
+        return self.current_scene, np.zeros((900, 1600, 3), dtype=np.uint8)
+
+    def navigate_to(self, target: Scene) -> None:
+        self.navigated.append(target)
+        self.current_scene = target
+
+
+def test_queue_executor_runs_exploration_and_realm_in_order() -> None:
+    bot = _FakeBot(Scene.COURTYARD)
+    controller = ExecutionController()
+    seen_order: list[str] = []
+
+    class StubExplore:
+        def __init__(self, b, cfg, sleep_fn=None) -> None:
+            self.cfg = cfg
+
+        def run(self) -> ExplorationStats:
+            seen_order.append(f"explore:{self.cfg.difficulty}:{self.cfg.max_chapters}")
+            return ExplorationStats(
+                chapters_completed=2,
+                battles_completed=6,
+                stamina_consumed=18,
+                last_realm_tickets=(28, 30),
+                stopped_scene=Scene.EXPLORATION_MAP,
+                stop_reason=StopReason.MAX_CHAPTERS_REACHED,
+            )
+
+    class StubRealm:
+        def __init__(self, b, cfg, sleep_fn=None) -> None:
+            self.cfg = cfg
+
+        def run(self) -> RealmRaidStats:
+            seen_order.append(f"realm:{self.cfg.max_rounds}:{self.cfg.max_attempts_per_target}")
+            return RealmRaidStats(
+                battles_attempted=9,
+                battles_won=9,
+                battles_lost=0,
+                refreshes=1,
+                last_tickets=(19, 30),
+                stopped_scene=Scene.REALM_RAID,
+                stop_reason=RealmRaidStopReason.MAX_ROUNDS_REACHED,
+            )
+
+    tasks = [
+        QueuedTask(
+            task_type=TaskType.EXPLORATION,
+            config=build_default_exploration_config(difficulty="困难", max_chapters=2),
+            config_mode=ConfigMode.SIMPLE,
+        ),
+        QueuedTask(
+            task_type=TaskType.REALM_RAID,
+            config=build_default_realm_config(max_rounds=1, max_attempts_per_target=2),
+            config_mode=ConfigMode.ADVANCED,
+        ),
+    ]
+
+    executor = QueueExecutor(
+        lambda: bot,  # type: ignore[arg-type]
+        controller,
+        explore_runner_factory=StubExplore,
+        realm_runner_factory=StubRealm,
+        return_to_courtyard_on_finish=True,
+    )
+    snap = executor.run_queue(tasks)
+
+    assert seen_order == ["explore:困难:2", "realm:1:2"]
+    assert bot.navigated == [
+        Scene.EXPLORATION_MAP,
+        Scene.REALM_RAID,
+        Scene.COURTYARD,
+    ]
+    assert all(t.status is TaskStatus.COMPLETED for t in tasks)
+    assert snap.run_state is RunState.IDLE
+    assert snap.completed_tasks == 2
+    assert snap.total_battles == 15
+    assert snap.total_wins == 9
+    assert snap.stamina_consumed == 18
+    assert snap.realm_tickets == "19/30"
+    assert snap.current_scene == "庭院"
+    assert snap.last_stop_reason == "达突破轮数"
+
+
+def test_execution_controller_pause_resume_and_stop() -> None:
+    controller = ExecutionController()
+    entered_sleep = threading.Event()
+    finished = threading.Event()
+
+    def worker() -> None:
+        entered_sleep.set()
+        controller.sleep(0.05)
+        finished.set()
+
+    controller.pause()
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    assert entered_sleep.wait(timeout=1.0)
+    time.sleep(0.15)
+    assert not finished.is_set()
+
+    controller.resume()
+    assert finished.wait(timeout=1.5)
+
+
+def test_tui_default_hides_logs_supports_simple_advanced_queue_and_run_pause() -> None:
+    async def _run() -> None:
+        gate = threading.Event()
+        started = threading.Event()
+        live_updated = threading.Event()
+
+        class BlockingExplore:
+            def __init__(self, b, cfg, sleep_fn=None) -> None:
+                self._bot = b
+                self._sleep = sleep_fn or time.sleep
+                self.stats = ExplorationStats()
+
+            def run(self) -> ExplorationStats:
+                self.stats = ExplorationStats(
+                    chapters_completed=0,
+                    battles_completed=2,
+                    stamina_consumed=6,
+                    last_realm_tickets=(24, 30),
+                )
+                self._bot.current_scene = Scene.EXPLORATION_STAGE
+                self._bot.detect_current_scene()
+                get_logger("onmyoji.tasks.exploration").info("点击探索怪物 (800, 450)")
+                started.set()
+                live_updated.set()
+                while not gate.is_set():
+                    self._sleep(0.05)
+                self.stats.chapters_completed = 1
+                self.stats.battles_completed = 3
+                self.stats.stamina_consumed = 9
+                self.stats.stopped_scene = Scene.EXPLORATION_MAP
+                self.stats.stop_reason = StopReason.MAX_CHAPTERS_REACHED
+                return self.stats
+
+        app = OnmyojiTUI(
+            bot_factory=lambda: _FakeBot(Scene.COURTYARD),  # type: ignore[arg-type]
+            explore_runner_factory=BlockingExplore,
+            log_file=None,
+            queue_file=None,
+        )
+
+        async with app.run_test(size=(120, 40)) as pilot:
+            # 1. 默认停留在概览页签，日志页签隐藏不显示
+            tabs = app.query_one("#main-tabs", TabbedContent)
+            assert tabs.active == "tab-dashboard"
+            assert app.query_one("#explore-advanced").has_class("hidden")
+
+            # 2. 添加一个探索（简单配置：勾选经验 buff）
+            app.query_one("#exp-buff-exp", Checkbox).value = True
+            await pilot.click("#btn-add-task")
+            await pilot.pause()
+            assert len(app._tasks) == 1
+            assert app._tasks[0].task_type is TaskType.EXPLORATION
+            assert app._tasks[0].config_mode is ConfigMode.SIMPLE
+            assert app._tasks[0].config.target_buffs == (MonsterBuff.EXP,)
+
+            # 3. 切换为结界突破 + 复杂配置，确认高级区展开并添加到队列
+            app.query_one("#select-task-type", Select).value = TaskType.REALM_RAID.value
+            app.query_one("#select-config-mode", Select).value = ConfigMode.ADVANCED.value
+            await pilot.pause()
+            assert not app.query_one("#realm-advanced").has_class("hidden")
+            app.query_one("#realm-max-attempts", Input).value = "2"
+            await pilot.click("#btn-add-task")
+            await pilot.pause()
+            assert len(app._tasks) == 2
+            assert app._tasks[1].task_type is TaskType.REALM_RAID
+            assert app._tasks[1].config_mode is ConfigMode.ADVANCED
+
+            # 4. 测试执行顺序上移
+            q_list = app.query_one("#queue-list", ListView)
+            q_list.index = 1
+            await pilot.click("#btn-move-up")
+            await pilot.pause()
+            assert app._tasks[0].task_type is TaskType.REALM_RAID
+            assert app._tasks[1].task_type is TaskType.EXPLORATION
+
+            # 删除结界突破仅保留探索，验证运行开关 + 实时状态同步 + 暂停/继续 + 完成
+            q_list.index = 0
+            await pilot.click("#btn-remove")
+            await pilot.pause()
+            assert len(app._tasks) == 1
+
+            # 5. 点击启动运行 -> 验证任务进行中的实时状态同步
+            await pilot.click("#btn-run-toggle")
+            await pilot.pause(0.1)
+            assert started.wait(timeout=2.0)
+            assert live_updated.wait(timeout=2.0)
+            await pilot.pause(0.15)
+            assert app._snapshot.current_scene == "探索副本"
+            assert app._snapshot.total_battles == 2
+            assert app._snapshot.stamina_consumed == 6
+            assert app._snapshot.realm_tickets == "24/30"
+            assert "点击探索怪物" in app._snapshot.progress_text
+
+            pause_btn = app.query_one("#btn-pause", Button)
+            assert not pause_btn.disabled
+            await pilot.click("#btn-pause")
+            await pilot.pause(0.25)
+            assert app._controller.is_paused
+            assert app._snapshot.run_state is RunState.PAUSED
+
+            await pilot.click("#btn-pause")
+            await pilot.pause(0.25)
+            assert not app._controller.is_paused
+
+            gate.set()
+            for _ in range(30):
+                await pilot.pause(0.05)
+                if not app._is_worker_alive():
+                    break
+            assert not app._is_worker_alive()
+            assert app._tasks[0].status is TaskStatus.COMPLETED
+            assert app._snapshot.total_battles == 3
+
+            # 6. 切换到运行日志页签，确认后台采集的日志消息正常展示
+            get_logger("onmyoji.tui_test").info("tui-visible-log-line")
+            await pilot.press("2")
+            await pilot.pause()
+            assert tabs.active == "tab-logs"
+            log_view = app.query_one("#log-view", RichLog)
+            assert any("tui-visible-log-line" in line.text for line in log_view.lines)
+
+    asyncio.run(_run())
+
+
+def test_tui_compact_80x24_terminal_keeps_all_controls_visible() -> None:
+    async def _run() -> None:
+        app = OnmyojiTUI(
+            bot_factory=lambda: _FakeBot(Scene.COURTYARD),  # type: ignore[arg-type]
+            log_file=None,
+            queue_file=None,
+        )
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            for selector in (
+                "#btn-run-toggle",
+                "#btn-pause",
+                "#metric-progress",
+                "#metric-eta",
+                "#config-scroll",
+                "#btn-add-task",
+                "#queue-list",
+                "#btn-move-up",
+                "#btn-clear",
+            ):
+                widget = app.query_one(selector)
+                assert widget.region.height >= 1, f"{selector} 被压缩不可见: {widget.region}"
+                assert widget.region.bottom <= 24, f"{selector} 超出 24 行屏幕: {widget.region}"
+
+            # 80×24 终端下直接点击「添加到执行顺序」按钮必须可用
+            await pilot.click("#btn-add-task")
+            await pilot.pause()
+            assert len(app._tasks) == 1
+
+            # 切换到复杂配置后，#config-scroll 必须具备可向下滚动的虚拟高度
+            app.query_one("#select-config-mode", Select).value = ConfigMode.ADVANCED.value
+            await pilot.pause()
+            scroll = app.query_one("#config-scroll")
+            assert scroll.virtual_size.height > scroll.size.height
+
+    asyncio.run(_run())
+
+
+def test_tui_script_editor_modal_saves_queues_and_executes(tmp_path) -> None:
+    from textual.widgets import TextArea
+
+    scripts_file = tmp_path / "custom_scripts.json"
+    executed: list[str] = []
+
+    class StubExplore:
+        def __init__(self, b, cfg, sleep_fn=None) -> None:
+            self.cfg = cfg
+
+        def run(self) -> ExplorationStats:
+            executed.append(f"explore:{self.cfg.difficulty}:{self.cfg.max_chapters}")
+            return ExplorationStats(
+                chapters_completed=1,
+                battles_completed=2,
+                stamina_consumed=6,
+                last_realm_tickets=(30, 30),
+                stopped_scene=Scene.EXPLORATION_MAP,
+                stop_reason=StopReason.REALM_TICKETS_FULL,
+            )
+
+    class StubRealm:
+        def __init__(self, b, cfg, sleep_fn=None) -> None:
+            self.cfg = cfg
+
+        def run(self) -> RealmRaidStats:
+            executed.append(f"realm:{self.cfg.max_rounds}")
+            return RealmRaidStats(
+                battles_attempted=3,
+                battles_won=3,
+                last_tickets=(0, 30),
+                stopped_scene=Scene.REALM_RAID,
+                stop_reason=RealmRaidStopReason.NO_TICKETS,
+            )
+
+    async def _run() -> None:
+        app = OnmyojiTUI(
+            bot_factory=lambda: _FakeBot(Scene.COURTYARD),  # type: ignore[arg-type]
+            explore_runner_factory=StubExplore,
+            realm_runner_factory=StubRealm,
+            log_file=None,
+            scripts_file=scripts_file,
+            queue_file=None,
+        )
+        async with app.run_test(size=(120, 40)) as pilot:
+            # 1. 按 e 弹出脚本编辑窗口，写入自定义脚本并保存
+            await pilot.press("e")
+            await pilot.pause()
+            modal = app.screen
+            modal.query_one("#script-name-input", Input).value = "explore_realm_loop"
+            modal.query_one("#script-code-editor", TextArea).text = (
+                "explore.run_when(not tickets_full, difficulty='hard', chapters=1)\n"
+                "realm_raid.run_when(has_tickets, rounds=0)\n"
+            )
+            await pilot.click("#btn-script-save")
+            await pilot.pause()
+
+            # 2. 保存后自动选中该自定义脚本，可直接点击添加到执行顺序
+            assert app.query_one("#select-task-type", Select).value == "script:explore_realm_loop"
+            await pilot.click("#btn-add-task")
+            await pilot.pause()
+            assert len(app._tasks) == 1
+            assert app._tasks[0].task_type is TaskType.CUSTOM_SCRIPT
+
+            # 3. 启动运行并等待完成
+            await pilot.click("#btn-run-toggle")
+            for _ in range(40):
+                await pilot.pause(0.05)
+                if not app._is_worker_alive() and app._tasks[0].status is TaskStatus.COMPLETED:
+                    break
+            assert app._tasks[0].status is TaskStatus.COMPLETED
+            assert executed == ["explore:困难:1", "realm:0"]
+            assert app._snapshot.total_battles == 5
+            assert app._snapshot.total_wins == 3
+
+    asyncio.run(_run())
+
+
+def test_tui_script_editor_syntax_highlighting_completion_docs_and_vim_mode(tmp_path) -> None:
+    from onmyoji.tui.app import CodeEditorArea
+
+    async def _run() -> None:
+        app = OnmyojiTUI(
+            bot_factory=lambda: _FakeBot(Scene.COURTYARD),  # type: ignore[arg-type]
+            log_file=None,
+            scripts_file=tmp_path / "custom_scripts.json",
+            queue_file=None,
+        )
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("e")
+            await pilot.pause()
+            modal = app.screen
+            editor = modal.query_one("#script-code-editor", CodeEditorArea)
+
+            # 1. Python 语法高亮与默认 Vim NORMAL 模式（验证真实高亮映射非空）
+            assert editor.language == "python"
+            assert editor.theme == "vscode_dark"
+            assert editor.vim_enabled is True
+            assert editor.vim_mode == "NORMAL"
+            assert any(editor._highlights.values())
+
+            # 2. Vim 模式基本编辑：i 进入 INSERT，输入代码，Esc 回 NORMAL，dd 删行，p 粘贴
+            editor.focus()
+            editor.text = "alpha\nbeta"
+            editor.move_cursor((0, 0))
+            await pilot.pause()
+
+            await pilot.press("j")  # 移动到第 2 行 (beta)
+            await pilot.pause()
+            assert editor.cursor_location[0] == 1
+
+            await pilot.press("d", "d")  # 删除 beta 行并存入寄存器
+            await pilot.pause()
+            assert editor.text == "alpha"
+
+            await pilot.press("p")  # 粘贴回下方
+            await pilot.pause()
+            assert editor.text == "alpha\nbeta"
+
+            # 2b. Vim INSERT 模式下：jk 输出字面量 j 且保持 INSERT，jj 删去 j 并退回 NORMAL
+            editor.text = ""
+            editor.move_cursor((0, 0))
+            await pilot.press("i")
+            await pilot.pause()
+            assert editor.vim_mode == "INSERT"
+
+            await pilot.press("j", "k")
+            await pilot.pause()
+            assert editor.vim_mode == "INSERT"
+            assert editor.text == "j"
+
+            await pilot.press("j", "j")
+            await pilot.pause()
+            assert editor.vim_mode == "NORMAL"
+            assert editor.text == "j"
+
+            # 3. INSERT 模式下输入 `explore.` 触发代码补全，按 Tab 确认并更新实时代码提示
+            editor.text = ""
+            editor.move_cursor((0, 0))
+            await pilot.press("i")
+            await pilot.pause()
+            assert editor.vim_mode == "INSERT"
+
+            for ch in "explore.":
+                await pilot.press(ch)
+            await pilot.pause()
+            assert modal.has_active_completions()
+
+            # 下移两次选到 run_until，按 Tab 补全
+            await pilot.press("down", "down", "tab")
+            await pilot.pause()
+            assert editor.text == "explore.run_until("
+            assert not modal.has_active_completions()
+            hint_text = str(modal.query_one("#script-hint-bar").render())
+            assert "explore.run_until(" in hint_text
+
+            # 4. Esc 从 INSERT 回到 NORMAL（同时立即触发实时语法校验）
+            await pilot.press("escape")
+            await pilot.pause()
+            assert editor.vim_mode == "NORMAL"
+            # 输入未闭合括号 -> 退出 INSERT 时应自动报错，改回合法代码后自动恢复通过
+            status_text = str(modal.query_one("#script-validation-msg").render())
+            assert "✕" in status_text
+
+            editor.text = "explore.run()\n"
+            await pilot.pause(0.55)  # 等待防抖自动校验完成
+            status_text = str(modal.query_one("#script-validation-msg").render())
+            assert "✓" in status_text
+
+            # 4b. 在窗口末尾回车时，视图必须自动向下滚动，保持新光标行在可见区域内
+            editor.text = "\n".join(f"x_{i} = {i}" for i in range(1, 35))
+            editor.move_cursor((33, len("x_34 = 34")))
+            await pilot.pause()
+            await pilot.press("A")  # 行尾进入 INSERT
+            await pilot.pause()
+            for _ in range(3):
+                await pilot.press("enter")
+                await pilot.pause()
+                cursor_row = editor.cursor_location[0]
+                visible_top = int(editor.scroll_y)
+                visible_bottom = visible_top + editor.size.height - 1
+                assert visible_top <= cursor_row <= visible_bottom, (
+                    f"光标行 {cursor_row} 超出可见区 [{visible_top}, {visible_bottom}]"
+                )
+            await pilot.press("escape")
+            await pilot.pause()
+
+            # 5. F1 打开 / 关闭内置接口帮助文档
+            await pilot.press("f1")
+            await pilot.pause()
+            assert not modal.query_one("#script-docs-scroll").has_class("hidden")
+            assert editor.has_class("hidden")
+
+            await pilot.press("f1")
+            await pilot.pause()
+            assert modal.query_one("#script-docs-scroll").has_class("hidden")
+            assert not editor.has_class("hidden")
+
+            # 6. F2 关闭 Vim 模式回到标准编辑模式
+            await pilot.press("f2")
+            await pilot.pause()
+            assert editor.vim_enabled is False
+
+    asyncio.run(_run())
+
+
+def test_tui_stamina_and_battles_status_display() -> None:
+    from textual.widgets import Static
+    from onmyoji.tui.runner import RuntimeSnapshot, format_stamina_display
+
+    assert format_stamina_display(None, 0) == "—"
+    assert format_stamina_display(None, 6) == "--(-6)"
+    assert format_stamina_display(1250, 6) == "1250(-6)"
+    assert format_stamina_display(41000, 27) == "4.1万(-27)"
+
+    async def _run() -> None:
+        app = OnmyojiTUI(
+            bot_factory=lambda: _FakeBot(Scene.COURTYARD),  # type: ignore[arg-type]
+            log_file=None,
+            queue_file=None,
+        )
+        async with app.run_test(size=(120, 40)) as pilot:
+            # 纯探索阶段：不显示误导性的 (胜0/负0)，同时展示余量与消耗，且进度中括号不被 Rich 吞掉
+            app._apply_snapshot(
+                RuntimeSnapshot(
+                    run_state=RunState.RUNNING,
+                    total_battles=9,
+                    total_wins=0,
+                    total_losses=0,
+                    current_stamina=41000,
+                    stamina_consumed=27,
+                    progress_text="[test] 探索(困难)",
+                )
+            )
+            await pilot.pause()
+            assert str(app.query_one("#metric-battles", Static).render()) == "战:9"
+            assert str(app.query_one("#metric-stamina", Static).render()) == "体力:4.1万(-27)"
+            assert str(app.query_one("#metric-progress", Static).render()) == "进度:[test] 探索(困难)"
+
+            # 结界突破产生胜负后：显示 (胜/负)
+            app._apply_snapshot(
+                RuntimeSnapshot(
+                    run_state=RunState.RUNNING,
+                    total_battles=12,
+                    total_wins=2,
+                    total_losses=1,
+                    current_stamina=1250,
+                    stamina_consumed=27,
+                    progress_text="[test] 结界突破",
+                )
+            )
+            await pilot.pause()
+            assert str(app.query_one("#metric-battles", Static).render()) == "战:12(胜2/负1)"
+            assert str(app.query_one("#metric-stamina", Static).render()) == "体力:1250(-27)"
+
+    asyncio.run(_run())
+
+
+def test_tui_queue_persistence_restores_tasks_and_return_courtyard(tmp_path) -> None:
+    """添加/排序/切换完后回庭院会自动持久化，重新打开 TUI 后原样恢复。"""
+    from textual.widgets import TextArea
+
+    scripts_file = tmp_path / "custom_scripts.json"
+    queue_file = tmp_path / "tui_queue.json"
+
+    async def _run() -> None:
+        # 第一次打开：添加探索、结界突破、自定义脚本，调整顺序并关闭「完后回庭院」
+        app1 = OnmyojiTUI(
+            bot_factory=lambda: _FakeBot(Scene.COURTYARD),  # type: ignore[arg-type]
+            log_file=None,
+            scripts_file=scripts_file,
+            queue_file=queue_file,
+        )
+        async with app1.run_test(size=(120, 40)) as pilot:
+            # 1. 添加探索（勾选经验/掉落 Buff，刷取 3 轮）
+            app1.query_one("#exp-max-chapters", Input).value = "3"
+            app1.query_one("#exp-buff-exp", Checkbox).value = True
+            app1.query_one("#exp-buff-drop", Checkbox).value = True
+            await pilot.click("#btn-add-task")
+            await pilot.pause()
+
+            # 2. 添加结界突破（复杂配置，同人最多试 3 次）
+            app1.query_one("#select-task-type", Select).value = TaskType.REALM_RAID.value
+            app1.query_one("#select-config-mode", Select).value = ConfigMode.ADVANCED.value
+            await pilot.pause()
+            app1.query_one("#realm-max-attempts", Input).value = "3"
+            await pilot.click("#btn-add-task")
+            await pilot.pause()
+
+            # 3. 保存并添加一个自定义脚本
+            await pilot.press("e")
+            await pilot.pause()
+            modal = app1.screen
+            modal.query_one("#script-name-input", Input).value = "daily_loop"
+            modal.query_one("#script-code-editor", TextArea).text = "explore.run()\n"
+            await pilot.click("#btn-script-save")
+            await pilot.pause()
+            await pilot.click("#btn-add-task")
+            await pilot.pause()
+
+            # 4. 将自定义脚本上移到第 2 位，并取消勾选「完后回庭院」
+            q_list = app1.query_one("#queue-list", ListView)
+            q_list.index = 2
+            await pilot.click("#btn-move-up")
+            await pilot.pause()
+            app1.query_one("#chk-return-courtyard", Checkbox).value = False
+            await pilot.pause()
+
+            assert queue_file.exists()
+
+        # 第二次重新打开 TUI：应自动恢复 3 个任务的顺序、参数与「完后回庭院」状态
+        app2 = OnmyojiTUI(
+            bot_factory=lambda: _FakeBot(Scene.COURTYARD),  # type: ignore[arg-type]
+            log_file=None,
+            scripts_file=scripts_file,
+            queue_file=queue_file,
+        )
+        async with app2.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            assert app2.query_one("#chk-return-courtyard", Checkbox).value is False
+            assert len(app2._tasks) == 3
+            assert [t.task_type for t in app2._tasks] == [
+                TaskType.EXPLORATION,
+                TaskType.CUSTOM_SCRIPT,
+                TaskType.REALM_RAID,
+            ]
+            assert app2._tasks[0].config.max_chapters == 3
+            assert app2._tasks[0].config.target_buffs == (MonsterBuff.EXP, MonsterBuff.DROP)
+            assert app2._tasks[1].config.name == "daily_loop"
+            assert app2._tasks[2].config_mode is ConfigMode.ADVANCED
+            assert app2._tasks[2].config.max_attempts_per_target == 3
+            assert all(t.status is TaskStatus.PENDING for t in app2._tasks)
+            # 队列列表已渲染且隐藏空提示
+            assert app2.query_one("#queue-empty-hint").has_class("hidden")
+            assert len(app2.query_one("#queue-list", ListView).children) == 3
+
+            # 清空后持久化也同步更新
+            await pilot.click("#btn-clear")
+            await pilot.pause()
+
+        app3 = OnmyojiTUI(
+            bot_factory=lambda: _FakeBot(Scene.COURTYARD),  # type: ignore[arg-type]
+            log_file=None,
+            scripts_file=scripts_file,
+            queue_file=queue_file,
+        )
+        async with app3.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            assert len(app3._tasks) == 0
+            assert app3.query_one("#chk-return-courtyard", Checkbox).value is False
+
+    asyncio.run(_run())
+
+
+def test_tui_stamina_eta_display() -> None:
+    from textual.widgets import Static
+    from onmyoji.tui.runner import RuntimeSnapshot, format_stamina_eta
+
+    assert format_stamina_eta(0, 120.0) == "—"
+    assert format_stamina_eta(30, 0.0) == "—"
+    # 1 小时消耗 400 体力 -> 1000 体力 2.5h, 10000 体力 25.0h
+    assert format_stamina_eta(400, 3600.0) == "1k:2.5h/1w:25.0h"
+    # 7分28秒(448s)消耗 27 体力 -> 1k:4.6h / 1w:46.1h
+    assert format_stamina_eta(27, 448.0) == "1k:4.6h/1w:46.1h"
+
+    async def _run() -> None:
+        app = OnmyojiTUI(
+            bot_factory=lambda: _FakeBot(Scene.COURTYARD),  # type: ignore[arg-type]
+            log_file=None,
+            queue_file=None,
+        )
+        async with app.run_test(size=(120, 40)) as pilot:
+            now = time.monotonic()
+            app._apply_snapshot(
+                RuntimeSnapshot(
+                    run_state=RunState.RUNNING,
+                    stamina_consumed=200,
+                    started_at=now - 1800.0,
+                    finished_at=now,
+                )
+            )
+            await pilot.pause()
+            assert str(app.query_one("#metric-eta", Static).render()) == "耗体:1k:2.5h/1w:25.0h"
+
+    asyncio.run(_run())
+
+

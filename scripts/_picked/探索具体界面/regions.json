@@ -1,0 +1,91 @@
+{
+  "scene": "探索具体界面",
+  "resolution": [
+    1600,
+    900
+  ],
+  "items": [
+    {
+      "index": 1,
+      "tag": "[1]O",
+      "usage": "ocr",
+      "text_hint": "500",
+      "score": 0.8168,
+      "top_left": [
+        914,
+        19
+      ],
+      "bottom_right": [
+        976,
+        50
+      ],
+      "code": "OcrTemplate(roi=(Point(914, 19), Point(976, 50)))",
+      "kind": "rect",
+      "x1": 914,
+      "y1": 19,
+      "x2": 976,
+      "y2": 50,
+      "center": [
+        945,
+        34
+      ]
+    },
+    {
+      "index": 2,
+      "tag": "[2]O",
+      "usage": "ocr",
+      "text_hint": "41万",
+      "score": 0.9519,
+      "top_left": [
+        1144,
+        18
+      ],
+      "bottom_right": [
+        1275,
+        50
+      ],
+      "code": "OcrTemplate(roi=(Point(1144, 18), Point(1275, 50)))",
+      "kind": "rect",
+      "x1": 1144,
+      "y1": 18,
+      "x2": 1275,
+      "y2": 50,
+      "center": [
+        1209,
+        34
+      ]
+    },
+    {
+      "index": 3,
+      "tag": "[3]S",
+      "usage": "static",
+      "temp_file": "03.png",
+      "filename": "03.png",
+      "kind": "rect",
+      "x1": 987,
+      "y1": 800,
+      "x2": 1050,
+      "y2": 859,
+      "center": [
+        1018,
+        829
+      ]
+    },
+    {
+      "index": 4,
+      "tag": "[4]S",
+      "usage": "static",
+      "temp_file": "04.png",
+      "filename": "04.png",
+      "kind": "rect",
+      "x1": 888,
+      "y1": 813,
+      "x2": 943,
+      "y2": 859,
+      "center": [
+        915,
+        836
+      ]
+    }
+  ]
+}

@@ -1,0 +1,125 @@
+{
+  "scene": "exploration_map",
+  "resolution": [
+    1600,
+    900
+  ],
+  "items": [
+    {
+      "index": 1,
+      "tag": "[1]O",
+      "usage": "ocr",
+      "text_hint": "4415",
+      "score": 0.9811,
+      "top_left": [
+        713,
+        21
+      ],
+      "bottom_right": [
+        789,
+        58
+      ],
+      "code": "OcrTemplate(roi=(Point(713, 21), Point(789, 58)))",
+      "kind": "rect",
+      "x1": 713,
+      "y1": 21,
+      "x2": 789,
+      "y2": 58,
+      "center": [
+        751,
+        39
+      ]
+    },
+    {
+      "index": 2,
+      "tag": "[2]O",
+      "usage": "ocr",
+      "text_hint": "30",
+      "score": 0.8759,
+      "top_left": [
+        929,
+        25
+      ],
+      "bottom_right": [
+        974,
+        54
+      ],
+      "code": "OcrTemplate(roi=(Point(929, 25), Point(974, 54)))",
+      "kind": "rect",
+      "x1": 929,
+      "y1": 25,
+      "x2": 974,
+      "y2": 54,
+      "center": [
+        951,
+        39
+      ]
+    },
+    {
+      "index": 3,
+      "tag": "[3]O",
+      "usage": "ocr",
+      "text_hint": "",
+      "score": null,
+      "top_left": [
+        1154,
+        28
+      ],
+      "bottom_right": [
+        1285,
+        55
+      ],
+      "code": "OcrTemplate(roi=(Point(1154, 28), Point(1285, 55)))",
+      "kind": "rect",
+      "x1": 1154,
+      "y1": 28,
+      "x2": 1285,
+      "y2": 55,
+      "center": [
+        1219,
+        41
+      ]
+    },
+    {
+      "index": 4,
+      "tag": "[4]O",
+      "usage": "ocr",
+      "text_hint": "第二十八章?",
+      "score": 0.7551,
+      "top_left": [
+        1329,
+        570
+      ],
+      "bottom_right": [
+        1573,
+        686
+      ],
+      "code": "OcrTemplate(roi=(Point(1329, 570), Point(1573, 686)))",
+      "kind": "rect",
+      "x1": 1329,
+      "y1": 570,
+      "x2": 1573,
+      "y2": 686,
+      "center": [
+        1451,
+        628
+      ]
+    },
+    {
+      "index": 5,
+      "tag": "[5]S",
+      "usage": "static",
+      "temp_file": "05.png",
+      "filename": "05.png",
+      "kind": "rect",
+      "x1": 513,
+      "y1": 26,
+      "x2": 555,
+      "y2": 87,
+      "center": [
+        534,
+        56
+      ]
+    }
+  ]
+}

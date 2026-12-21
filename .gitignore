@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# Caches & tooling
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# OS & editor
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Runtime outputs & local captures
+logs/
+captures/
+*.log
+*.tmp

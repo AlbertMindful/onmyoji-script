@@ -1,0 +1,109 @@
+{
+  "scene": "御魂1",
+  "resolution": [
+    1600,
+    900
+  ],
+  "items": [
+    {
+      "index": 1,
+      "tag": "[1]O",
+      "usage": "ocr",
+      "text_hint": "痴之阵",
+      "score": 0.9982,
+      "top_left": [
+        149,
+        390
+      ],
+      "bottom_right": [
+        279,
+        447
+      ],
+      "code": "OcrTemplate(roi=(Point(149, 390), Point(279, 447)))",
+      "kind": "rect",
+      "x1": 149,
+      "y1": 390,
+      "x2": 279,
+      "y2": 447,
+      "center": [
+        214,
+        418
+      ]
+    },
+    {
+      "index": 2,
+      "tag": "[2]O",
+      "usage": "ocr",
+      "text_hint": "嗔之阵",
+      "score": 0.9932,
+      "top_left": [
+        159,
+        260
+      ],
+      "bottom_right": [
+        287,
+        316
+      ],
+      "code": "OcrTemplate(roi=(Point(159, 260), Point(287, 316)))",
+      "kind": "rect",
+      "x1": 159,
+      "y1": 260,
+      "x2": 287,
+      "y2": 316,
+      "center": [
+        223,
+        288
+      ]
+    },
+    {
+      "index": 3,
+      "tag": "[3]O",
+      "usage": "ocr",
+      "text_hint": "贪之阵",
+      "score": 0.9995,
+      "top_left": [
+        160,
+        129
+      ],
+      "bottom_right": [
+        281,
+        186
+      ],
+      "code": "OcrTemplate(roi=(Point(160, 129), Point(281, 186)))",
+      "kind": "rect",
+      "x1": 160,
+      "y1": 129,
+      "x2": 281,
+      "y2": 186,
+      "center": [
+        220,
+        157
+      ]
+    },
+    {
+      "index": 4,
+      "tag": "[4]O",
+      "usage": "ocr",
+      "text_hint": "贪之阵嗔之阵痴之阵",
+      "score": 0.9951,
+      "top_left": [
+        161,
+        117
+      ],
+      "bottom_right": [
+        293,
+        449
+      ],
+      "code": "OcrTemplate(roi=(Point(161, 117), Point(293, 449)))",
+      "kind": "rect",
+      "x1": 161,
+      "y1": 117,
+      "x2": 293,
+      "y2": 449,
+      "center": [
+        227,
+        283
+      ]
+    }
+  ]
+}

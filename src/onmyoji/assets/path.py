@@ -1,0 +1,161 @@
+from pathlib import Path
+
+ASSETS_DIR = Path(__file__).resolve().parent
+
+
+class AssetsPath:
+    # 通用
+    BTN_RETURN = ASSETS_DIR / "button_return.png"
+    BTN_ONMYOJI_MINI = ASSETS_DIR / "button_onmyoji_mini.png"
+
+    # 启动页 (Title Screen)
+    BTN_START = ASSETS_DIR / "button_start.png"
+
+    # 庭院 (Courtyard) — 卷轴与场景入口
+    SCROLL_EXPANDED = ASSETS_DIR / "scroll_expanded.png"
+    SCROLL_COLLAPSED = ASSETS_DIR / "scroll_collapsed.png"
+    BTN_SHIKIGAMI_RECORDS = ASSETS_DIR / "button_shikigami_records.png"
+    BTN_ONMYOJI = ASSETS_DIR / "button_onmyoji.png"
+    BTN_FRIENDS = ASSETS_DIR / "button_friends.png"
+    BTN_TALISMAN_PASS = ASSETS_DIR / "button_talisman_pass.png"
+    BTN_SHOP = ASSETS_DIR / "button_shop.png"
+    BTN_GUILD = ASSETS_DIR / "button_guild.png"
+    BTN_TEAM = ASSETS_DIR / "button_team.png"
+    BTN_WAREHOUSE = ASSETS_DIR / "button_warehouse.png"
+    BTN_TRAVEL_INN = ASSETS_DIR / "button_travel_inn.png"
+    BTN_COLLECTION = ASSETS_DIR / "button_collection.png"
+    BTN_EVOKE = ASSETS_DIR / "button_evoke.png"
+    BTN_EXPLORE = ASSETS_DIR / "button_explore.png"
+    BTN_DAILY_TASKS = ASSETS_DIR / "button_daily_tasks.png"
+    BTN_WANTED_QUESTS = ASSETS_DIR / "button_wanted_quests.png"
+    BTN_JIZO_STATUE = ASSETS_DIR / "button_jizo_statue.png"
+    BTN_TOWN = ASSETS_DIR / "button_town.png"
+    BTN_ACTIVITY_DRAWER = ASSETS_DIR / "button_activity_drawer.png"
+    BTN_DAILY_GIFT = ASSETS_DIR / "button_daily_gift.png"
+    BTN_MAIL = ASSETS_DIR / "button_mail.png"
+    BTN_SAKURA_MENU = ASSETS_DIR / "button_sakura_menu.png"
+    BTN_CHAT = ASSETS_DIR / "button_chat.png"
+
+    # 召唤屋 (Evoke Room)
+    LABEL_EVOKE = ASSETS_DIR / "label_evoke.png"
+    BTN_SHRINE = ASSETS_DIR / "button_shrine.png"
+    BTN_MEMORY_SCROLL = ASSETS_DIR / "button_memory_scroll.png"
+    STORE_EVOKE = ASSETS_DIR / "store_evoke.png"
+
+    # 式神录 (Shikigami Records)
+    LABEL_SHIKIGAMI_RECORDS = ASSETS_DIR / "label_shikigami_records.png"
+    LABEL_MY_SHIKIGAMI = ASSETS_DIR / "label_my_shikigami.png"
+    LABEL_PRESET = ASSETS_DIR / "label_preset.png"
+    LABEL_PRESET_PANEL = ASSETS_DIR / "label_preset_panel.png"
+    BTN_PRESET_EQUIP = ASSETS_DIR / "button_preset_equip.png"
+    BTN_SHIKIGAMI_SEARCH = ASSETS_DIR / "button_shikigami_search.png"
+    BTN_SHIKIGAMI_FILTER = ASSETS_DIR / "button_shikigami_filter.png"
+
+    # 探索地图 (Exploration Map)
+    BTN_EVO_MATERIALS = ASSETS_DIR / "button_evo_materials.png"
+    BTN_SOUL_ZONE = ASSETS_DIR / "button_soul_zone.png"
+    BTN_REALM_RAID = ASSETS_DIR / "button_realm_raid.png"
+    BTN_TOTEM_ZONE = ASSETS_DIR / "button_totem_zone.png"
+    BTN_SHIKIGAMI_DISPATCH = ASSETS_DIR / "button_shikigami_dispatch.png"
+    BTN_SECRET_ZONE = ASSETS_DIR / "button_secret_zone.png"
+    BTN_DEMON_SEAL = ASSETS_DIR / "button_demon_seal.png"
+    BTN_HERO_TRIAL = ASSETS_DIR / "button_hero_trial.png"
+    BTN_SIX_REALMS = ASSETS_DIR / "button_six_realms.png"
+    BTN_CONTRACT_REALM = ASSETS_DIR / "button_contract_realm.png"
+    LABEL_MAIN_STORY = ASSETS_DIR / "label_main_story.png"
+
+    # 探索章节 & 探索副本内 (Exploration Chapter & Stage)
+    BTN_EXPLORE_TEAM_UP = ASSETS_DIR / "button_explore_team_up.png"
+    BTN_EXPLORE_ENTER = ASSETS_DIR / "button_explore_enter.png"
+    BTN_EXPLORE_EXIT_CONFIRM = ASSETS_DIR / "button_explore_exit_confirm.png"
+    BTN_EXPLORE_SHIKIGAMI_MINI = ASSETS_DIR / "button_explore_shikigami_mini.png"
+    BTN_EXPLORE_TEAM_PRESET = ASSETS_DIR / "button_explore_team_preset.png"
+    LABEL_EXPLORE_STAGE = ASSETS_DIR / "label_explore_stage.png"
+    ICON_EXPLORE_BATTLE = ASSETS_DIR / "icon_explore_battle.png"
+    ICON_EXPLORE_BOSS = ASSETS_DIR / "icon_explore_boss.png"
+    ICON_EXPLORE_CHEST = ASSETS_DIR / "icon_explore_chest.png"
+    BUFF_EXPLORE_EXP = ASSETS_DIR / "buff_explore_exp.png"
+    BUFF_EXPLORE_COIN = ASSETS_DIR / "buff_explore_coin.png"
+    BUFF_EXPLORE_DROP = ASSETS_DIR / "buff_explore_drop.png"
+
+    # 御魂副本 (Soul Zone)
+    LABEL_SOUL_ZONE = ASSETS_DIR / "label_soul_zone.png"
+    BTN_SOUL_TEAM_UP = ASSETS_DIR / "button_soul_team_up.png"
+    BTN_CHALLENGE = ASSETS_DIR / "button_challenge.png"
+    BTN_SOUL_SHIKIGAMI_MINI = ASSETS_DIR / "button_soul_shikigami_mini.png"
+    BTN_SOUL_TEAM_PRESET = ASSETS_DIR / "button_soul_team_preset.png"
+    BTN_ZONE_PYTHON = ASSETS_DIR / "button_zone_python.png"
+    CALENDER_SOUL = ASSETS_DIR / "calender_soul.png"
+
+    # 结界突破 (Realm Raid)
+    BTN_REALM_CLOSE = ASSETS_DIR / "button_realm_close.png"
+    ICON_REALM_BROKEN = ASSETS_DIR / "icon_realm_broken.png"
+    ICON_REALM_REWARD = ASSETS_DIR / "icon_realm_reward.png"
+    BTN_REALM_REFRESH = ASSETS_DIR / "button_realm_refresh.png"
+    BTN_REALM_ATTACK = ASSETS_DIR / "button_realm_attack.png"
+    BTN_REALM_SHIKIGAMI_MINI = ASSETS_DIR / "button_realm_shikigami_mini.png"
+
+    # 战斗 (Battle)
+    BTN_BATTLE_PREPARE = ASSETS_DIR / "button_battle_prepare.png"
+    BTN_PREPARED = ASSETS_DIR / "button_prepared.png"
+    BTN_BATTLED = ASSETS_DIR / "button_battled.png"
+    ICON_REWARD_REALM_TICKET = ASSETS_DIR / "icon_reward_realm_ticket.png"
+    BTN_BATTLE_RETRY_CANCEL = ASSETS_DIR / "button_battle_retry_cancel.png"
+    LABEL_BATTLE_DEFEAT = ASSETS_DIR / "label_battle_defeat.png"
+
+    # 邮箱与万华牌 (Mail & Wanhua)
+    ICON_MAIL = ASSETS_DIR / "icon_mail.png"
+    LABEL_MAILBOX_TITLE = ASSETS_DIR / "label_mailbox_title.png"
+    BTN_MAIL_CLAIM_ALL = ASSETS_DIR / "button_mail_claim_all.png"
+    BTN_MAIL_CLOSE = ASSETS_DIR / "button_mail_close.png"
+    LABEL_REWARD_POPUP = ASSETS_DIR / "label_reward_popup.png"
+    BTN_WANHUA_SKIP = ASSETS_DIR / "button_wanhua_skip.png"
+    LABEL_WANHUA_RESULT = ASSETS_DIR / "label_wanhua_result.png"
+    BTN_WANHUA_CLOSE = ASSETS_DIR / "button_wanhua_close.png"
+
+    # 子界面特征标签（按需准备素材，Template 懒加载不会提前读取）
+    LABEL_PERSON = ASSETS_DIR / "label_person.png"
+    LABEL_GUILD = ASSETS_DIR / "label_guild.png"
+    LABEL_AWAKENING_ZONE = ASSETS_DIR / "label_awakening_zone.png"
+    LABEL_REALM_RAID = ASSETS_DIR / "label_realm_raid.png"
+    LABEL_TOTEM_ZONE = ASSETS_DIR / "label_totem_zone.png"
+    LABEL_SHIKIGAMI_DISPATCH = ASSETS_DIR / "label_shikigami_dispatch.png"
+    LABEL_SECRET_ZONE = ASSETS_DIR / "label_secret_zone.png"
+    LABEL_DEMON_SEAL = ASSETS_DIR / "label_demon_seal.png"
+    LABEL_HERO_TRIAL = ASSETS_DIR / "label_hero_trial.png"
+    LABEL_SIX_REALMS = ASSETS_DIR / "label_six_realms.png"
+    LABEL_CONTRACT_REALM = ASSETS_DIR / "label_contract_realm.png"
+    LABEL_TOWN = ASSETS_DIR / "label_town.png"
+    LABEL_SHOP = ASSETS_DIR / "label_shop.png"
+    LABEL_TEAM = ASSETS_DIR / "label_team.png"
+    LABEL_ONMYOJI_ARTS = ASSETS_DIR / "label_onmyoji_arts.png"
+    LABEL_FRIENDS = ASSETS_DIR / "label_friends.png"
+    LABEL_TALISMAN_PASS = ASSETS_DIR / "label_talisman_pass.png"
+    LABEL_WAREHOUSE = ASSETS_DIR / "label_warehouse.png"
+    LABEL_TRAVEL_INN = ASSETS_DIR / "label_travel_inn.png"
+    LABEL_COLLECTION = ASSETS_DIR / "label_collection.png"
+    LABEL_WANTED_QUESTS = ASSETS_DIR / "label_wanted_quests.png"
+    LABEL_JIZO_STATUE = ASSETS_DIR / "label_jizo_statue.png"
+    LABEL_MAIL = ASSETS_DIR / "label_mail.png"
+    LABEL_SHRINE = ASSETS_DIR / "label_shrine.png"
+    LABEL_MEMORY_SCROLL = ASSETS_DIR / "label_memory_scroll.png"
+    LABEL_EVOKE_SHOP = ASSETS_DIR / "label_evoke_shop.png"
+
+    # 场景整图
+    TITLE_SCREEN = ASSETS_DIR / "title_screen.png"
+    COURTYARD_EXPANDED = ASSETS_DIR / "courtyard_expanded.png"
+    COURTYARD_COLLAPSED = ASSETS_DIR / "courtyard_collapsed.png"
+    EVOKE_ROOM = ASSETS_DIR / "evoke_room.png"
+    SHIKIGAMI_RECORDS = ASSETS_DIR / "shikigami_records.png"
+    EXPLORATION_MAP = ASSETS_DIR / "exploration_map.png"
+    EXPLORATION_CHAPTER = ASSETS_DIR / "exploration_chapter.png"
+    EXPLORATION_STAGE = ASSETS_DIR / "exploration_stage.png"
+    SOUL_ZONE = ASSETS_DIR / "soul_zone.png"
+    SOUL_ZONE_DETAIL = ASSETS_DIR / "soul_zone_detail.png"
+    BATTLE_PREPARE = ASSETS_DIR / "battle_prepare.png"
+    BATTLE_RUNNING = ASSETS_DIR / "battle_running.png"
+    GUILD = ASSETS_DIR / "guild.png"
+    TOWN = ASSETS_DIR / "town.png"
+    REALM = ASSETS_DIR / "realm.png"
+    AWAKENING_ZONE = ASSETS_DIR / "awakening_zone.png"
+    DEMON_ENCOUNTER = ASSETS_DIR / "demon_encounter.png"

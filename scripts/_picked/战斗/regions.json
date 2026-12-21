@@ -1,0 +1,34 @@
+{
+  "scene": "战斗",
+  "resolution": [
+    1600,
+    900
+  ],
+  "items": [
+    {
+      "index": 1,
+      "tag": "[1]O",
+      "usage": "ocr",
+      "text_hint": "准备",
+      "score": 0.9952,
+      "top_left": [
+        1407,
+        677
+      ],
+      "bottom_right": [
+        1537,
+        779
+      ],
+      "code": "OcrTemplate(roi=(Point(1407, 677), Point(1537, 779)))",
+      "kind": "rect",
+      "x1": 1407,
+      "y1": 677,
+      "x2": 1537,
+      "y2": 779,
+      "center": [
+        1472,
+        728
+      ]
+    }
+  ]
+}

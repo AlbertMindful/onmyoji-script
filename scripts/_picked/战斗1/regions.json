@@ -1,0 +1,59 @@
+{
+  "scene": "战斗1",
+  "resolution": [
+    1600,
+    900
+  ],
+  "items": [
+    {
+      "index": 1,
+      "tag": "[1]O",
+      "usage": "ocr",
+      "text_hint": "2",
+      "score": 0.9996,
+      "top_left": [
+        134,
+        743
+      ],
+      "bottom_right": [
+        188,
+        792
+      ],
+      "code": "OcrTemplate(roi=(Point(134, 743), Point(188, 792)))",
+      "kind": "rect",
+      "x1": 134,
+      "y1": 743,
+      "x2": 188,
+      "y2": 792,
+      "center": [
+        161,
+        767
+      ]
+    },
+    {
+      "index": 2,
+      "tag": "[2]O",
+      "usage": "ocr",
+      "text_hint": "自动",
+      "score": 0.9991,
+      "top_left": [
+        41,
+        801
+      ],
+      "bottom_right": [
+        115,
+        859
+      ],
+      "code": "OcrTemplate(roi=(Point(41, 801), Point(115, 859)))",
+      "kind": "rect",
+      "x1": 41,
+      "y1": 801,
+      "x2": 115,
+      "y2": 859,
+      "center": [
+        78,
+        830
+      ]
+    }
+  ]
+}

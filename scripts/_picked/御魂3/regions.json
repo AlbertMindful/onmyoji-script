@@ -1,0 +1,134 @@
+{
+  "scene": "御魂3",
+  "resolution": [
+    1600,
+    900
+  ],
+  "items": [
+    {
+      "index": 1,
+      "tag": "[1]O",
+      "usage": "ocr",
+      "text_hint": "壹层",
+      "score": 0.9991,
+      "top_left": [
+        163,
+        126
+      ],
+      "bottom_right": [
+        251,
+        188
+      ],
+      "code": "OcrTemplate(roi=(Point(163, 126), Point(251, 188)))",
+      "kind": "rect",
+      "x1": 163,
+      "y1": 126,
+      "x2": 251,
+      "y2": 188,
+      "center": [
+        207,
+        157
+      ]
+    },
+    {
+      "index": 2,
+      "tag": "[2]O",
+      "usage": "ocr",
+      "text_hint": "贰层",
+      "score": 0.9997,
+      "top_left": [
+        167,
+        257
+      ],
+      "bottom_right": [
+        237,
+        319
+      ],
+      "code": "OcrTemplate(roi=(Point(167, 257), Point(237, 319)))",
+      "kind": "rect",
+      "x1": 167,
+      "y1": 257,
+      "x2": 237,
+      "y2": 319,
+      "center": [
+        202,
+        288
+      ]
+    },
+    {
+      "index": 3,
+      "tag": "[3]O",
+      "usage": "ocr",
+      "text_hint": "叁层",
+      "score": 0.9534,
+      "top_left": [
+        164,
+        385
+      ],
+      "bottom_right": [
+        238,
+        455
+      ],
+      "code": "OcrTemplate(roi=(Point(164, 385), Point(238, 455)))",
+      "kind": "rect",
+      "x1": 164,
+      "y1": 385,
+      "x2": 238,
+      "y2": 455,
+      "center": [
+        201,
+        420
+      ]
+    },
+    {
+      "index": 4,
+      "tag": "[4]O",
+      "usage": "ocr",
+      "text_hint": "肆层",
+      "score": 0.9971,
+      "top_left": [
+        158,
+        509
+      ],
+      "bottom_right": [
+        256,
+        578
+      ],
+      "code": "OcrTemplate(roi=(Point(158, 509), Point(256, 578)))",
+      "kind": "rect",
+      "x1": 158,
+      "y1": 509,
+      "x2": 256,
+      "y2": 578,
+      "center": [
+        207,
+        543
+      ]
+    },
+    {
+      "index": 5,
+      "tag": "[5]O",
+      "usage": "ocr",
+      "text_hint": "3198",
+      "score": 0.9984,
+      "top_left": [
+        915,
+        24
+      ],
+      "bottom_right": [
+        1016,
+        78
+      ],
+      "code": "OcrTemplate(roi=(Point(915, 24), Point(1016, 78)))",
+      "kind": "rect",
+      "x1": 915,
+      "y1": 24,
+      "x2": 1016,
+      "y2": 78,
+      "center": [
+        965,
+        51
+      ]
+    }
+  ]
+}

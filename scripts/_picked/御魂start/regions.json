@@ -1,0 +1,50 @@
+{
+  "scene": "御魂start",
+  "resolution": [
+    1600,
+    900
+  ],
+  "items": [
+    {
+      "index": 1,
+      "tag": "[1]S",
+      "usage": "static",
+      "temp_file": "01.png",
+      "filename": "01.png",
+      "kind": "rect",
+      "x1": 178,
+      "y1": 16,
+      "x2": 285,
+      "y2": 74,
+      "center": [
+        231,
+        45
+      ]
+    },
+    {
+      "index": 2,
+      "tag": "[2]O",
+      "usage": "ocr",
+      "text_hint": "",
+      "score": null,
+      "top_left": [
+        127,
+        168
+      ],
+      "bottom_right": [
+        407,
+        599
+      ],
+      "code": "OcrTemplate(roi=(Point(127, 168), Point(407, 599)))",
+      "kind": "rect",
+      "x1": 127,
+      "y1": 168,
+      "x2": 407,
+      "y2": 599,
+      "center": [
+        267,
+        383
+      ]
+    }
+  ]
+}

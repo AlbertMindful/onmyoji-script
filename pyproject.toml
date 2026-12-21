@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "onmyoji-auto-script"
+version = "0.1.0"
+requires-python = ">=3.12"
+license = { text = "GPL" }
+dependencies = [
+    "numpy",
+    "opencv-python",
+    "adbutils",
+    "rapidocr-onnxruntime",
+    "textual",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

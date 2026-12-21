@@ -1,0 +1,6 @@
+[
+  {
+    "name": "自动探索+结界突破",
+    "code": "LIMITS = 1000\nstop_explore = tickets_full or not has_stamina or stamina_spent >= LIMITS\n\nwhile has_stamina or has_tickets:\n    explore.run_until(stop_explore, buffs=[\"exp\", \"drop\"])\n    realm_raid.run_until(tickets_empty)\n    if stamina_spent >= LIMITS:\n        break\nlog()\nreturn_courtyard()\n"
+  }
+]

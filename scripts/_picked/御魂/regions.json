@@ -1,0 +1,337 @@
+{
+  "scene": "御魂",
+  "resolution": [
+    1600,
+    900
+  ],
+  "items": [
+    {
+      "index": 1,
+      "tag": "[1]O",
+      "usage": "ocr",
+      "text_hint": "悲鸣",
+      "score": 0.9911,
+      "top_left": [
+        153,
+        772
+      ],
+      "bottom_right": [
+        266,
+        852
+      ],
+      "code": "OcrTemplate(roi=(Point(153, 772), Point(266, 852)))",
+      "kind": "rect",
+      "x1": 153,
+      "y1": 772,
+      "x2": 266,
+      "y2": 852,
+      "center": [
+        209,
+        812
+      ]
+    },
+    {
+      "index": 2,
+      "tag": "[2]S",
+      "usage": "static",
+      "temp_file": "02.png",
+      "filename": "02.png",
+      "kind": "rect",
+      "x1": 1206,
+      "y1": 738,
+      "x2": 1329,
+      "y2": 827,
+      "center": [
+        1267,
+        782
+      ]
+    },
+    {
+      "index": 3,
+      "tag": "[3]S",
+      "usage": "static",
+      "temp_file": "03.png",
+      "filename": "03.png",
+      "kind": "rect",
+      "x1": 1428,
+      "y1": 741,
+      "x2": 1560,
+      "y2": 802,
+      "center": [
+        1494,
+        771
+      ]
+    },
+    {
+      "index": 4,
+      "tag": "[4]S",
+      "usage": "static",
+      "temp_file": "04.png",
+      "filename": "04.png",
+      "kind": "rect",
+      "x1": 1058,
+      "y1": 722,
+      "x2": 1110,
+      "y2": 762,
+      "center": [
+        1084,
+        742
+      ]
+    },
+    {
+      "index": 5,
+      "tag": "[5]S",
+      "usage": "static",
+      "temp_file": "05.png",
+      "filename": "05.png",
+      "kind": "rect",
+      "x1": 952,
+      "y1": 717,
+      "x2": 990,
+      "y2": 762,
+      "center": [
+        971,
+        739
+      ]
+    },
+    {
+      "index": 6,
+      "tag": "[6]S",
+      "usage": "static",
+      "temp_file": "06.png",
+      "filename": "06.png",
+      "kind": "rect",
+      "x1": 838,
+      "y1": 727,
+      "x2": 887,
+      "y2": 764,
+      "center": [
+        862,
+        745
+      ]
+    },
+    {
+      "index": 7,
+      "tag": "[7]S",
+      "usage": "static",
+      "temp_file": "07.png",
+      "filename": "07.png",
+      "kind": "rect",
+      "x1": 168,
+      "y1": 23,
+      "x2": 297,
+      "y2": 67,
+      "center": [
+        232,
+        45
+      ]
+    },
+    {
+      "index": 8,
+      "tag": "[8]S",
+      "usage": "static",
+      "temp_file": "08.png",
+      "filename": "08.png",
+      "kind": "rect",
+      "x1": 172,
+      "y1": 16,
+      "x2": 370,
+      "y2": 71,
+      "center": [
+        271,
+        43
+      ]
+    },
+    {
+      "index": 9,
+      "tag": "[9]S",
+      "usage": "static",
+      "temp_file": "09.png",
+      "filename": "09.png",
+      "kind": "rect",
+      "x1": 180,
+      "y1": 12,
+      "x2": 453,
+      "y2": 70,
+      "center": [
+        316,
+        41
+      ]
+    },
+    {
+      "index": 10,
+      "tag": "[10]O",
+      "usage": "ocr",
+      "text_hint": "八岐大蛇",
+      "score": 0.986,
+      "top_left": [
+        35,
+        125
+      ],
+      "bottom_right": [
+        82,
+        282
+      ],
+      "code": "OcrTemplate(roi=(Point(35, 125), Point(82, 282)))",
+      "kind": "rect",
+      "x1": 35,
+      "y1": 125,
+      "x2": 82,
+      "y2": 282,
+      "center": [
+        58,
+        203
+      ]
+    },
+    {
+      "index": 11,
+      "tag": "[11]O",
+      "usage": "ocr",
+      "text_hint": "业原",
+      "score": 0.998,
+      "top_left": [
+        29,
+        328
+      ],
+      "bottom_right": [
+        86,
+        459
+      ],
+      "code": "OcrTemplate(roi=(Point(29, 328), Point(86, 459)))",
+      "kind": "rect",
+      "x1": 29,
+      "y1": 328,
+      "x2": 86,
+      "y2": 459,
+      "center": [
+        57,
+        393
+      ]
+    },
+    {
+      "index": 12,
+      "tag": "[12]O",
+      "usage": "ocr",
+      "text_hint": "电弥呼T",
+      "score": 0.713,
+      "top_left": [
+        29,
+        531
+      ],
+      "bottom_right": [
+        88,
+        655
+      ],
+      "code": "OcrTemplate(roi=(Point(29, 531), Point(88, 655)))",
+      "kind": "rect",
+      "x1": 29,
+      "y1": 531,
+      "x2": 88,
+      "y2": 655,
+      "center": [
+        58,
+        593
+      ]
+    },
+    {
+      "index": 13,
+      "tag": "[13]O",
+      "usage": "ocr",
+      "text_hint": "T",
+      "score": 0.6162,
+      "top_left": [
+        33,
+        706
+      ],
+      "bottom_right": [
+        81,
+        869
+      ],
+      "code": "OcrTemplate(roi=(Point(33, 706), Point(81, 869)))",
+      "kind": "rect",
+      "x1": 33,
+      "y1": 706,
+      "x2": 81,
+      "y2": 869,
+      "center": [
+        57,
+        787
+      ]
+    },
+    {
+      "index": 14,
+      "tag": "[14]O",
+      "usage": "ocr",
+      "text_hint": "41万",
+      "score": 0.9982,
+      "top_left": [
+        1177,
+        25
+      ],
+      "bottom_right": [
+        1277,
+        62
+      ],
+      "code": "OcrTemplate(roi=(Point(1177, 25), Point(1277, 62)))",
+      "kind": "rect",
+      "x1": 1177,
+      "y1": 25,
+      "x2": 1277,
+      "y2": 62,
+      "center": [
+        1227,
+        43
+      ]
+    },
+    {
+      "index": 15,
+      "tag": "[15]O",
+      "usage": "ocr",
+      "text_hint": "642",
+      "score": 0.9985,
+      "top_left": [
+        932,
+        22
+      ],
+      "bottom_right": [
+        1025,
+        58
+      ],
+      "code": "OcrTemplate(roi=(Point(932, 22), Point(1025, 58)))",
+      "kind": "rect",
+      "x1": 932,
+      "y1": 22,
+      "x2": 1025,
+      "y2": 58,
+      "center": [
+        978,
+        40
+      ]
+    },
+    {
+      "index": 16,
+      "tag": "[16]O",
+      "usage": "ocr",
+      "text_hint": "3620/88000",
+      "score": 0.9868,
+      "top_left": [
+        628,
+        17
+      ],
+      "bottom_right": [
+        801,
+        62
+      ],
+      "code": "OcrTemplate(roi=(Point(628, 17), Point(801, 62)))",
+      "kind": "rect",
+      "x1": 628,
+      "y1": 17,
+      "x2": 801,
+      "y2": 62,
+      "center": [
+        714,
+        39
+      ]
+    }
+  ]
+}

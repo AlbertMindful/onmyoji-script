@@ -1,0 +1,109 @@
+{
+  "scene": "御魂2",
+  "resolution": [
+    1600,
+    900
+  ],
+  "items": [
+    {
+      "index": 1,
+      "tag": "[1]O",
+      "usage": "ocr",
+      "text_hint": "壹层",
+      "score": 0.9993,
+      "top_left": [
+        154,
+        131
+      ],
+      "bottom_right": [
+        246,
+        200
+      ],
+      "code": "OcrTemplate(roi=(Point(154, 131), Point(246, 200)))",
+      "kind": "rect",
+      "x1": 154,
+      "y1": 131,
+      "x2": 246,
+      "y2": 200,
+      "center": [
+        200,
+        165
+      ]
+    },
+    {
+      "index": 2,
+      "tag": "[2]O",
+      "usage": "ocr",
+      "text_hint": "贰层",
+      "score": 0.9995,
+      "top_left": [
+        161,
+        261
+      ],
+      "bottom_right": [
+        254,
+        322
+      ],
+      "code": "OcrTemplate(roi=(Point(161, 261), Point(254, 322)))",
+      "kind": "rect",
+      "x1": 161,
+      "y1": 261,
+      "x2": 254,
+      "y2": 322,
+      "center": [
+        207,
+        291
+      ]
+    },
+    {
+      "index": 3,
+      "tag": "[3]O",
+      "usage": "ocr",
+      "text_hint": "叁层",
+      "score": 0.9894,
+      "top_left": [
+        149,
+        389
+      ],
+      "bottom_right": [
+        255,
+        435
+      ],
+      "code": "OcrTemplate(roi=(Point(149, 389), Point(255, 435)))",
+      "kind": "rect",
+      "x1": 149,
+      "y1": 389,
+      "x2": 255,
+      "y2": 435,
+      "center": [
+        202,
+        412
+      ]
+    },
+    {
+      "index": 4,
+      "tag": "[4]O",
+      "usage": "ocr",
+      "text_hint": "日蚀",
+      "score": 0.9899,
+      "top_left": [
+        159,
+        509
+      ],
+      "bottom_right": [
+        264,
+        566
+      ],
+      "code": "OcrTemplate(roi=(Point(159, 509), Point(264, 566)))",
+      "kind": "rect",
+      "x1": 159,
+      "y1": 509,
+      "x2": 264,
+      "y2": 566,
+      "center": [
+        211,
+        537
+      ]
+    }
+  ]
+}

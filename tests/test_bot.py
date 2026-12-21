@@ -1,0 +1,540 @@
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Callable, Optional
+
+import numpy as np
+import pytest
+
+import onmyoji.bot as bot_module
+from onmyoji.bot import Bot
+from onmyoji.exceptions import TargetNotNavigatedError, TemplateNotExistedError
+from onmyoji.graph import Graph
+from onmyoji.ocr_engine import OcrResult, OcrTarget
+from onmyoji.types.ocr_template import OcrTemplate
+from onmyoji.types.scene import Scene, SceneElement
+from onmyoji.types.template import Template
+from onmyoji.types.types import Point, Size
+
+
+# =============================================================================
+# 测试替身与辅助工具
+# =============================================================================
+
+
+def make_textured_image(height: int, width: int, seed: int) -> np.ndarray:
+    """生成固定种子的带纹理 BGR 图像，保证模板匹配方差不为 0 且完全可复现。"""
+    rng = np.random.default_rng(seed)
+    return rng.integers(0, 256, size=(height, width, 3), dtype=np.uint8)
+
+
+def paste(base: np.ndarray, patch: np.ndarray, x: int, y: int) -> np.ndarray:
+    """将 patch 贴到 base 的 (x, y) 位置，返回新副本。"""
+    img = base.copy()
+    h, w = patch.shape[:2]
+    img[y : y + h, x : x + w] = patch
+    return img
+
+
+def center_of(patch: np.ndarray, x: int, y: int) -> Point:
+    """计算贴在 (x, y) 处的模板中心坐标。"""
+    h, w = patch.shape[:2]
+    return Point(x + w / 2, y + h / 2)
+
+
+class FakeTemplate(Template):
+    """继承 Template 以满足 isinstance 检查，直接提供内存图像而不读磁盘。"""
+
+    def __init__(self, image: np.ndarray) -> None:
+        object.__setattr__(self, "path", Path("<memory>"))
+        self.__dict__["image"] = image
+
+
+class FakeCapturer:
+    """可控截屏器：按队列依次返回画面，支持运行时切屏模拟页面跳转。"""
+
+    def __init__(self, screens: list[np.ndarray]) -> None:
+        self.screens = list(screens)
+        self.index = 0
+        self.capture_count = 0
+
+    def capture(self) -> np.ndarray:
+        self.capture_count += 1
+        screen = self.screens[min(self.index, len(self.screens) - 1)]
+        if self.index < len(self.screens) - 1:
+            self.index += 1
+        return screen
+
+    def set_screen(self, screen: np.ndarray) -> None:
+        self.screens = [screen]
+        self.index = 0
+
+
+class FakeController:
+    """可控控制器：记录所有点击（坐标与区域大小），并支持点击回调。"""
+
+    def __init__(self, on_click: Optional[Callable[[Point, Size], None]] = None) -> None:
+        self.clicks: list[tuple[Point, Size]] = []
+        self.on_click = on_click
+
+    def click(self, x: Point, clickable_area: Size) -> Point:
+        self.clicks.append((x, clickable_area))
+        if self.on_click is not None:
+            self.on_click(x, clickable_area)
+        return x
+
+    def swipe(self, start: Point, end: Point, duration: float = 0.5) -> None:
+        pass
+
+
+class FakeOcrEngine:
+    """可控假 OCR 引擎：同时支持 find_text 与 recognize，并记录调用参数。"""
+
+    def __init__(
+        self,
+        mapping: Optional[dict[str, Point]] = None,
+        recognize_result: Optional[list[OcrResult]] = None,
+    ) -> None:
+        self.mapping: dict[str, Point] = dict(mapping or {})
+        self.recognize_result = recognize_result
+        self.calls: list[tuple[OcrTarget, np.ndarray]] = []
+        self.recognize_calls: list[np.ndarray] = []
+
+    def recognize(self, image: np.ndarray) -> Optional[list[OcrResult]]:
+        self.recognize_calls.append(image)
+        return self.recognize_result
+
+    def find_text(self, target: OcrTarget, image: np.ndarray) -> Optional[Point]:
+        self.calls.append((target, image))
+        if target.text is None:
+            return None
+        if target.is_precise:
+            return self.mapping.get(target.text)
+        for key, pt in self.mapping.items():
+            if target.text in key:
+                return pt
+        return None
+
+
+def install_fast_clock(monkeypatch: pytest.MonkeyPatch, step: float = 5.0) -> None:
+    """替换 bot 模块时钟为无等待递增假时钟，让超时测试毫秒级完成。"""
+    current = 0.0
+
+    def fake_monotonic() -> float:
+        nonlocal current
+        val = current
+        current += step
+        return val
+
+    monkeypatch.setattr(bot_module.time, "monotonic", fake_monotonic)
+    monkeypatch.setattr(bot_module.time, "sleep", lambda _: None)
+
+
+# =============================================================================
+# 公共测试环境 Fixture：隔离 Bot 依赖的全局映射、场景图与 OCR 引擎
+# =============================================================================
+
+
+@pytest.fixture
+def bot_env(monkeypatch: pytest.MonkeyPatch):
+    blank_screen = make_textured_image(300, 400, seed=100)
+
+    patches = {
+        SceneElement.BTN_START: make_textured_image(30, 40, seed=1),
+        SceneElement.SCROLL_COLLAPSED: make_textured_image(30, 40, seed=2),
+        SceneElement.SCROLL_EXPANDED: make_textured_image(30, 40, seed=3),
+        SceneElement.BTN_SHIKIGAMI_RECORDS: make_textured_image(30, 40, seed=4),
+        SceneElement.BTN_RETURN: make_textured_image(30, 40, seed=5),
+        SceneElement.LABEL_EVOKE: make_textured_image(30, 40, seed=6),
+        SceneElement.LABEL_SHIKIGAMI_RECORDS: make_textured_image(30, 40, seed=7),
+        SceneElement.BTN_REALM_RAID: make_textured_image(30, 40, seed=8),
+    }
+    evoke_versions = [
+        make_textured_image(30, 40, seed=20),
+        make_textured_image(30, 40, seed=21),
+    ]
+    ocr_roi = (Point(10, 20), Point(110, 60))
+    ocr_template = OcrTemplate(roi=ocr_roi)
+
+    fake_templates = {elem: FakeTemplate(img) for elem, img in patches.items()}
+    fake_templates[SceneElement.BTN_EVOKE] = evoke_versions
+    fake_templates[SceneElement.LABEL_PRESET] = ocr_template
+
+    fake_scene_targets_map = {
+        Scene.COURTYARD: [
+            [SceneElement.SCROLL_COLLAPSED],
+            [SceneElement.SCROLL_EXPANDED],
+        ],
+        Scene.TITLE_SCREEN: [SceneElement.BTN_START],
+        Scene.EVOKE_ROOM: [SceneElement.LABEL_EVOKE],
+        Scene.SHIKIGAMI_RECORDS: [SceneElement.LABEL_SHIKIGAMI_RECORDS],
+        Scene.EXPLORATION_MAP: [SceneElement.BTN_REALM_RAID],
+    }
+
+    fake_scene_graph = Graph(
+        {
+            (Scene.TITLE_SCREEN, Scene.COURTYARD): SceneElement.BTN_START,
+            (Scene.COURTYARD, Scene.EVOKE_ROOM): SceneElement.BTN_EVOKE,
+            (Scene.COURTYARD, Scene.SHIKIGAMI_RECORDS): SceneElement.BTN_SHIKIGAMI_RECORDS,
+            (Scene.SHIKIGAMI_RECORDS, Scene.COURTYARD): SceneElement.BTN_RETURN,
+            (Scene.EVOKE_ROOM, Scene.COURTYARD): SceneElement.BTN_RETURN,
+        }
+    )
+
+    fake_ocr = FakeOcrEngine(
+        mapping={"预设方案": Point(60, 40)},
+        recognize_result=[
+            OcrResult(
+                text="预设方案",
+                box=((0, 0), (100, 0), (100, 40), (0, 40)),
+                score=0.99,
+            )
+        ],
+    )
+
+    monkeypatch.setattr(bot_module, "TEMPLATES", fake_templates)
+    monkeypatch.setattr(bot_module, "SCENE_TARGETS_MAP", fake_scene_targets_map)
+    monkeypatch.setattr(bot_module, "SCENE_GRAPH", fake_scene_graph)
+    monkeypatch.setattr(bot_module, "SCENE_ON_SCROLL", [SceneElement.BTN_SHIKIGAMI_RECORDS])
+    monkeypatch.setattr(bot_module, "ocr", fake_ocr)
+    monkeypatch.setattr(
+        bot_module,
+        "Courtyard",
+        SimpleNamespace(SCROLL_EXPANDED=fake_templates[SceneElement.SCROLL_EXPANDED]),
+    )
+
+    return SimpleNamespace(
+        blank_screen=blank_screen,
+        patches=patches,
+        evoke_versions=evoke_versions,
+        ocr_roi=ocr_roi,
+        ocr=fake_ocr,
+        templates=fake_templates,
+    )
+
+
+# =============================================================================
+# 第 1 层：元素检测与点击（Template / Sequence / OcrTemplate）
+# =============================================================================
+
+
+def test_exists_scene_element_template_and_sequence(bot_env):
+    s_single = paste(bot_env.blank_screen, bot_env.patches[SceneElement.BTN_START], 50, 60)
+    s_seq = paste(bot_env.blank_screen, bot_env.evoke_versions[1], 120, 80)
+
+    assert Bot(FakeCapturer([s_single]), FakeController()).exists_scene_element(SceneElement.BTN_START) is True
+    assert Bot(FakeCapturer([bot_env.blank_screen]), FakeController()).exists_scene_element(SceneElement.BTN_START) is False
+    assert Bot(FakeCapturer([s_seq]), FakeController()).exists_scene_element(SceneElement.BTN_EVOKE) is True
+    assert Bot(FakeCapturer([bot_env.blank_screen]), FakeController()).exists_scene_element(SceneElement.BTN_EVOKE) is False
+
+
+@pytest.mark.parametrize(
+    ("text", "is_precise", "expected"),
+    [
+        ("预设方案", True, True),
+        ("预设", True, False),
+        ("预设", False, True),
+        ("不存在", False, False),
+    ],
+)
+def test_exists_scene_element_ocr_template(bot_env, text, is_precise, expected):
+    bot = Bot(FakeCapturer([bot_env.blank_screen]), FakeController())
+
+    assert bot.exists_scene_element(SceneElement.LABEL_PRESET, text=text, is_precise=is_precise) is expected
+    assert bot_env.ocr.calls[-1][0] == OcrTarget(text, bot_env.ocr_roi, is_precise)
+
+
+def test_click_scene_element_single_and_sequence_template(bot_env):
+    # 单模板
+    patch = bot_env.patches[SceneElement.BTN_START]
+    ctrl1 = FakeController()
+    clicked1 = Bot(FakeCapturer([paste(bot_env.blank_screen, patch, 80, 90)]), ctrl1).click_scene_element(
+        SceneElement.BTN_START
+    )
+    assert clicked1 == center_of(patch, 80, 90)
+    assert ctrl1.clicks == [(clicked1, Size(height=30, width=40))]
+
+    # 多版本序列模板（命中第 2 个版本）
+    ver = bot_env.evoke_versions[1]
+    ctrl2 = FakeController()
+    clicked2 = Bot(FakeCapturer([paste(bot_env.blank_screen, ver, 140, 70)]), ctrl2).click_scene_element(
+        SceneElement.BTN_EVOKE
+    )
+    assert clicked2 == center_of(ver, 140, 70)
+    assert ctrl2.clicks == [(clicked2, Size(height=30, width=40))]
+
+
+@pytest.mark.parametrize(("text", "is_precise"), [("预设方案", True), ("预设", False)])
+def test_click_scene_element_ocr_template_succeeds(bot_env, text, is_precise):
+    ctrl = FakeController()
+    bot = Bot(FakeCapturer([bot_env.blank_screen]), ctrl)
+
+    clicked = bot.click_scene_element(SceneElement.LABEL_PRESET, text=text, is_precise=is_precise)
+
+    assert clicked == Point(60, 40)
+    assert ctrl.clicks == [(Point(60, 40), Size(height=300, width=400))]
+    assert bot_env.ocr.calls[-1][0] == OcrTarget(text, bot_env.ocr_roi, is_precise)
+
+
+@pytest.mark.parametrize(
+    ("element", "text"),
+    [
+        (SceneElement.BTN_START, None),          # 单模板未匹配
+        (SceneElement.BTN_EVOKE, None),          # 序列模板未匹配
+        (SceneElement.LABEL_PRESET, None),       # OcrTemplate 未传 text
+        (SceneElement.LABEL_PRESET, "不存在"),    # OcrTemplate 未找到文本
+        (SceneElement.BTN_START, "预设方案"),     # 非 OcrTemplate 却传了 text
+    ],
+)
+def test_click_scene_element_raises_when_missing_or_mismatched(bot_env, element, text):
+    ctrl = FakeController()
+    bot = Bot(FakeCapturer([bot_env.blank_screen]), ctrl)
+
+    with pytest.raises(TemplateNotExistedError):
+        bot.click_scene_element(element, text=text)
+
+    assert ctrl.clicks == []
+
+
+def test_get_current_text_on_scene_element_crops_roi_and_returns_text(bot_env):
+    bot = Bot(FakeCapturer([bot_env.blank_screen]), FakeController())
+
+    text = bot.get_current_text_on_scene_element(SceneElement.LABEL_PRESET)
+
+    p1, p2 = bot_env.ocr_roi
+    expected_clip = bot_env.blank_screen[p1.y : p2.y, p1.x : p2.x]
+    assert text == "预设方案"
+    assert len(bot_env.ocr.recognize_calls) == 1
+    assert np.array_equal(bot_env.ocr.recognize_calls[0], expected_clip)
+
+
+def test_get_current_text_on_scene_element_returns_none_when_ocr_empty(bot_env):
+    bot_env.ocr.recognize_result = None
+    bot = Bot(FakeCapturer([bot_env.blank_screen]), FakeController())
+
+    assert bot.get_current_text_on_scene_element(SceneElement.LABEL_PRESET) is None
+    assert len(bot_env.ocr.recognize_calls) == 1
+
+
+@pytest.mark.parametrize("element", [SceneElement.BTN_START, SceneElement.BTN_EVOKE])
+def test_get_current_text_on_scene_element_returns_none_for_non_ocr_element(bot_env, element):
+    bot = Bot(FakeCapturer([bot_env.blank_screen]), FakeController())
+
+    assert bot.get_current_text_on_scene_element(element) is None
+    assert bot_env.ocr.recognize_calls == []
+
+
+# =============================================================================
+# 第 2 层：场景识别（detect_current_scene）
+# =============================================================================
+
+
+@pytest.mark.parametrize(
+    ("trait", "expected_scene"),
+    [
+        (SceneElement.BTN_START, Scene.TITLE_SCREEN),
+        (SceneElement.SCROLL_COLLAPSED, Scene.COURTYARD),
+        (SceneElement.SCROLL_EXPANDED, Scene.COURTYARD),
+    ],
+)
+def test_detect_current_scene_matches_single_and_or_groups(bot_env, trait, expected_scene):
+    screen = paste(bot_env.blank_screen, bot_env.patches[trait], 30, 40)
+    scene, captured = Bot(FakeCapturer([screen]), FakeController()).detect_current_scene()
+
+    assert scene == expected_scene
+    assert np.array_equal(captured, screen)
+
+
+def test_detect_current_scene_requires_all_traits_and_ignores_ocr_trait(bot_env, monkeypatch):
+    monkeypatch.setattr(
+        bot_module,
+        "SCENE_TARGETS_MAP",
+        {
+            Scene.EVOKE_ROOM: [SceneElement.LABEL_EVOKE, SceneElement.BTN_RETURN],
+            Scene.SHIKIGAMI_RECORDS: [SceneElement.LABEL_PRESET],  # OcrTemplate 不参与场景特征匹配
+        },
+    )
+    only_one = paste(bot_env.blank_screen, bot_env.patches[SceneElement.LABEL_EVOKE], 20, 20)
+    both = paste(only_one, bot_env.patches[SceneElement.BTN_RETURN], 100, 20)
+
+    assert Bot(FakeCapturer([bot_env.blank_screen]), FakeController()).detect_current_scene()[0] == Scene.UNKNOWN
+    assert Bot(FakeCapturer([only_one]), FakeController()).detect_current_scene()[0] == Scene.UNKNOWN
+    assert Bot(FakeCapturer([both]), FakeController()).detect_current_scene()[0] == Scene.EVOKE_ROOM
+
+
+# =============================================================================
+# 第 3 层：等待与超时（wait_for_scene / wait_for_scene_element / wait_and_click）
+# =============================================================================
+
+
+def test_wait_for_scene_retries_and_times_out(bot_env, monkeypatch):
+    install_fast_clock(monkeypatch, step=1.0)
+    title_screen = paste(bot_env.blank_screen, bot_env.patches[SceneElement.BTN_START], 20, 20)
+    cap = FakeCapturer([bot_env.blank_screen, bot_env.blank_screen, title_screen])
+    Bot(cap, FakeController()).wait_for_scene(Scene.TITLE_SCREEN, timeout=10.0, interval=0.5)
+    assert cap.capture_count == 3
+
+    install_fast_clock(monkeypatch, step=5.0)
+    with pytest.raises(TimeoutError):
+        Bot(FakeCapturer([bot_env.blank_screen]), FakeController()).wait_for_scene(
+            Scene.TITLE_SCREEN, timeout=10.0, interval=0.5
+        )
+
+
+def test_wait_for_scene_element_template_sequence_and_errors(bot_env, monkeypatch):
+    install_fast_clock(monkeypatch, step=1.0)
+    patch = bot_env.patches[SceneElement.BTN_RETURN]
+    cap = FakeCapturer([bot_env.blank_screen, paste(bot_env.blank_screen, patch, 60, 70)])
+    assert Bot(cap, FakeController()).wait_for_scene_element(SceneElement.BTN_RETURN) == center_of(patch, 60, 70)
+    assert cap.capture_count == 2
+
+    ver = bot_env.evoke_versions[0]
+    assert Bot(
+        FakeCapturer([paste(bot_env.blank_screen, ver, 100, 120)]), FakeController()
+    ).wait_for_scene_element(SceneElement.BTN_EVOKE) == center_of(ver, 100, 120)
+
+    # OcrTemplate 不支持 wait_for_scene_element，应直接抛 TimeoutError
+    with pytest.raises(TimeoutError):
+        Bot(FakeCapturer([bot_env.blank_screen]), FakeController()).wait_for_scene_element(
+            SceneElement.LABEL_PRESET
+        )
+
+    # 普通模板一直未出现 -> 超时
+    install_fast_clock(monkeypatch, step=5.0)
+    with pytest.raises(TimeoutError):
+        Bot(FakeCapturer([bot_env.blank_screen]), FakeController()).wait_for_scene_element(
+            SceneElement.BTN_RETURN, timeout=10.0
+        )
+
+
+def test_wait_and_click_scene_element_succeeds_and_timeout_no_click(bot_env, monkeypatch):
+    install_fast_clock(monkeypatch, step=1.0)
+    patch = bot_env.patches[SceneElement.BTN_START]
+    ctrl = FakeController()
+    clicked = Bot(
+        FakeCapturer([bot_env.blank_screen, paste(bot_env.blank_screen, patch, 40, 50)]), ctrl
+    ).wait_and_click_scene_element(SceneElement.BTN_START)
+    assert clicked == center_of(patch, 40, 50)
+    assert len(ctrl.clicks) == 1
+
+    install_fast_clock(monkeypatch, step=5.0)
+    ctrl_timeout = FakeController()
+    with pytest.raises(TimeoutError):
+        Bot(FakeCapturer([bot_env.blank_screen]), ctrl_timeout).wait_and_click_scene_element(
+            SceneElement.BTN_START, timeout=10.0
+        )
+    assert ctrl_timeout.clicks == []
+
+
+# =============================================================================
+# 第 4 层：单步跳转与多跳导航（_goto_next_scene / navigate_to）
+# =============================================================================
+
+
+def test_navigate_to_same_scene_and_non_neighbor_guard(bot_env):
+    title_screen = paste(bot_env.blank_screen, bot_env.patches[SceneElement.BTN_START], 20, 20)
+    ctrl = FakeController()
+    bot = Bot(FakeCapturer([title_screen]), ctrl)
+
+    bot.navigate_to(Scene.TITLE_SCREEN)
+    with pytest.raises(TargetNotNavigatedError):
+        bot._goto_next_scene(Scene.EVOKE_ROOM)
+
+    assert ctrl.clicks == []
+
+
+def test_navigate_to_multi_hop_succeeds(bot_env, monkeypatch):
+    """多跳导航：TITLE_SCREEN -> COURTYARD -> EVOKE_ROOM。"""
+    install_fast_clock(monkeypatch, step=1.0)
+
+    btn_start = bot_env.patches[SceneElement.BTN_START]
+    btn_evoke = bot_env.evoke_versions[0]
+    title_screen = paste(bot_env.blank_screen, btn_start, 20, 20)
+    courtyard_screen = paste(
+        paste(bot_env.blank_screen, bot_env.patches[SceneElement.SCROLL_COLLAPSED], 100, 20),
+        btn_evoke,
+        200,
+        20,
+    )
+    evoke_screen = paste(bot_env.blank_screen, bot_env.patches[SceneElement.LABEL_EVOKE], 100, 100)
+
+    start_center = center_of(btn_start, 20, 20)
+    evoke_center = center_of(btn_evoke, 200, 20)
+    cap = FakeCapturer([title_screen])
+
+    def on_click(pt: Point, _size: Size) -> None:
+        if pt == start_center:
+            cap.set_screen(courtyard_screen)
+        elif pt == evoke_center:
+            cap.set_screen(evoke_screen)
+
+    ctrl = FakeController(on_click=on_click)
+    Bot(cap, ctrl).navigate_to(Scene.EVOKE_ROOM)
+
+    assert [pt for pt, _ in ctrl.clicks] == [start_center, evoke_center]
+
+
+def test_navigate_to_courtyard_scroll_target_expands_scroll_first(bot_env, monkeypatch):
+    """庭院卷轴收起时前往卷轴内目标（式神录），应先展开卷轴再点击入口。"""
+    install_fast_clock(monkeypatch, step=1.0)
+
+    scroll_collapsed = bot_env.patches[SceneElement.SCROLL_COLLAPSED]
+    btn_shikigami = bot_env.patches[SceneElement.BTN_SHIKIGAMI_RECORDS]
+    courtyard_collapsed = paste(bot_env.blank_screen, scroll_collapsed, 100, 20)
+    courtyard_expanded = paste(
+        paste(bot_env.blank_screen, bot_env.patches[SceneElement.SCROLL_EXPANDED], 180, 20),
+        btn_shikigami,
+        20,
+        100,
+    )
+    shikigami_screen = paste(
+        bot_env.blank_screen, bot_env.patches[SceneElement.LABEL_SHIKIGAMI_RECORDS], 180, 100
+    )
+
+    scroll_center = center_of(scroll_collapsed, 100, 20)
+    shikigami_center = center_of(btn_shikigami, 20, 100)
+    cap = FakeCapturer([courtyard_collapsed])
+
+    def on_click(pt: Point, _size: Size) -> None:
+        if pt == scroll_center:
+            cap.set_screen(courtyard_expanded)
+        elif pt == shikigami_center:
+            cap.set_screen(shikigami_screen)
+
+    ctrl = FakeController(on_click=on_click)
+    Bot(cap, ctrl).navigate_to(Scene.SHIKIGAMI_RECORDS)
+
+    assert [pt for pt, _ in ctrl.clicks] == [scroll_center, shikigami_center]
+
+
+def test_navigate_to_recovers_after_failed_hop(bot_env, monkeypatch):
+    """首次点击未切屏时，应重新检测当前场景并重试，最终到达目标。"""
+    install_fast_clock(monkeypatch, step=5.0)
+
+    btn_start = bot_env.patches[SceneElement.BTN_START]
+    title_screen = paste(bot_env.blank_screen, btn_start, 20, 20)
+    courtyard_screen = paste(bot_env.blank_screen, bot_env.patches[SceneElement.SCROLL_COLLAPSED], 100, 20)
+    start_center = center_of(btn_start, 20, 20)
+
+    cap = FakeCapturer([title_screen])
+    attempts = 0
+
+    def on_click(pt: Point, _size: Size) -> None:
+        nonlocal attempts
+        if pt == start_center:
+            attempts += 1
+            if attempts >= 2:
+                cap.set_screen(courtyard_screen)
+
+    Bot(cap, FakeController(on_click=on_click)).navigate_to(Scene.COURTYARD)
+    assert attempts == 2
+
+
+def test_navigate_to_raises_on_unknown_start_or_stuck_scene(bot_env, monkeypatch):
+    install_fast_clock(monkeypatch, step=5.0)
+
+    with pytest.raises(TargetNotNavigatedError):
+        Bot(FakeCapturer([bot_env.blank_screen]), FakeController()).navigate_to(Scene.EVOKE_ROOM)
+
+    title_screen = paste(bot_env.blank_screen, bot_env.patches[SceneElement.BTN_START], 20, 20)
+    with pytest.raises(TargetNotNavigatedError):
+        Bot(FakeCapturer([title_screen]), FakeController()).navigate_to(Scene.EVOKE_ROOM)

@@ -1,0 +1,100 @@
+{
+  "scene": "结界突破",
+  "resolution": [
+    1600,
+    900
+  ],
+  "items": [
+    {
+      "index": 1,
+      "tag": "[1]S",
+      "usage": "static",
+      "temp_file": "01.png",
+      "filename": "01.png",
+      "kind": "rect",
+      "x1": 1200,
+      "y1": 705,
+      "x2": 1425,
+      "y2": 780,
+      "center": [
+        1312,
+        742
+      ]
+    },
+    {
+      "index": 2,
+      "tag": "[2]O",
+      "usage": "ocr",
+      "text_hint": "9",
+      "score": 0.9339,
+      "top_left": [
+        946,
+        719
+      ],
+      "bottom_right": [
+        1010,
+        792
+      ],
+      "code": "OcrTemplate(roi=(Point(946, 719), Point(1010, 792)))",
+      "kind": "rect",
+      "x1": 946,
+      "y1": 719,
+      "x2": 1010,
+      "y2": 792,
+      "center": [
+        978,
+        755
+      ]
+    },
+    {
+      "index": 3,
+      "tag": "[3]O",
+      "usage": "ocr",
+      "text_hint": "9",
+      "score": 0.9819,
+      "top_left": [
+        738,
+        725
+      ],
+      "bottom_right": [
+        796,
+        799
+      ],
+      "code": "OcrTemplate(roi=(Point(738, 725), Point(796, 799)))",
+      "kind": "rect",
+      "x1": 738,
+      "y1": 725,
+      "x2": 796,
+      "y2": 799,
+      "center": [
+        767,
+        762
+      ]
+    },
+    {
+      "index": 4,
+      "tag": "[4]O",
+      "usage": "ocr",
+      "text_hint": "3",
+      "score": 0.9764,
+      "top_left": [
+        522,
+        727
+      ],
+      "bottom_right": [
+        596,
+        798
+      ],
+      "code": "OcrTemplate(roi=(Point(522, 727), Point(596, 798)))",
+      "kind": "rect",
+      "x1": 522,
+      "y1": 727,
+      "x2": 596,
+      "y2": 798,
+      "center": [
+        559,
+        762
+      ]
+    }
+  ]
+}
