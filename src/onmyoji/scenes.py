@@ -148,7 +148,7 @@ class SoulZone:
     BTN_TEAM_PRESET = Template(AssetsPath.BTN_SOUL_TEAM_PRESET)
     ICON_TEAM_UNLOCKED = Template(AssetsPath.ICON_SOUL_TEAM_UNLOCKED, roi=(Point(820, 770), Point(960, 895)))
     BTN_ONMYOJI_MINI = Template(AssetsPath.BTN_ONMYOJI_MINI)
-    OCR_STORAGE = OcrTemplate(roi=(Point(628, 17), Point(801, 62)))
+    OCR_STORAGE = OcrTemplate(roi=(Point(600, 0), Point(860, 85)))
     OCR_TICKET = OcrTemplate(roi=(Point(915, 20), Point(1025, 78)))
     OCR_OROCHI_CARD = OcrTemplate(roi=(Point(127, 168), Point(407, 599)))
     OCR_TAB_OROCHI = OcrTemplate(roi=(Point(35, 125), Point(82, 282)))

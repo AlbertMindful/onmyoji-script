@@ -200,6 +200,11 @@ def test_normalize_helpers_and_stamina_cost() -> None:
 
     assert parse_soul_storage("3652/8000") == (3652, 8000)
     assert parse_soul_storage("8000 / 8000") == (8000, 8000)
+    assert parse_soul_storage("8004/8000") == (8004, 8000)
+    # 过滤 OCR 截断或数字重复导致的误判（如 '3652/8'、'3652/800'、'33652/8000'）
+    assert parse_soul_storage("3652/8") is None
+    assert parse_soul_storage("3652/800") is None
+    assert parse_soul_storage("33652/8000") is None
     assert parse_soul_storage("invalid") is None
 
 
@@ -258,6 +263,14 @@ def test_real_soul_zone_captures_detection_and_ocr() -> None:
     assert parse_sougenbi_ticket_count(sougenbi, "贪之阵") == 3
     assert parse_sougenbi_ticket_count(sougenbi, "嗔之阵") == 7
     assert parse_sougenbi_ticket_count(sougenbi, "痴之阵") == 225
+
+    # 6) 御魂容量 OCR 读取（回归测试：不得被 RapidOCR 拆成 '3652/8' 误判满仓）
+    for storage_img in (orochi, himiko):
+        bot = Bot(_DummyCapturer(storage_img), _DummyController())
+        raw_storage = bot.get_current_text_on_scene_element(
+            SceneElement.OCR_SOUL_STORAGE, screen=storage_img
+        )
+        assert parse_soul_storage(raw_storage) == (3652, 8000)
 
 
 # ---------------------------------------------------------------------------
@@ -515,14 +528,49 @@ def test_tui_soul_zone_form_and_80x24_layout(tmp_path: Path) -> None:
 
             assert not app.query_one("#form-soul-zone").has_class("hidden")
             assert app.query_one("#form-explore").has_class("hidden")
-            assert app.query_one("#soul-stage", Input).value == "悲鸣"
 
-            # 切换副本到业原火，默认层数与最低体力联动更新
+            stage_select = app.query_one("#soul-stage", Select)
+            assert stage_select.value == "悲鸣"
+            assert [val for _, val in SoulDungeon.OROCHI.stage_options] == [
+                "壹层", "贰层", "叁层", "肆层", "伍层", "陆层",
+                "柒层", "捌层", "玖层", "拾层", "悲鸣", "神罚",
+            ]
+            assert [val for _, val in stage_select._options] == list(SoulDungeon.OROCHI.stages)
+
+            # 八岐大蛇切换层数到拾层，最低体力联动为 6；切回神罚联动为 12
+            stage_select.value = "拾层"
+            await pilot.pause()
+            assert app.query_one("#soul-min-stamina", Input).value == "6"
+            stage_select.value = "神罚"
+            await pilot.pause()
+            assert app.query_one("#soul-min-stamina", Input).value == "12"
+
+            # 切换副本到业原火，下拉框选项、默认层数与最低体力联动更新
             dungeon_select = app.query_one("#soul-dungeon", Select)
             dungeon_select.value = SoulDungeon.SOUGENBI.value
             await pilot.pause()
-            assert app.query_one("#soul-stage", Input).value == "痴之阵"
+            assert [val for _, val in stage_select._options] == ["贪之阵", "嗔之阵", "痴之阵"]
+            assert stage_select.value == "痴之阵"
             assert app.query_one("#soul-min-stamina", Input).value == "0"
+
+            # 切换副本到日轮之陨与永生之海，验证层数下拉框选项顺序
+            dungeon_select.value = SoulDungeon.HIMIKO.value
+            await pilot.pause()
+            assert [val for _, val in stage_select._options] == ["壹层", "贰层", "叁层", "日蚀"]
+            assert stage_select.value == "日蚀"
+            assert app.query_one("#soul-min-stamina", Input).value == "6"
+
+            dungeon_select.value = SoulDungeon.SEA.value
+            await pilot.pause()
+            assert [val for _, val in stage_select._options] == ["壹层", "贰层", "叁层", "肆层"]
+            assert stage_select.value == "肆层"
+            assert app.query_one("#soul-min-stamina", Input).value == "18"
+
+            # 切回业原火并选择“贪之阵”添加到执行队列
+            dungeon_select.value = SoulDungeon.SOUGENBI.value
+            await pilot.pause()
+            stage_select.value = "贪之阵"
+            await pilot.pause()
 
             # 切换复杂配置可见
             app.query_one("#select-config-mode", Select).value = ConfigMode.ADVANCED.value
@@ -540,7 +588,7 @@ def test_tui_soul_zone_form_and_80x24_layout(tmp_path: Path) -> None:
             assert added.task_type is TaskType.SOUL_ZONE
             assert isinstance(added.config, SoulZoneConfig)
             assert added.config.dungeon is SoulDungeon.SOUGENBI
-            assert added.config.resolved_stage == "痴之阵"
+            assert added.config.resolved_stage == "贪之阵"
             assert added.config.max_battles == 12
 
     asyncio.run(_run())

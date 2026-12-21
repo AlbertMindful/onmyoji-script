@@ -80,6 +80,43 @@ class SoulDungeon(enum.Enum):
             SoulDungeon.SEA: ("壹层", "贰层", "叁层", "肆层"),
         }[self]
 
+    @property
+    def stage_options(self) -> tuple[tuple[str, str], ...]:
+        """按游戏内从上至下顺序返回下拉框 (展示文本, 规范层数名) 选项。"""
+        return {
+            SoulDungeon.OROCHI: (
+                ("壹层 (1层)", "壹层"),
+                ("贰层 (2层)", "贰层"),
+                ("叁层 (3层)", "叁层"),
+                ("肆层 (4层)", "肆层"),
+                ("伍层 (5层)", "伍层"),
+                ("陆层 (6层)", "陆层"),
+                ("柒层 (7层)", "柒层"),
+                ("捌层 (8层)", "捌层"),
+                ("玖层 (9层)", "玖层"),
+                ("拾层 (10层)", "拾层"),
+                ("悲鸣 (魂土)", "悲鸣"),
+                ("神罚 (魂王)", "神罚"),
+            ),
+            SoulDungeon.SOUGENBI: (
+                ("贪之阵", "贪之阵"),
+                ("嗔之阵", "嗔之阵"),
+                ("痴之阵", "痴之阵"),
+            ),
+            SoulDungeon.HIMIKO: (
+                ("壹层 (1层)", "壹层"),
+                ("贰层 (2层)", "贰层"),
+                ("叁层 (3层)", "叁层"),
+                ("日蚀", "日蚀"),
+            ),
+            SoulDungeon.SEA: (
+                ("壹层 (1层)", "壹层"),
+                ("贰层 (2层)", "贰层"),
+                ("叁层 (3层)", "叁层"),
+                ("肆层 (4层)", "肆层"),
+            ),
+        }[self]
+
 
 # 御魂总览页 (Scene.SOUL_ZONE) 四个副本卡片的点击区域（1600x900 实测）
 _OVERVIEW_CARD_ZONES: dict[SoulDungeon, tuple[Point, Size]] = {
@@ -305,14 +342,21 @@ class SoulZoneStats:
 
 
 def parse_soul_storage(text: Optional[str]) -> Optional[tuple[int, int]]:
-    """解析顶部御魂容量文本，如 '3652/8000' -> (3652, 8000)。"""
+    """解析顶部御魂容量文本，如 '3652/8000' -> (3652, 8000)。
+
+    过滤明显的 OCR 截断/重复数字误识别（如 '3652/8'、'3652/800' 或 '33652/8000'），
+    避免将未满仓误判为满仓而提前中止任务。
+    """
     if not text:
         return None
     cleaned = text.replace(" ", "").replace(",", "")
     m = _RATIO_PATTERN.search(cleaned)
     if not m:
         return None
-    return int(m.group(1)), int(m.group(2))
+    curr, cap = int(m.group(1)), int(m.group(2))
+    if cap < 1000 or curr > cap + 1000:
+        return None
+    return curr, cap
 
 
 def parse_sougenbi_ticket_count(
@@ -761,6 +805,7 @@ class SoulZoneRunner:
         if self.config.stop_on_storage_full and stats.last_storage is not None:
             curr, cap = stats.last_storage
             if cap > 0 and curr >= cap:
+                logger.info("检测到御魂满仓 (%d/%d)，准备停止", curr, cap)
                 return SoulZoneStopReason.STORAGE_FULL
 
         return None

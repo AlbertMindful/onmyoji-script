@@ -1969,9 +1969,10 @@ class OnmyojiTUI(App[None]):
                                     )
                                 with Horizontal(classes="form-row"):
                                     yield Label("目标层数", classes="field-label")
-                                    yield Input(
-                                        value="悲鸣",
-                                        placeholder="如:悲鸣/神罚/拾层/痴之阵",
+                                    yield Select(
+                                        list(SoulDungeon.OROCHI.stage_options),
+                                        value=SoulDungeon.OROCHI.default_stage,
+                                        allow_blank=False,
                                         compact=True,
                                         id="soul-stage",
                                         classes="field-input",
@@ -2388,9 +2389,25 @@ class OnmyojiTUI(App[None]):
             dungeon = SoulDungeon(str(event.value))
         except ValueError:
             return
-        self.query_one("#soul-stage", Input).value = dungeon.default_stage
+        stage_select = self.query_one("#soul-stage", Select)
+        stage_select.set_options(list(dungeon.stage_options))
+        stage_select.value = dungeon.default_stage
         default_cost = stamina_cost_for_stage(dungeon, dungeon.default_stage)
         self.query_one("#soul-min-stamina", Input).value = str(default_cost)
+
+    @on(Select.Changed, "#soul-stage")
+    def _handle_soul_stage_changed(self, event: Select.Changed) -> None:
+        if not self.is_mounted:
+            return
+        try:
+            dungeon = SoulDungeon(str(self.query_one("#soul-dungeon", Select).value))
+        except ValueError:
+            return
+        stage = str(event.value).strip() if event.value is not Select.BLANK else ""
+        if not stage or stage not in dungeon.stages:
+            return
+        cost = stamina_cost_for_stage(dungeon, stage)
+        self.query_one("#soul-min-stamina", Input).value = str(cost)
 
     @on(Select.Changed, "#select-config-mode")
     def _handle_config_mode_changed(self, event: Select.Changed) -> None:
@@ -2571,7 +2588,12 @@ class OnmyojiTUI(App[None]):
         if task_type is TaskType.SOUL_ZONE:
             dungeon_raw = str(self.query_one("#soul-dungeon", Select).value)
             dungeon = SoulDungeon(dungeon_raw)
-            stage = self.query_one("#soul-stage", Input).value.strip() or dungeon.default_stage
+            stage_raw = self.query_one("#soul-stage", Select).value
+            stage = (
+                str(stage_raw).strip()
+                if stage_raw is not Select.BLANK and str(stage_raw).strip()
+                else dungeon.default_stage
+            )
             max_battles = _parse_int(
                 self.query_one("#soul-max-battles", Input).value, 20, minimum=0
             )
