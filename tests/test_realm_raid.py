@@ -473,3 +473,109 @@ def test_realm_raid_dismisses_milestone_reward_popup_before_scanning() -> None:
     assert stats.stop_reason == RealmRaidStopReason.NO_TICKETS
     assert len(bot.controller.clicks) == 2
     assert all(pt.y >= 840 for pt, _ in bot.controller.clicks)
+
+
+def test_real_realm_screenshot_detects_unlocked_team_icon() -> None:
+    """用原生结界突破截图验证未固定阵容锁图标能精准匹配且不会在探索界面误报。"""
+    realm_img = cv2.imread(str(AssetsPath.REALM))
+    stage_img = cv2.imread(str(AssetsPath.EXPLORATION_STAGE))
+    assert realm_img is not None and stage_img is not None
+
+    bot_realm = Bot(FakeCapturer(realm_img), FakeController())  # type: ignore[arg-type]
+    assert bot_realm.exists_scene_element(
+        SceneElement.ICON_REALM_TEAM_UNLOCKED, screen=realm_img
+    ) is True
+
+    bot_stage = Bot(FakeCapturer(stage_img), FakeController())  # type: ignore[arg-type]
+    assert bot_stage.exists_scene_element(
+        SceneElement.ICON_REALM_TEAM_UNLOCKED, screen=stage_img
+    ) is False
+
+
+def test_realm_raid_locks_team_before_attacking() -> None:
+    """进入结界突破检测到未固定阵容时，先点击锁图标开启固定阵容，再进攻目标。"""
+    bot = FakeRealmBot()
+    bot.scene_queue = [
+        Scene.REALM_RAID,  # 主循环进入
+        Scene.REALM_RAID,  # 点击锁图标后复检（已锁定）
+        Scene.UNKNOWN,     # _attack_target 离开面板进入战斗
+        Scene.REALM_RAID,  # _handle_battle 结束返回面板
+        Scene.REALM_RAID,  # 战后复检该格已破
+        Scene.REALM_RAID,  # 下一轮达到 max_battles=1 停止
+    ]
+    team_locked = {"locked": False}
+    events: list[str] = []
+
+    orig_exists = bot.exists_scene_element
+    orig_click_elem = bot.click_scene_element
+    orig_wait_click = bot.wait_and_click_scene_element
+
+    def custom_exists(element: SceneElement, text=None, is_precise: bool = True) -> bool:
+        if element == SceneElement.ICON_REALM_TEAM_UNLOCKED:
+            return not team_locked["locked"]
+        return orig_exists(element, text=text, is_precise=is_precise)
+
+    def custom_click_elem(element: SceneElement, text=None, is_precise: bool = True) -> Point:
+        if element == SceneElement.ICON_REALM_TEAM_UNLOCKED:
+            team_locked["locked"] = True
+            events.append("lock_team")
+        return orig_click_elem(element, text=text, is_precise=is_precise)
+
+    def custom_wait_click(element: SceneElement, timeout: float = 10.0, interval: float = 0.5) -> Point:
+        if element == SceneElement.BTN_REALM_ATTACK:
+            events.append("attack")
+        return orig_wait_click(element, timeout=timeout, interval=interval)
+
+    bot.exists_scene_element = custom_exists  # type: ignore[method-assign]
+    bot.click_scene_element = custom_click_elem  # type: ignore[method-assign]
+    bot.wait_and_click_scene_element = custom_wait_click  # type: ignore[method-assign]
+
+    scan_results = [
+        [RealmTarget(0, 0, Point(387, 256), is_broken=False)],
+        [RealmTarget(0, 0, Point(387, 256), is_broken=True)],
+    ]
+    runner = RealmRaidRunner(
+        bot,  # type: ignore[arg-type]
+        _fast_realm_config(max_battles=1, ensure_team_locked=True),
+        sleep_fn=lambda _: None,
+        target_scanner=lambda _: scan_results.pop(0),
+    )
+
+    stats = runner.run()
+    assert stats.battles_won == 1
+    assert team_locked["locked"] is True
+    assert events == ["lock_team", "attack"]
+
+
+def test_realm_raid_skips_team_lock_when_disabled() -> None:
+    """配置 ensure_team_locked=False 时不点击结界突破固定阵容锁图标。"""
+    bot = FakeRealmBot()
+    bot.scene_queue = [
+        Scene.REALM_RAID,
+        Scene.UNKNOWN,
+        Scene.REALM_RAID,
+        Scene.REALM_RAID,
+        Scene.REALM_RAID,
+    ]
+    bot.exists_scene_element = (  # type: ignore[method-assign]
+        lambda elem, text=None, is_precise=True: elem
+        == SceneElement.ICON_REALM_TEAM_UNLOCKED
+    )
+    scan_results = [
+        [RealmTarget(0, 0, Point(387, 256), is_broken=False)],
+        [RealmTarget(0, 0, Point(387, 256), is_broken=True)],
+    ]
+    runner = RealmRaidRunner(
+        bot,  # type: ignore[arg-type]
+        _fast_realm_config(max_battles=1, ensure_team_locked=False),
+        sleep_fn=lambda _: None,
+        target_scanner=lambda _: scan_results.pop(0),
+    )
+
+    stats = runner.run()
+    assert stats.battles_won == 1
+    assert all(
+        elem != SceneElement.ICON_REALM_TEAM_UNLOCKED
+        for elem, _ in bot.clicked_elements
+    )
+

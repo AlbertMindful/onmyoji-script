@@ -672,3 +672,111 @@ def test_handle_battle_reuses_single_capture_per_tick() -> None:
     assert end_scene == Scene.EXPLORATION_STAGE
     # 仅 2 轮轮询（1 帧 UNKNOWN + 1 帧 EXPLORATION_STAGE），每轮严格只截 1 次图
     assert capturer.calls == 2
+
+
+def test_real_exploration_screenshot_detects_unlocked_team_icon() -> None:
+    """用原生探索副本截图验证未固定阵容锁图标能精准匹配且不会在结界界面误报。"""
+    stage_img = cv2.imread(str(AssetsPath.EXPLORATION_STAGE))
+    realm_img = cv2.imread(str(AssetsPath.REALM))
+    assert stage_img is not None and realm_img is not None
+
+    bot_stage = Bot(FakeCapturer(stage_img), FakeController())  # type: ignore[arg-type]
+    assert bot_stage.exists_scene_element(
+        SceneElement.ICON_EXPLORE_TEAM_UNLOCKED, screen=stage_img
+    ) is True
+
+    bot_realm = Bot(FakeCapturer(realm_img), FakeController())  # type: ignore[arg-type]
+    assert bot_realm.exists_scene_element(
+        SceneElement.ICON_EXPLORE_TEAM_UNLOCKED, screen=realm_img
+    ) is False
+
+
+def test_exploration_locks_team_before_engaging_monsters() -> None:
+    """进入探索副本检测到未固定阵容时，先点击锁图标开启固定阵容，再点怪进入战斗。"""
+    bot = FakeBot()
+    bot.scene_queue = [
+        Scene.EXPLORATION_STAGE,  # run() 初始场景
+        Scene.EXPLORATION_STAGE,  # _run_stage_loop 进入走廊
+        Scene.EXPLORATION_STAGE,  # 点击锁图标后复检画面（已锁定）
+        Scene.UNKNOWN,            # _engage_monster 离开走廊进入战斗
+        Scene.EXPLORATION_STAGE,  # _handle_battle 返回走廊
+        Scene.EXPLORATION_STAGE,  # 达到 max_battles=1 停止
+    ]
+    team_locked = {"locked": False}
+    events: list[str] = []
+
+    orig_exists = bot.exists_scene_element
+    orig_click_elem = bot.click_scene_element
+    orig_ctrl_click = bot.controller.click
+
+    def custom_exists(element: SceneElement, text=None, is_precise: bool = True) -> bool:
+        if element == SceneElement.ICON_EXPLORE_TEAM_UNLOCKED:
+            return not team_locked["locked"]
+        return orig_exists(element, text=text, is_precise=is_precise)
+
+    def custom_click_elem(element: SceneElement, text=None, is_precise: bool = True) -> Point:
+        if element == SceneElement.ICON_EXPLORE_TEAM_UNLOCKED:
+            team_locked["locked"] = True
+            events.append("lock_team")
+        return orig_click_elem(element, text=text, is_precise=is_precise)
+
+    def custom_ctrl_click(x: Point, area: Size) -> Point:
+        if x == Point(1180, 360):
+            events.append("click_monster")
+        return orig_ctrl_click(x, area)
+
+    bot.exists_scene_element = custom_exists  # type: ignore[method-assign]
+    bot.click_scene_element = custom_click_elem  # type: ignore[method-assign]
+    bot.controller.click = custom_ctrl_click  # type: ignore[method-assign]
+
+    monster = MonsterCandidate(
+        battle_icon_center=Point(1180, 360),
+        buffs=frozenset({MonsterBuff.EXP}),
+        buff_scores={MonsterBuff.EXP: 0.95},
+    )
+    runner = ExplorationRunner(
+        bot,  # type: ignore[arg-type]
+        _fast_config(max_battles=1, repeat_chapter=False, ensure_team_locked=True),
+        sleep_fn=lambda _: None,
+        monster_detector=lambda _: [monster],
+    )
+
+    stats = runner.run()
+    assert stats.battles_completed == 1
+    assert team_locked["locked"] is True
+    assert events == ["lock_team", "click_monster"]
+
+
+def test_exploration_skips_team_lock_when_disabled() -> None:
+    """配置 ensure_team_locked=False 时不点击固定阵容锁图标。"""
+    bot = FakeBot()
+    bot.scene_queue = [
+        Scene.EXPLORATION_STAGE,
+        Scene.EXPLORATION_STAGE,
+        Scene.UNKNOWN,
+        Scene.EXPLORATION_STAGE,
+        Scene.EXPLORATION_STAGE,
+    ]
+    bot.exists_scene_element = (  # type: ignore[method-assign]
+        lambda elem, text=None, is_precise=True: elem
+        == SceneElement.ICON_EXPLORE_TEAM_UNLOCKED
+    )
+    monster = MonsterCandidate(
+        battle_icon_center=Point(1180, 360),
+        buffs=frozenset({MonsterBuff.EXP}),
+        buff_scores={MonsterBuff.EXP: 0.95},
+    )
+    runner = ExplorationRunner(
+        bot,  # type: ignore[arg-type]
+        _fast_config(max_battles=1, repeat_chapter=False, ensure_team_locked=False),
+        sleep_fn=lambda _: None,
+        monster_detector=lambda _: [monster],
+    )
+
+    stats = runner.run()
+    assert stats.battles_completed == 1
+    assert all(
+        elem != SceneElement.ICON_EXPLORE_TEAM_UNLOCKED
+        for elem, _ in bot.clicked_elements
+    )
+

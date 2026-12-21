@@ -74,6 +74,7 @@ class AssetsPath:
     ICON_EXPLORE_BATTLE = ASSETS_DIR / "icon_explore_battle.png"
     ICON_EXPLORE_BOSS = ASSETS_DIR / "icon_explore_boss.png"
     ICON_EXPLORE_CHEST = ASSETS_DIR / "icon_explore_chest.png"
+    ICON_EXPLORE_TEAM_UNLOCKED = ASSETS_DIR / "icon_explore_team_unlocked.png"
     BUFF_EXPLORE_EXP = ASSETS_DIR / "buff_explore_exp.png"
     BUFF_EXPLORE_COIN = ASSETS_DIR / "buff_explore_coin.png"
     BUFF_EXPLORE_DROP = ASSETS_DIR / "buff_explore_drop.png"
@@ -94,6 +95,7 @@ class AssetsPath:
     BTN_REALM_REFRESH = ASSETS_DIR / "button_realm_refresh.png"
     BTN_REALM_ATTACK = ASSETS_DIR / "button_realm_attack.png"
     BTN_REALM_SHIKIGAMI_MINI = ASSETS_DIR / "button_realm_shikigami_mini.png"
+    ICON_REALM_TEAM_UNLOCKED = ASSETS_DIR / "icon_realm_team_unlocked.png"
 
     # 战斗 (Battle)
     BTN_BATTLE_PREPARE = ASSETS_DIR / "button_battle_prepare.png"

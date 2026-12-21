@@ -90,6 +90,7 @@ class RealmRaidConfig:
     skip_failed_targets: bool = True
     auto_navigate: bool = False
     ensure_auto_battle: bool = True
+    ensure_team_locked: bool = True
     broken_threshold: float = 0.75
     reward_popup_threshold: float = 0.78
 
@@ -517,6 +518,42 @@ class RealmRaidRunner:
 
         return False
 
+    def _ensure_team_locked(self, screen: np.ndarray) -> np.ndarray:
+        """在结界突破界面检查是否已开启固定阵容，若锁处于解锁态则先点击锁定再继续。"""
+        if not self.config.ensure_team_locked:
+            return screen
+        current = screen
+        attempts = min(3, max(1, self.config.action_retries))
+        for attempt in range(attempts):
+            if not self._exists_on_frame(
+                SceneElement.ICON_REALM_TEAM_UNLOCKED, current
+            ):
+                if attempt > 0:
+                    logger.info("结界突破已开启固定阵容")
+                return current
+            logger.info(
+                "结界突破检测到未固定阵容，点击开启固定阵容 (%d/%d)",
+                attempt + 1,
+                attempts,
+            )
+            try:
+                self._click_on_frame(
+                    SceneElement.ICON_REALM_TEAM_UNLOCKED, current
+                )
+            except TemplateNotExistedError:
+                return current
+            self._human_pause(self.config.action_delay_range)
+            if self.config.poll_interval > 0:
+                self._sleep(min(self.config.poll_interval, 0.35))
+            _, current = self.bot.detect_current_scene()
+        if not self._exists_on_frame(
+            SceneElement.ICON_REALM_TEAM_UNLOCKED, current
+        ):
+            logger.info("结界突破已开启固定阵容")
+        else:
+            logger.warning("多次点击结界突破固定阵容锁图标后仍显示未固定，继续执行")
+        return current
+
     def run(self) -> RealmRaidStats:
         """执行结界突破循环：打完当页 9 个直至自动刷新计为 1 轮；同一玩家最多尝试 max_attempts_per_target 次，打不过即刷新。"""
         stats = RealmRaidStats()
@@ -526,6 +563,7 @@ class RealmRaidRunner:
         retry_slot: Optional[tuple[int, int]] = None
         rounds_done = 0
         max_attempts = max(1, self.config.max_attempts_per_target)
+        team_lock_checked = False
 
         if self.config.auto_navigate:
             self._navigate_to_realm_with_retry()
@@ -559,6 +597,10 @@ class RealmRaidRunner:
                 stats.stopped_scene = scene
                 stats.stop_reason = RealmRaidStopReason.NO_TICKETS
                 return stats
+
+            if not team_lock_checked:
+                screen = self._ensure_team_locked(screen)
+                team_lock_checked = True
 
             targets = self._scan_targets(screen)
             broken_before = sum(1 for t in targets if t.is_broken)

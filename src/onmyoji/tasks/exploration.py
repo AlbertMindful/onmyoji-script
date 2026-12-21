@@ -135,6 +135,7 @@ class ExplorationConfig:
 
     # --- 战斗与拟人化节奏 ---
     ensure_auto_battle: bool = True
+    ensure_team_locked: bool = True
     steps_per_sweep: int = 3
     max_empty_sweeps: int = 2
     poll_interval: float = 0.25
@@ -1250,6 +1251,42 @@ class ExplorationRunner:
 
         return None
 
+    def _ensure_team_locked(self, screen: np.ndarray) -> np.ndarray:
+        """在探索副本内检查是否已开启固定阵容，若锁处于解锁态则先点击锁定再继续。"""
+        if not self.config.ensure_team_locked:
+            return screen
+        current = screen
+        attempts = min(3, max(1, self.config.action_retries))
+        for attempt in range(attempts):
+            if not self._exists_on_frame(
+                SceneElement.ICON_EXPLORE_TEAM_UNLOCKED, current
+            ):
+                if attempt > 0:
+                    logger.info("探索副本已开启固定阵容")
+                return current
+            logger.info(
+                "探索副本检测到未固定阵容，点击开启固定阵容 (%d/%d)",
+                attempt + 1,
+                attempts,
+            )
+            try:
+                self._click_on_frame(
+                    SceneElement.ICON_EXPLORE_TEAM_UNLOCKED, current
+                )
+            except TemplateNotExistedError:
+                return current
+            self._human_pause(self.config.action_delay_range)
+            if self.config.poll_interval > 0:
+                self._sleep(min(self.config.poll_interval, 0.35))
+            _, current = self.bot.detect_current_scene()
+        if not self._exists_on_frame(
+            SceneElement.ICON_EXPLORE_TEAM_UNLOCKED, current
+        ):
+            logger.info("探索副本已开启固定阵容")
+        else:
+            logger.warning("多次点击探索固定阵容锁图标后仍显示未固定，继续执行")
+        return current
+
     def _run_stage_loop(
         self, stats: ExplorationStats
     ) -> tuple[Optional[StopReason], Scene]:
@@ -1258,6 +1295,7 @@ class ExplorationRunner:
         steps_in_current_dir = 0
         empty_sweeps = 0
         target_steps = self._next_sweep_steps()
+        team_lock_checked = False
 
         while True:
             scene, screen = self._wait_for_scenes_with_frame(
@@ -1278,6 +1316,10 @@ class ExplorationRunner:
             if scene != Scene.EXPLORATION_STAGE:
                 stats.detail = f"unexpected_scene:{scene.name}"
                 return StopReason.UNSUPPORTED_SCENE, scene
+
+            if not team_lock_checked:
+                screen = self._ensure_team_locked(screen)
+                team_lock_checked = True
 
             # 若当前走廊已出现打完 BOSS 的宝箱，直接复用当前帧检测并领取退出
             if self._detect_chests(screen):
