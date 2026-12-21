@@ -121,7 +121,7 @@ class ExplorationChapter:
 class ExplorationStage:
     """探索副本内走廊界面。"""
 
-    LABEL_STAGE = Template(AssetsPath.LABEL_EXPLORE_STAGE, roi=(Point(1045, 750), Point(1345, 900)))
+    LABEL_STAGE = Template(AssetsPath.LABEL_EXPLORE_STAGE, roi=(Point(1125, 765), Point(1335, 895)))
     ICON_BATTLE = Template(AssetsPath.ICON_EXPLORE_BATTLE)
     ICON_BOSS = Template(AssetsPath.ICON_EXPLORE_BOSS)
     ICON_CHEST = Template(AssetsPath.ICON_EXPLORE_CHEST)

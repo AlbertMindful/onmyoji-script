@@ -822,3 +822,23 @@ def test_handle_battle_caches_auto_roi_and_skips_redundant_ocr() -> None:
     assert ocr_calls["n"] == 1
 
 
+def test_exploration_stage_still_detected_when_team_lock_icon_changes() -> None:
+    """回归测试：探索副本开启固定阵容后锁图标像素变化，仍应稳定识别为 EXPLORATION_STAGE。"""
+    stage_img = cv2.imread(str(AssetsPath.EXPLORATION_STAGE))
+    assert stage_img is not None
+
+    # 模拟点击“固定阵容”锁图标后，左侧锁区域 (1105..1162, 804..860) 变为锁定状态
+    locked_img = stage_img.copy()
+    locked_img[804:860, 1105:1162] = (30, 180, 240)
+
+    bot = Bot(FakeCapturer(locked_img), FakeController())  # type: ignore[arg-type]
+    detected, _ = bot.detect_current_scene()
+    assert detected == Scene.EXPLORATION_STAGE
+    assert (
+        bot.exists_scene_element(
+            SceneElement.ICON_EXPLORE_TEAM_UNLOCKED, screen=locked_img
+        )
+        is False
+    )
+
+
