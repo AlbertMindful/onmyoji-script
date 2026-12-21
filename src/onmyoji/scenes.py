@@ -11,12 +11,12 @@ class General:
 
 
 class TitleScreen:
-    BTN_START = Template(AssetsPath.BTN_START)
+    BTN_START = Template(AssetsPath.BTN_START, roi=(Point(450, 500), Point(1150, 890)))
 
 
 class Courtyard:
-    SCROLL_EXPANDED = Template(AssetsPath.SCROLL_EXPANDED)
-    SCROLL_COLLAPSED = Template(AssetsPath.SCROLL_COLLAPSED)
+    SCROLL_EXPANDED = Template(AssetsPath.SCROLL_EXPANDED, roi=(Point(1450, 700), Point(1600, 900)))
+    SCROLL_COLLAPSED = Template(AssetsPath.SCROLL_COLLAPSED, roi=(Point(1410, 725), Point(1590, 895)))
     BTN_SHIKIGAMI_RECORDS = Template(AssetsPath.BTN_SHIKIGAMI_RECORDS)
     BTN_ONMYOJI = Template(AssetsPath.BTN_ONMYOJI)
     BTN_FRIENDS = Template(AssetsPath.BTN_FRIENDS)
@@ -41,7 +41,7 @@ class Courtyard:
 
 
 class EvokeRoom:
-    LABEL_EVOKE = Template(AssetsPath.LABEL_EVOKE)
+    LABEL_EVOKE = Template(AssetsPath.LABEL_EVOKE, roi=(Point(155, 0), Point(350, 120)))
     BTN_SHRINE = Template(AssetsPath.BTN_SHRINE)
     BTN_MEMORY_SCROLL = Template(AssetsPath.BTN_MEMORY_SCROLL)
     STORE_EVOKE = Template(AssetsPath.STORE_EVOKE)
@@ -49,10 +49,10 @@ class EvokeRoom:
 
 
 class ShikigamiRecords:
-    LABEL_SHIKIGAMI_RECORDS = Template(AssetsPath.LABEL_SHIKIGAMI_RECORDS)
+    LABEL_SHIKIGAMI_RECORDS = Template(AssetsPath.LABEL_SHIKIGAMI_RECORDS, roi=(Point(70, 0), Point(310, 115)))
     LABEL_MY_SHIKIGAMI = Template(AssetsPath.LABEL_MY_SHIKIGAMI)
     LABEL_PRESET = Template(AssetsPath.LABEL_PRESET)
-    LABEL_PRESET_PANEL = Template(AssetsPath.LABEL_PRESET_PANEL)
+    LABEL_PRESET_PANEL = Template(AssetsPath.LABEL_PRESET_PANEL, roi=(Point(855, 50), Point(1125, 215)))
     BTN_PRESET_EQUIP = Template(AssetsPath.BTN_PRESET_EQUIP)
     BTN_SEARCH = Template(AssetsPath.BTN_SHIKIGAMI_SEARCH)
     BTN_FILTER = Template(AssetsPath.BTN_SHIKIGAMI_FILTER)
@@ -62,7 +62,7 @@ class ShikigamiRecords:
 class ExplorationMap:
     BTN_EVO_MATERIALS = Template(AssetsPath.BTN_EVO_MATERIALS)
     BTN_SOUL_ZONE = Template(AssetsPath.BTN_SOUL_ZONE)
-    BTN_REALM_RAID = Template(AssetsPath.BTN_REALM_RAID)
+    BTN_REALM_RAID = Template(AssetsPath.BTN_REALM_RAID, roi=(Point(260, 750), Point(445, 900)))
     BTN_TOTEM_ZONE = Template(AssetsPath.BTN_TOTEM_ZONE)
     BTN_SHIKIGAMI_DISPATCH = Template(AssetsPath.BTN_SHIKIGAMI_DISPATCH)
     BTN_SECRET_ZONE = Template(AssetsPath.BTN_SECRET_ZONE)
@@ -70,16 +70,16 @@ class ExplorationMap:
     BTN_HERO_TRIAL = Template(AssetsPath.BTN_HERO_TRIAL)
     BTN_SIX_REALMS = Template(AssetsPath.BTN_SIX_REALMS)
     BTN_CONTRACT_REALM = Template(AssetsPath.BTN_CONTRACT_REALM)
-    LABEL_MAIN_STORY = Template(AssetsPath.LABEL_MAIN_STORY)
+    LABEL_MAIN_STORY = Template(AssetsPath.LABEL_MAIN_STORY, roi=(Point(1285, 165), Point(1495, 310)))
     BTN_RETURN = Template(AssetsPath.BTN_RETURN)
 
 
 class SubScenes:
     """其余子界面的特征标签模板（懒加载，仅在实际使用对应场景时读取磁盘）。"""
 
-    LABEL_SOUL_ZONE = Template(AssetsPath.LABEL_SOUL_ZONE)
+    LABEL_SOUL_ZONE = Template(AssetsPath.LABEL_SOUL_ZONE, roi=(Point(120, 0), Point(345, 130)))
     LABEL_AWAKENING_ZONE = Template(AssetsPath.LABEL_AWAKENING_ZONE)
-    LABEL_REALM_RAID = Template(AssetsPath.LABEL_REALM_RAID)
+    LABEL_REALM_RAID = Template(AssetsPath.LABEL_REALM_RAID, roi=(Point(645, 45), Point(945, 205)))
     LABEL_TOTEM_ZONE = Template(AssetsPath.LABEL_TOTEM_ZONE)
     LABEL_SHIKIGAMI_DISPATCH = Template(AssetsPath.LABEL_SHIKIGAMI_DISPATCH)
     LABEL_SECRET_ZONE = Template(AssetsPath.LABEL_SECRET_ZONE)
@@ -109,7 +109,7 @@ class ExplorationChapter:
     """探索章节弹窗/详情页。"""
 
     BTN_TEAM_UP = Template(AssetsPath.BTN_EXPLORE_TEAM_UP)
-    BTN_ENTER = Template(AssetsPath.BTN_EXPLORE_ENTER)
+    BTN_ENTER = Template(AssetsPath.BTN_EXPLORE_ENTER, roi=(Point(1300, 680), Point(1530, 885)))
     OCR_CHAPTER_TITLE = OcrTemplate(roi=(Point(191, 5), Point(406, 68)))
     OCR_STAMINA = OcrTemplate(roi=(Point(950, 14), Point(1085, 60)))
     OCR_REALM_TICKET = OcrTemplate(roi=(Point(1148, 0), Point(1310, 90)))
@@ -121,11 +121,11 @@ class ExplorationChapter:
 class ExplorationStage:
     """探索副本内走廊界面。"""
 
-    LABEL_STAGE = Template(AssetsPath.LABEL_EXPLORE_STAGE)
+    LABEL_STAGE = Template(AssetsPath.LABEL_EXPLORE_STAGE, roi=(Point(1045, 750), Point(1345, 900)))
     ICON_BATTLE = Template(AssetsPath.ICON_EXPLORE_BATTLE)
     ICON_BOSS = Template(AssetsPath.ICON_EXPLORE_BOSS)
     ICON_CHEST = Template(AssetsPath.ICON_EXPLORE_CHEST)
-    ICON_TEAM_UNLOCKED = Template(AssetsPath.ICON_EXPLORE_TEAM_UNLOCKED)
+    ICON_TEAM_UNLOCKED = Template(AssetsPath.ICON_EXPLORE_TEAM_UNLOCKED, roi=(Point(1055, 760), Point(1215, 895)))
     BTN_EXIT_CONFIRM = Template(AssetsPath.BTN_EXPLORE_EXIT_CONFIRM)
     BUFF_EXP = Template(AssetsPath.BUFF_EXPLORE_EXP)
     BUFF_COIN = Template(AssetsPath.BUFF_EXPLORE_COIN)
@@ -140,9 +140,9 @@ class ExplorationStage:
 class SoulZone:
     """御魂副本（总览与具体副本层数选择页）。"""
 
-    LABEL_SOUL_ZONE = Template(AssetsPath.LABEL_SOUL_ZONE)
+    LABEL_SOUL_ZONE = Template(AssetsPath.LABEL_SOUL_ZONE, roi=(Point(120, 0), Point(345, 130)))
     BTN_TEAM_UP = Template(AssetsPath.BTN_SOUL_TEAM_UP)
-    BTN_CHALLENGE = Template(AssetsPath.BTN_CHALLENGE)
+    BTN_CHALLENGE = Template(AssetsPath.BTN_CHALLENGE, roi=(Point(1365, 685), Point(1600, 860)))
     BTN_SHIKIGAMI_MINI = Template(AssetsPath.BTN_SOUL_SHIKIGAMI_MINI)
     BTN_TEAM_PRESET = Template(AssetsPath.BTN_SOUL_TEAM_PRESET)
     BTN_ONMYOJI_MINI = Template(AssetsPath.BTN_ONMYOJI_MINI)
@@ -165,14 +165,14 @@ class SoulZone:
 class RealmRaid:
     """结界突破主界面与进攻弹窗。"""
 
-    LABEL_REALM_RAID = Template(AssetsPath.LABEL_REALM_RAID)
+    LABEL_REALM_RAID = Template(AssetsPath.LABEL_REALM_RAID, roi=(Point(645, 45), Point(945, 205)))
     BTN_CLOSE = Template(AssetsPath.BTN_REALM_CLOSE)
     ICON_BROKEN = Template(AssetsPath.ICON_REALM_BROKEN)
     ICON_REWARD = Template(AssetsPath.ICON_REALM_REWARD)
     BTN_REFRESH = Template(AssetsPath.BTN_REALM_REFRESH)
     BTN_ATTACK = Template(AssetsPath.BTN_REALM_ATTACK)
     BTN_SHIKIGAMI_MINI = Template(AssetsPath.BTN_REALM_SHIKIGAMI_MINI)
-    ICON_TEAM_UNLOCKED = Template(AssetsPath.ICON_REALM_TEAM_UNLOCKED)
+    ICON_TEAM_UNLOCKED = Template(AssetsPath.ICON_REALM_TEAM_UNLOCKED, roi=(Point(965, 670), Point(1130, 825)))
     OCR_TICKET = OcrTemplate(roi=(Point(1395, 0), Point(1585, 80)))
     OCR_REFRESH_TEXT = OcrTemplate(roi=(Point(1200, 708), Point(1425, 790)))
     OCR_REWARD_CONTINUE = OcrTemplate(roi=(Point(640, 830), Point(960, 895)))
@@ -181,20 +181,20 @@ class RealmRaid:
 class Battle:
     """战斗准备与战斗进行界面（所有战斗共用）。"""
 
-    BTN_PREPARE = Template(AssetsPath.BTN_BATTLE_PREPARE)
+    BTN_PREPARE = Template(AssetsPath.BTN_BATTLE_PREPARE, roi=(Point(1350, 635), Point(1595, 840)))
     OCR_PREPARE = OcrTemplate(roi=(Point(1407, 677), Point(1537, 779)))
     OCR_SPEED = OcrTemplate(roi=(Point(134, 743), Point(188, 792)))
     OCR_AUTO = OcrTemplate(roi=(Point(41, 801), Point(115, 859)))
     ICON_REWARD_REALM_TICKET = Template(AssetsPath.ICON_REWARD_REALM_TICKET)
-    BTN_RETRY_CANCEL = Template(AssetsPath.BTN_BATTLE_RETRY_CANCEL)
-    LABEL_DEFEAT = Template(AssetsPath.LABEL_BATTLE_DEFEAT)
+    BTN_RETRY_CANCEL = Template(AssetsPath.BTN_BATTLE_RETRY_CANCEL, roi=(Point(495, 460), Point(820, 640)))
+    LABEL_DEFEAT = Template(AssetsPath.LABEL_BATTLE_DEFEAT, roi=(Point(475, 140), Point(700, 360)))
 
 
 class Mail:
     """邮箱弹窗、通用奖励弹窗与万华牌开卡界面。"""
 
     ICON_MAIL = Template(AssetsPath.ICON_MAIL)
-    LABEL_MAIL = Template(AssetsPath.LABEL_MAILBOX_TITLE)
+    LABEL_MAIL = Template(AssetsPath.LABEL_MAILBOX_TITLE, roi=(Point(690, 20), Point(910, 175)))
     BTN_CLAIM_ALL = Template(AssetsPath.BTN_MAIL_CLAIM_ALL)
     BTN_CLOSE = Template(AssetsPath.BTN_MAIL_CLOSE)
     LABEL_REWARD_POPUP = Template(AssetsPath.LABEL_REWARD_POPUP)

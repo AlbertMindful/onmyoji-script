@@ -780,3 +780,45 @@ def test_exploration_skips_team_lock_when_disabled() -> None:
         for elem, _ in bot.clicked_elements
     )
 
+
+def test_handle_battle_caches_auto_roi_and_skips_redundant_ocr() -> None:
+    """验证战斗中确认「自动」后，只要左下角自动按钮像素未变就跳过重复 OCR，减少卡顿。"""
+    stage_img = cv2.imread(str(AssetsPath.EXPLORATION_STAGE))
+    assert stage_img is not None
+
+    # 构造带纹理的战斗帧（确保自动按钮 ROI 标准差 >= 1.0）
+    rng = np.random.default_rng(42)
+    battle_frame = rng.integers(30, 220, size=(900, 1600, 3), dtype=np.uint8)
+    frames = [battle_frame, battle_frame, battle_frame, stage_img]
+
+    class _SeqCapturer:
+        def __init__(self) -> None:
+            self.idx = 0
+
+        def capture(self) -> np.ndarray:
+            img = frames[min(self.idx, len(frames) - 1)]
+            self.idx += 1
+            return img
+
+    bot = Bot(_SeqCapturer(), FakeController())  # type: ignore[arg-type]
+    ocr_calls = {"n": 0}
+
+    def counting_ocr(element: SceneElement, *, screen=None):
+        if element == SceneElement.OCR_BATTLE_AUTO:
+            ocr_calls["n"] += 1
+            return "自动"
+        return None
+
+    bot.get_current_text_on_scene_element = counting_ocr  # type: ignore[method-assign]
+    runner = ExplorationRunner(
+        bot,
+        _fast_config(settlement_idle_ticks=2),
+        sleep_fn=lambda _: None,
+    )
+
+    end_scene = runner._handle_battle()
+    assert end_scene == Scene.EXPLORATION_STAGE
+    # 3 帧相同战斗画面只触发 1 次 OCR，后 2 帧由 ROI 像素缓存直接放行
+    assert ocr_calls["n"] == 1
+
+

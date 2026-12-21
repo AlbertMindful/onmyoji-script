@@ -103,9 +103,9 @@ class RealmRaidConfig:
     battle_timeout: float = 300.0
     settlement_idle_ticks: int = 2
 
-    poll_interval: float = 0.25
-    action_delay_range: tuple[float, float] = (0.15, 0.38)
-    settle_delay_range: tuple[float, float] = (0.18, 0.42)
+    poll_interval: float = 0.15
+    action_delay_range: tuple[float, float] = (0.08, 0.20)
+    settle_delay_range: tuple[float, float] = (0.10, 0.22)
 
 
 @dataclass
@@ -337,11 +337,25 @@ class RealmRaidRunner:
         self.bot.controller.click(center, area)
         self._human_pause(self.config.settle_delay_range)
 
+    @staticmethod
+    def _extract_auto_roi(screen: Optional[np.ndarray]) -> Optional[np.ndarray]:
+        if screen is None or screen.ndim < 2:
+            return None
+        tmpl = TEMPLATES.get(SceneElement.OCR_BATTLE_AUTO)
+        if tmpl is None or not hasattr(tmpl, "roi"):
+            return None
+        p1, p2 = tmpl.roi
+        h, w = screen.shape[:2]
+        if p2.y > h or p2.x > w or p2.y <= p1.y or p2.x <= p1.x:
+            return None
+        return screen[p1.y : p2.y, p1.x : p2.x]
+
     def _handle_battle(self) -> Scene:
-        """接管结界突破战斗直到回到结界突破主界面（单帧复用，减少冗余截屏与 OCR）。"""
+        """接管结界突破战斗直到回到结界突破主界面（单帧复用 + 自动按钮像素缓存跳过冗余 OCR）。"""
         start = self._now()
         battle_started = False
         auto_confirmed = False
+        auto_roi_ref: Optional[np.ndarray] = None
         idle_ticks = 0
         min_idle = max(1, self.config.settlement_idle_ticks)
 
@@ -393,16 +407,41 @@ class RealmRaidRunner:
                 self._sleep(self.config.poll_interval)
                 continue
 
+            cur_auto_roi = (
+                self._extract_auto_roi(screen) if self._supports_frame_reuse() else None
+            )
+            if (
+                auto_confirmed
+                and auto_roi_ref is not None
+                and cur_auto_roi is not None
+                and cur_auto_roi.shape == auto_roi_ref.shape
+                and float(
+                    np.mean(
+                        np.abs(
+                            cur_auto_roi.astype(np.int16)
+                            - auto_roi_ref.astype(np.int16)
+                        )
+                    )
+                )
+                < 14.0
+            ):
+                idle_ticks = 0
+                self._sleep(self.config.poll_interval)
+                continue
+
             auto_text = self._get_text_on_frame(SceneElement.OCR_BATTLE_AUTO, screen)
             if auto_text:
                 if "自动" in auto_text:
                     battle_started = True
                     auto_confirmed = True
+                    if cur_auto_roi is not None and float(cur_auto_roi.std()) >= 1.0:
+                        auto_roi_ref = cur_auto_roi.copy()
                     idle_ticks = 0
                     self._sleep(self.config.poll_interval)
                     continue
                 if "手动" in auto_text:
                     battle_started = True
+                    auto_roi_ref = None
                     idle_ticks = 0
                     if self.config.ensure_auto_battle and not auto_confirmed:
                         self._human_pause(self.config.action_delay_range)
@@ -418,6 +457,8 @@ class RealmRaidRunner:
                             pass
                     self._sleep(self.config.poll_interval)
                     continue
+            else:
+                auto_roi_ref = None
 
             # 若战斗失败界面误弹出「是否再次挑战？」确认框，先点「取消」关闭弹窗再退出
             if self._exists_on_frame(SceneElement.BTN_BATTLE_RETRY_CANCEL, screen):

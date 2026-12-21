@@ -45,8 +45,8 @@ class ADBController:
             f"input swipe {click_x} {click_y} {click_x} {click_y} {press_duration}"
         )
 
-        # 轻量抬手缓冲（0.08 ~ 0.18 秒），避免与任务层拟人节奏叠加造成双重等待
-        time.sleep(random.uniform(0.08, 0.18))
+        # 极短硬件抬手缓冲（0.03 ~ 0.07 秒），动作间自然节奏由任务层与拟人守卫统一控制
+        time.sleep(random.uniform(0.03, 0.07))
         return Point(click_x, click_y)
 
     def swipe(self, start: Point, end: Point, duration: float = 0.5):

@@ -1,13 +1,15 @@
 from dataclasses import dataclass
 from pathlib import Path
 from functools import cached_property
-from .types import Size
+from typing import Optional
+from .types import Point, Size
 import numpy as np
 import cv2
 
 @dataclass(frozen=True)
 class Template:
-    path: Path 
+    path: Path
+    roi: Optional[tuple[Point, Point]] = None
 
     @classmethod
     def generate_rotated_templates(

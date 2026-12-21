@@ -582,3 +582,61 @@ def test_expand_courtyard_failure_raises_target_not_navigated_error(bot_env, mon
     )
     with pytest.raises(TargetNotNavigatedError):
         Bot(FakeCapturer([collapsed]), FakeController()).navigate_to(Scene.SHIKIGAMI_RECORDS)
+
+
+def test_find_image_with_roi_returns_full_screen_coordinates_and_falls_back(bot_env):
+    """验证 find_image 在指定 ROI 时返回全局坐标，且 ROI 过小时安全回退全图匹配。"""
+    from onmyoji.image import find_image
+
+    patch = bot_env.patches[SceneElement.BTN_START]
+    screen = paste(bot_env.blank_screen, patch, 220, 150)
+
+    # 精确 ROI 命中并返回全局中心点
+    hit = find_image(screen, patch, roi=(Point(200, 130), Point(300, 220)))
+    assert hit == center_of(patch, 220, 150)
+
+    # 错误 ROI 不命中
+    miss = find_image(screen, patch, roi=(Point(0, 0), Point(100, 100)))
+    assert miss is None
+
+    # ROI 小于模板尺寸时安全回退全图搜索
+    fallback = find_image(screen, patch, roi=(Point(0, 0), Point(10, 10)))
+    assert fallback == center_of(patch, 220, 150)
+
+
+def test_wait_and_click_reuses_matched_frame_without_second_capture(bot_env, monkeypatch):
+    """验证 wait_and_click_scene_element 匹配后直接点击，不再触发二次截屏。"""
+    install_fast_clock(monkeypatch, step=1.0)
+    patch = bot_env.patches[SceneElement.BTN_START]
+    cap = FakeCapturer([paste(bot_env.blank_screen, patch, 40, 50)])
+    ctrl = FakeController()
+
+    clicked = Bot(cap, ctrl).wait_and_click_scene_element(SceneElement.BTN_START)
+    assert clicked == center_of(patch, 40, 50)
+    assert cap.capture_count == 1
+    assert len(ctrl.clicks) == 1
+
+
+def test_detect_current_scene_prioritizes_overlay_over_cached_parent_scene(bot_env, monkeypatch):
+    """验证缓存了上一帧父场景后，若叠加弹窗（如邮箱）出现，仍能优先识别出弹窗。"""
+    mail_patch = make_textured_image(30, 40, seed=99)
+    bot_env.templates[SceneElement.LABEL_MAIL] = FakeTemplate(mail_patch)
+    monkeypatch.setattr(
+        bot_module,
+        "SCENE_TARGETS_MAP",
+        {
+            Scene.MAIL: [SceneElement.LABEL_MAIL],
+            Scene.COURTYARD: [[SceneElement.SCROLL_COLLAPSED]],
+        },
+    )
+    courtyard_screen = paste(
+        bot_env.blank_screen, bot_env.patches[SceneElement.SCROLL_COLLAPSED], 100, 20
+    )
+    courtyard_with_mail = paste(courtyard_screen, mail_patch, 200, 20)
+
+    cap = FakeCapturer([courtyard_screen, courtyard_with_mail])
+    bot = Bot(cap, FakeController())
+
+    assert bot.detect_current_scene()[0] == Scene.COURTYARD
+    assert bot.detect_current_scene()[0] == Scene.MAIL
+

@@ -14,10 +14,18 @@ import numpy as np
 
 logger = get_logger(__name__)
 
+_OVERLAY_PRIORITY_SCENES: tuple[Scene, ...] = (
+    Scene.MAIL,
+    Scene.SHIKIGAMI_PRESET,
+    Scene.SOUL_ZONE_DETAIL,
+)
+
+
 class Bot:
     def __init__(self, capturer: Capturer, controller: Controller) -> None:
         self.capturer = capturer
         self.controller = controller
+        self._last_scene: Scene = Scene.UNKNOWN
 
     def _click_text_on_current_screen(
             self, 
@@ -49,12 +57,13 @@ class Bot:
             template: np.ndarray,
             *,
             screen: Optional[np.ndarray] = None,
+            roi: Optional[tuple[Point, Point]] = None,
     ) -> Optional[Point]:
         """返回点击的位置，失败返回None"""
         screenshot = self.capturer.capture() if screen is None else screen
         size = Size(*template.shape[0:2])
 
-        center  = find_image(screenshot, template)
+        center = find_image(screenshot, template, roi=roi)
         if not center:
             logger.debug("Template not matched on current screen.")
             return None
@@ -89,7 +98,7 @@ class Bot:
                     return center
             raise TemplateNotExistedError
 
-        center = self._click_template(template.image, screen=screen)
+        center = self._click_template(template.image, screen=screen, roi=template.roi)
         if not center:
             raise TemplateNotExistedError
         return center
@@ -111,7 +120,7 @@ class Bot:
                     return True
             return False
         elif isinstance(template, Template):
-            center = find_image(screen, template.image)
+            center = find_image(screen, template.image, roi=template.roi)
             return center is not None
         else:
             center = ocr.find_text(OcrTarget(text, template.roi, is_precise), screen)
@@ -132,29 +141,47 @@ class Bot:
                 if all(find_image(screen, version) is None for version in template):
                     return False
             else:
-                if find_image(screen, template.image) is None:
+                if find_image(screen, template.image, roi=template.roi) is None:
                     return False
         return True
 
+    def _matches_scene(self, traits: Sequence, screen: np.ndarray) -> bool:
+        if all(isinstance(x, list) for x in traits):
+            return any(
+                self._matches_all_traits(group, screen)
+                for group in traits
+            )
+        return self._matches_all_traits(traits, screen)
+
     def detect_current_scene(self) -> tuple[Scene, np.ndarray]:
-        """探查并返回当前所在Scene以及对应的template"""
+        """探查并返回当前所在Scene以及对应的画面（优先测试高优弹窗与上一帧场景）。"""
         captured: np.ndarray = self.capturer.capture()
         current: Scene = Scene.UNKNOWN
+        checked: set[Scene] = set()
+
+        last = self._last_scene
+        if last in SCENE_TARGETS_MAP:
+            for overlay in _OVERLAY_PRIORITY_SCENES:
+                if overlay == last:
+                    break
+                if overlay in SCENE_TARGETS_MAP:
+                    checked.add(overlay)
+                    if self._matches_scene(SCENE_TARGETS_MAP[overlay], captured):
+                        self._last_scene = overlay
+                        return overlay, captured
+
+            checked.add(last)
+            if self._matches_scene(SCENE_TARGETS_MAP[last], captured):
+                return last, captured
 
         for scene, traits in SCENE_TARGETS_MAP.items():
-            # 一组特征集，满足任意一个特征集都可以
-            if all(isinstance(x, list) for x in traits):
-                matched = any(
-                    self._matches_all_traits(group, captured)
-                    for group in traits
-                )
-            else:
-                matched = self._matches_all_traits(traits, captured)
-
-            if matched:
+            if scene in checked:
+                continue
+            if self._matches_scene(traits, captured):
                 current = scene
                 break
 
+        self._last_scene = current
         return current, captured
 
     def dismiss_battle_defeat(
@@ -183,18 +210,18 @@ class Bot:
 
     def navigate_to(self, target: Scene) -> None:
             """导航到target, 未能到达则抛出TargetNotNavigatedError"""
-            curr_scene, _ = self.detect_current_scene()
+            curr_scene, curr_screen = self.detect_current_scene()
             if curr_scene == Scene.BATTLE_DEFEAT:
                 curr_scene = self.dismiss_battle_defeat()
                 wait_deadline = time.monotonic() + 5.0
                 while curr_scene == Scene.UNKNOWN and time.monotonic() < wait_deadline:
-                    time.sleep(0.25)
-                    curr_scene, _ = self.detect_current_scene()
+                    time.sleep(0.18)
+                    curr_scene, curr_screen = self.detect_current_scene()
             elif curr_scene == Scene.MAIL and target != Scene.MAIL:
                 logger.info("当前位于邮箱弹窗，先关闭邮箱再导航至 %s", target.name)
                 try:
-                    self.click_scene_element(SceneElement.BTN_MAIL_CLOSE)
-                    time.sleep(0.35)
+                    self.click_scene_element(SceneElement.BTN_MAIL_CLOSE, screen=curr_screen)
+                    time.sleep(0.25)
                     curr_scene, _ = self.detect_current_scene()
                 except TemplateNotExistedError:
                     pass
@@ -258,9 +285,9 @@ class Bot:
         to_click = SCENE_GRAPH[curr_scene, target]
 
         try:
-            # 庭院底部卷轴目标：先确保卷轴展开（或目标按钮已直接可见）
+            # 庭院底部卷轴目标：先确保卷轴展开（或目标按钮已直接可见），并复用展开后的最新帧
             if curr_scene == Scene.COURTYARD and to_click in SCENE_ON_SCROLL:
-                self._expand_courtyard(screenshot, target_element=to_click)
+                screenshot = self._expand_courtyard(screenshot, target_element=to_click)
             if (
                 curr_scene == Scene.EXPLORATION_STAGE
                 and target == Scene.EXPLORATION_MAP
@@ -269,10 +296,10 @@ class Bot:
                 popup_open = (
                     isinstance(confirm_tmpl, Template)
                     and confirm_tmpl.path.exists()
-                    and find_image(screenshot, confirm_tmpl.image) is not None
+                    and find_image(screenshot, confirm_tmpl.image, roi=confirm_tmpl.roi) is not None
                 )
                 if not popup_open:
-                    self.click_scene_element(to_click)
+                    self.click_scene_element(to_click, screen=screenshot)
                 # 点击返回后会弹出「确认退出探索吗？」，需再点「确认」
                 deadline = time.monotonic() + 3.0
                 while time.monotonic() < deadline:
@@ -282,16 +309,16 @@ class Bot:
                     if (
                         isinstance(confirm_tmpl, Template)
                         and confirm_tmpl.path.exists()
-                        and find_image(cur_screen, confirm_tmpl.image) is not None
+                        and find_image(cur_screen, confirm_tmpl.image, roi=confirm_tmpl.roi) is not None
                     ):
                         logger.info("检测到退出探索确认弹窗，点击「确认」")
-                        self.click_scene_element(SceneElement.BTN_EXPLORE_EXIT_CONFIRM)
+                        self.click_scene_element(SceneElement.BTN_EXPLORE_EXIT_CONFIRM, screen=cur_screen)
                         break
-                    time.sleep(0.18)
+                    time.sleep(0.15)
                 self.wait_for_scene(target)
                 return
 
-            self.click_scene_element(to_click)
+            self.click_scene_element(to_click, screen=screenshot)
             self.wait_for_scene(target)
         except Exception:
             raise TargetNotNavigatedError
@@ -303,12 +330,12 @@ class Bot:
         *,
         retries: int = 3,
         wait_timeout: float = 3.0,
-        interval: float = 0.25,
-    ) -> None:
-        """展开庭院底部卷轴（支持重试点击并在目标入口已可见时直接放行），失败抛出 TargetNotNavigatedError。"""
+        interval: float = 0.18,
+    ) -> np.ndarray:
+        """展开庭院底部卷轴（支持重试点击并在目标入口已可见时直接放行），返回展开后的最新帧。"""
 
         def _is_expanded(frame: np.ndarray) -> bool:
-            if find_image(frame, Courtyard.SCROLL_EXPANDED.image) is not None:
+            if find_image(frame, Courtyard.SCROLL_EXPANDED.image, roi=Courtyard.SCROLL_EXPANDED.roi) is not None:
                 return True
             if target_element is not None and self.exists_scene_element(
                 target_element, screen=frame
@@ -317,7 +344,7 @@ class Bot:
             return False
 
         if _is_expanded(screenshot):
-            return
+            return screenshot
 
         attempts = max(1, int(retries))
         cur_screen = screenshot
@@ -325,18 +352,19 @@ class Bot:
             if attempt > 0:
                 cur_screen = self.capturer.capture()
                 if _is_expanded(cur_screen):
-                    return
+                    return cur_screen
             try:
                 self.click_scene_element(SceneElement.SCROLL_COLLAPSED, screen=cur_screen)
             except TemplateNotExistedError:
-                if _is_expanded(self.capturer.capture()):
-                    return
+                latest = self.capturer.capture()
+                if _is_expanded(latest):
+                    return latest
 
             deadline = time.monotonic() + wait_timeout
             while time.monotonic() < deadline:
                 frame = self.capturer.capture()
                 if _is_expanded(frame):
-                    return
+                    return frame
                 time.sleep(interval)
 
             if attempt + 1 < attempts:
@@ -352,7 +380,7 @@ class Bot:
         self, 
         target: Scene, 
         timeout: float = 10.0,
-        interval: float = 0.25,
+        interval: float = 0.15,
     ):
         """等待某个template出现,等待超时抛出TimeoutError
         
@@ -373,21 +401,12 @@ class Bot:
 
         raise TimeoutError
 
-    def wait_for_scene_element(
-        self, 
-        target: SceneElement, 
+    def _wait_for_scene_element_with_size(
+        self,
+        target: SceneElement,
         timeout: float = 10.0,
-        interval: float = 0.25,
-    ) -> Point:
-        """等待template出现在屏幕上，等待超时抛出TimeoutError,成功返回中心点
-
-        Args:
-            target: 被等待的template
-            timeout: 超时时间
-            interval: 检查间隔
-        Raises:
-            TimeoutError: 超时抛出
-        """
+        interval: float = 0.15,
+    ) -> tuple[Point, Size]:
         t0 = time.monotonic()
         while time.monotonic() - t0 < timeout:
             screen = self.capturer.capture()
@@ -400,25 +419,43 @@ class Bot:
                 for version in template:
                     center = find_image(screen, version)
                     if center:
-                        return center
+                        return center, Size(*version.shape[0:2])
             else:
-                center = find_image(screen, template.image)
+                center = find_image(screen, template.image, roi=template.roi)
                 if center:
-                    return center
+                    return center, Size(*template.image.shape[0:2])
 
             time.sleep(interval)
 
         raise TimeoutError
 
+    def wait_for_scene_element(
+        self, 
+        target: SceneElement, 
+        timeout: float = 10.0,
+        interval: float = 0.15,
+    ) -> Point:
+        """等待template出现在屏幕上，等待超时抛出TimeoutError,成功返回中心点
+
+        Args:
+            target: 被等待的template
+            timeout: 超时时间
+            interval: 检查间隔
+        Raises:
+            TimeoutError: 超时抛出
+        """
+        center, _ = self._wait_for_scene_element_with_size(target, timeout, interval)
+        return center
+
     def wait_and_click_scene_element(
         self,
         element: SceneElement,
         timeout: float = 10.0,
-        interval: float = 0.25,
+        interval: float = 0.15,
     ) -> Point:
-        """失败抛出TimeoutError或者TemplateNotExistedError, 成功返回点击的template的中心点"""
-        self.wait_for_scene_element(element, timeout, interval)
-        return self.click_scene_element(element)
+        """等待元素出现后直接点击已匹配到的坐标，避免二次截屏与重复匹配。"""
+        center, size = self._wait_for_scene_element_with_size(element, timeout, interval)
+        return self.controller.click(center, size)
 
     def get_current_text_on_scene_element(
             self, 
