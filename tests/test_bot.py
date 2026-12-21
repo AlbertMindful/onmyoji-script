@@ -538,3 +538,47 @@ def test_navigate_to_raises_on_unknown_start_or_stuck_scene(bot_env, monkeypatch
     title_screen = paste(bot_env.blank_screen, bot_env.patches[SceneElement.BTN_START], 20, 20)
     with pytest.raises(TargetNotNavigatedError):
         Bot(FakeCapturer([title_screen]), FakeController()).navigate_to(Scene.EVOKE_ROOM)
+
+
+def test_expand_courtyard_retries_click_and_accepts_visible_target(bot_env, monkeypatch):
+    """验证庭院卷轴首次点击未展开时会自动重试，且若目标按钮已可见则即使卷轴图标未匹配也能继续。"""
+    install_fast_clock(monkeypatch, step=1.5)
+
+    collapsed = paste(
+        bot_env.blank_screen, bot_env.patches[SceneElement.SCROLL_COLLAPSED], 180, 20
+    )
+    # 故意不贴 SCROLL_EXPANDED，仅贴目标按钮 BTN_SHIKIGAMI_RECORDS（模拟红点遮挡卷轴图标但式神录已可见）
+    target_visible_only = paste(
+        bot_env.blank_screen, bot_env.patches[SceneElement.BTN_SHIKIGAMI_RECORDS], 20, 120
+    )
+    records_screen = paste(
+        bot_env.blank_screen, bot_env.patches[SceneElement.LABEL_SHIKIGAMI_RECORDS], 100, 100
+    )
+
+    scroll_center = center_of(bot_env.patches[SceneElement.SCROLL_COLLAPSED], 180, 20)
+    records_btn_center = center_of(bot_env.patches[SceneElement.BTN_SHIKIGAMI_RECORDS], 20, 120)
+
+    cap = FakeCapturer([collapsed])
+    scroll_clicks = 0
+
+    def on_click(pt: Point, _size: Size) -> None:
+        nonlocal scroll_clicks
+        if pt == scroll_center:
+            scroll_clicks += 1
+            if scroll_clicks >= 2:
+                cap.set_screen(target_visible_only)
+        elif pt == records_btn_center:
+            cap.set_screen(records_screen)
+
+    Bot(cap, FakeController(on_click=on_click)).navigate_to(Scene.SHIKIGAMI_RECORDS)
+    assert scroll_clicks == 2
+
+
+def test_expand_courtyard_failure_raises_target_not_navigated_error(bot_env, monkeypatch):
+    """验证庭院卷轴彻底无法展开时抛出 TargetNotNavigatedError 而非未捕获的 RuntimeError。"""
+    install_fast_clock(monkeypatch, step=5.0)
+    collapsed = paste(
+        bot_env.blank_screen, bot_env.patches[SceneElement.SCROLL_COLLAPSED], 180, 20
+    )
+    with pytest.raises(TargetNotNavigatedError):
+        Bot(FakeCapturer([collapsed]), FakeController()).navigate_to(Scene.SHIKIGAMI_RECORDS)

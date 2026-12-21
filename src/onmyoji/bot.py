@@ -255,13 +255,12 @@ class Bot:
         if target not in SCENE_GRAPH.neighbors(curr_scene):
             raise TargetNotNavigatedError
 
-        # 庭院跳转
-        if curr_scene == Scene.COURTYARD and SCENE_GRAPH[curr_scene, target] in SCENE_ON_SCROLL:
-            self._expand_courtyard(screenshot)
-
         to_click = SCENE_GRAPH[curr_scene, target]
 
         try:
+            # 庭院底部卷轴目标：先确保卷轴展开（或目标按钮已直接可见）
+            if curr_scene == Scene.COURTYARD and to_click in SCENE_ON_SCROLL:
+                self._expand_courtyard(screenshot, target_element=to_click)
             if (
                 curr_scene == Scene.EXPLORATION_STAGE
                 and target == Scene.EXPLORATION_MAP
@@ -297,15 +296,57 @@ class Bot:
         except Exception:
             raise TargetNotNavigatedError
 
-    def _expand_courtyard(self, screenshot: np.ndarray) -> None:
-        """展开庭院的卷轴，失败抛出RuntimeError"""
-        found = find_image(screenshot, Courtyard.SCROLL_EXPANDED.image)
-        if not found:
-            self.click_scene_element(SceneElement.SCROLL_COLLAPSED)
-        try:
-            self.wait_for_scene_element(SceneElement.SCROLL_EXPANDED)
-        except TimeoutError as e:
-            raise RuntimeError("failed to expand.") from e
+    def _expand_courtyard(
+        self,
+        screenshot: np.ndarray,
+        target_element: Optional[SceneElement] = None,
+        *,
+        retries: int = 3,
+        wait_timeout: float = 3.0,
+        interval: float = 0.25,
+    ) -> None:
+        """展开庭院底部卷轴（支持重试点击并在目标入口已可见时直接放行），失败抛出 TargetNotNavigatedError。"""
+
+        def _is_expanded(frame: np.ndarray) -> bool:
+            if find_image(frame, Courtyard.SCROLL_EXPANDED.image) is not None:
+                return True
+            if target_element is not None and self.exists_scene_element(
+                target_element, screen=frame
+            ):
+                return True
+            return False
+
+        if _is_expanded(screenshot):
+            return
+
+        attempts = max(1, int(retries))
+        cur_screen = screenshot
+        for attempt in range(attempts):
+            if attempt > 0:
+                cur_screen = self.capturer.capture()
+                if _is_expanded(cur_screen):
+                    return
+            try:
+                self.click_scene_element(SceneElement.SCROLL_COLLAPSED, screen=cur_screen)
+            except TemplateNotExistedError:
+                if _is_expanded(self.capturer.capture()):
+                    return
+
+            deadline = time.monotonic() + wait_timeout
+            while time.monotonic() < deadline:
+                frame = self.capturer.capture()
+                if _is_expanded(frame):
+                    return
+                time.sleep(interval)
+
+            if attempt + 1 < attempts:
+                logger.warning(
+                    "庭院卷轴未展开，重试点击卷轴 (%d/%d)",
+                    attempt + 1,
+                    attempts,
+                )
+
+        raise TargetNotNavigatedError("failed to expand courtyard scroll.")
 
     def wait_for_scene(
         self, 
