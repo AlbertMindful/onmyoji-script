@@ -690,3 +690,92 @@ def test_tui_stamina_eta_display() -> None:
     asyncio.run(_run())
 
 
+def test_tui_vim_indent_and_dedent(tmp_path) -> None:
+    """验证 Vim 模式下的缩进/反缩进操作（>>、<<、>j/<j 以及 VISUAL 模式 >/< 与撤销）。"""
+    from onmyoji.tui.app import CodeEditorArea
+
+    async def _run() -> None:
+        app = OnmyojiTUI(
+            bot_factory=lambda: _FakeBot(Scene.COURTYARD),  # type: ignore[arg-type]
+            log_file=None,
+            scripts_file=tmp_path / "custom_scripts.json",
+            queue_file=None,
+        )
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("e")
+            await pilot.pause()
+            modal = app.screen
+            editor = modal.query_one("#script-code-editor", CodeEditorArea)
+            editor.focus()
+
+            # 1. NORMAL 模式 >> 与 <<
+            editor.text = "a = 1\nb = 2\nc = 3"
+            editor.move_cursor((0, 0))
+            await pilot.pause()
+
+            await pilot.press(">", ">")
+            await pilot.pause()
+            assert editor.text == "    a = 1\nb = 2\nc = 3"
+            assert editor.cursor_location == (0, 4)
+
+            await pilot.press(">", ">")
+            await pilot.pause()
+            assert editor.text == "        a = 1\nb = 2\nc = 3"
+            assert editor.cursor_location == (0, 8)
+
+            await pilot.press("<", "<")
+            await pilot.pause()
+            assert editor.text == "    a = 1\nb = 2\nc = 3"
+            assert editor.cursor_location == (0, 4)
+
+            await pilot.press("<", "<")
+            await pilot.pause()
+            assert editor.text == "a = 1\nb = 2\nc = 3"
+            assert editor.cursor_location == (0, 0)
+
+            # 不足 4 空格缩进时 << 应清零而不误删代码
+            editor.text = "  a = 1\nb = 2"
+            editor.move_cursor((0, 0))
+            await pilot.pause()
+            await pilot.press("<", "<")
+            await pilot.pause()
+            assert editor.text == "a = 1\nb = 2"
+
+            # 2. NORMAL 模式 >j 与 <j（缩进当前行及下一行）
+            editor.text = "line1\nline2\nline3"
+            editor.move_cursor((0, 0))
+            await pilot.pause()
+            await pilot.press(">", "j")
+            await pilot.pause()
+            assert editor.text == "    line1\n    line2\nline3"
+            await pilot.press("<", "j")
+            await pilot.pause()
+            assert editor.text == "line1\nline2\nline3"
+
+            # 3. VISUAL 模式多行 > 与 <（空行不插入尾随空格，且完成后退回 NORMAL）
+            editor.text = "x = 1\n\ny = 2\nz = 3"
+            editor.move_cursor((0, 0))
+            await pilot.pause()
+            await pilot.press("v", "j", "j", ">")
+            await pilot.pause()
+            assert editor.vim_mode == "NORMAL"
+            assert editor.text == "    x = 1\n\n    y = 2\nz = 3"
+
+            # 单步 u 撤销整块缩进
+            await pilot.press("u")
+            await pilot.pause()
+            assert editor.text == "x = 1\n\ny = 2\nz = 3"
+
+            # VISUAL 模式反缩进 <
+            editor.text = "    x = 1\n    y = 2\nz = 3"
+            editor.move_cursor((0, 0))
+            await pilot.pause()
+            await pilot.press("v", "j", "<")
+            await pilot.pause()
+            assert editor.vim_mode == "NORMAL"
+            assert editor.text == "x = 1\ny = 2\nz = 3"
+
+    asyncio.run(_run())
+
+
+

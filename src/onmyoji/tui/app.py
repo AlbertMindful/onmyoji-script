@@ -282,6 +282,7 @@ class CodeEditorArea(TextArea):
     """支持 Python 语法高亮、Vim 模式（含 jj/jk 映射）、代码补全按键拦截与自动滚屏的代码编辑框。"""
 
     _VIM_INSERT_MAP_TIMEOUT: float = 0.45
+    _VIM_INDENT_WIDTH: int = 4
 
     def __init__(self, text: str = "", *, vim_enabled: bool = True, **kwargs) -> None:
         super().__init__(
@@ -453,6 +454,48 @@ class CodeEditorArea(TextArea):
             self.replace("", start=(row, 0), end=(row + 1, 0))
             self.move_cursor((row, 0))
 
+    def _indent_lines(self, start_row: int, end_row: int, delta: int) -> None:
+        """Vim 缩进/反缩进指定行区间（含首尾），delta=+1 增加一级缩进，delta=-1 减少一级缩进。"""
+        lines = self._lines()
+        if not lines or delta == 0:
+            return
+        start_row = max(0, min(start_row, len(lines) - 1))
+        end_row = max(start_row, min(end_row, len(lines) - 1))
+        width = self._VIM_INDENT_WIDTH
+        target_slice = lines[start_row : end_row + 1]
+        new_slice: list[str] = []
+
+        for line in target_slice:
+            if delta > 0:
+                if line.strip():
+                    new_slice.append((" " * (width * delta)) + line)
+                else:
+                    new_slice.append("")
+            else:
+                to_remove = width * (-delta)
+                idx = 0
+                removed = 0
+                while idx < len(line) and removed < to_remove:
+                    if line[idx] == " ":
+                        idx += 1
+                        removed += 1
+                    elif line[idx] == "\t":
+                        idx += 1
+                        removed += width
+                    else:
+                        break
+                new_slice.append(line[idx:])
+
+        if new_slice != target_slice:
+            self.replace(
+                "\n".join(new_slice),
+                start=(start_row, 0),
+                end=(end_row, len(lines[end_row])),
+            )
+        first_line = new_slice[0]
+        first_non_blank = len(first_line) - len(first_line.lstrip())
+        self._move_to(start_row, min(first_non_blank, max(0, len(first_line) - 1)))
+
     def _handle_vim_motion(self, char: str, row: int, col: int) -> bool:
         lines = self._lines()
         if char == "h":
@@ -522,7 +565,7 @@ class CodeEditorArea(TextArea):
                 return True
             return False
 
-        # Pending two-key sequences: gg, dd, yy, cc
+        # Pending two-key sequences: gg, dd, yy, cc, >>, <<, >j, >k, <j, <k
         if self._vim_pending:
             seq = self._vim_pending + char
             self._vim_pending = ""
@@ -545,9 +588,27 @@ class CodeEditorArea(TextArea):
                 self.move_cursor((row, indent))
                 self._set_vim_mode("INSERT")
                 return True
+            if seq == ">>":
+                self._indent_lines(row, row, 1)
+                return True
+            if seq == "<<":
+                self._indent_lines(row, row, -1)
+                return True
+            if seq == ">j":
+                self._indent_lines(row, min(row + 1, len(lines) - 1), 1)
+                return True
+            if seq == ">k":
+                self._indent_lines(max(0, row - 1), row, 1)
+                return True
+            if seq == "<j":
+                self._indent_lines(row, min(row + 1, len(lines) - 1), -1)
+                return True
+            if seq == "<k":
+                self._indent_lines(max(0, row - 1), row, -1)
+                return True
             return True
 
-        if char in ("g", "d", "y", "c"):
+        if char in ("g", "d", "y", "c", ">", "<"):
             self._vim_pending = char
             self._notify_mode_change()
             return True
@@ -695,6 +756,15 @@ class CodeEditorArea(TextArea):
             end_inc = (end_r, end_c + 1)
         else:
             end_inc = (end_r, end_c)
+
+        if char == ">":
+            self._indent_lines(start[0], end[0], 1)
+            self._set_vim_mode("NORMAL")
+            return True
+        if char == "<":
+            self._indent_lines(start[0], end[0], -1)
+            self._set_vim_mode("NORMAL")
+            return True
 
         if char in ("y", "d", "x", "c"):
             self.selection = Selection(start, end_inc)
