@@ -575,3 +575,67 @@ soul_zone.run(dungeon="orochi", stage="神罚", max_battles=1)
         _, items = get_completions(snippet, 0, len(snippet), explicit=True)
         labels = [it.label for it in items]
         assert "preset_team=" in labels
+
+
+def test_apply_battle_preset_exploration_scroll_settles_before_clicking() -> None:
+    """滑动查找后列表存在惯性回弹时，应等待静止并刷新坐标，避免误点上方相邻阵容。"""
+    from onmyoji.tasks.equip_souls import EquipSoulsStopReason
+
+    layout = BATTLE_PRESET_LAYOUTS[Scene.EXPLORATION_STAGE]
+    # frame 0: initial_screen(1); frame 1: group_scan(1); frame 2: team_scan(1 -> 触发下滑);
+    # frame 3: 滑动后回弹瞬间(2 -> 探索偏高 y≈512); frame 4+: 静止后(3 -> 探索 y≈654)
+    bot = _FakeBot(
+        [
+            _dummy_screen(1),
+            _dummy_screen(1),
+            _dummy_screen(1),
+            _dummy_screen(2),
+            _dummy_screen(3),
+            _dummy_screen(3),
+            _dummy_screen(3),
+        ]
+    )
+    equipped = {"done": False}
+
+    def fake_click(pt: Point, *args, **kwargs) -> None:
+        bot.clicks.append(pt)
+        if pt.x == layout.equip_icon_x and abs(pt.y - 654) <= 10:
+            equipped["done"] = True
+
+    bot.controller.click.side_effect = fake_click
+
+    def fake_ocr(screen: np.ndarray, roi: tuple[Point, Point]):
+        tag = int(screen[0, 0, 0])
+        if roi == layout.group_roi:
+            return [_FakeOCRItem("默认", _box(20, 40)), _FakeOCRItem("御魂", _box(20, 100))]
+        if roi == layout.team_roi:
+            if tag == 1:
+                return [_FakeOCRItem("鬼兵演武", _box(40, 20))]
+            if tag == 2:
+                return [_FakeOCRItem("探索", _box(60, 215))]  # 285 + 227 = 512 (回弹中)
+            if tag == 3:
+                return [_FakeOCRItem("探索", _box(60, 357))]  # 285 + 369 = 654 (静止后)
+        return []
+
+    with (
+        patch("onmyoji.tasks.battle_preset._ocr_roi", side_effect=fake_ocr),
+        patch(
+            "onmyoji.tasks.battle_preset.inspect_equip_toast",
+            side_effect=lambda _: (
+                EquipSoulsStopReason.ALREADY_EQUIPPED if equipped["done"] else None
+            ),
+        ),
+    ):
+        res = apply_battle_preset(
+            bot,
+            Scene.EXPLORATION_STAGE,
+            "默认/探索",
+            sleep_fn=lambda _: None,
+        )
+
+    assert res.applied is True
+    assert res.matched_team == "探索"
+    assert equipped["done"] is True
+    equip_clicks = [pt for pt in bot.clicks if pt.x == layout.equip_icon_x]
+    assert equip_clicks, "Expected an equip-icon click"
+    assert abs(equip_clicks[0].y - 654) <= 10

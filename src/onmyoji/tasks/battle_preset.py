@@ -296,6 +296,22 @@ def _search_scrollable_roi(
         matched = _match_text_in_ocr_results(results, roi[0], target_text)
         return frame, matched, tuple(labels)
 
+    def _settle_hit(
+        hit_screen: np.ndarray, hit_found: tuple[Point, str]
+    ) -> tuple[np.ndarray, Point, str]:
+        # 滑动后等待列表惯性回弹彻底静止，避免点击到滚动途中的临时 y 坐标
+        cur_screen, cur_pt, cur_label = hit_screen, hit_found[0], hit_found[1]
+        for _ in range(2):
+            sleep_fn(0.22)
+            re_screen, re_found, _ = _scan()
+            if re_found is None:
+                continue
+            dy = abs(re_found[0].y - cur_pt.y)
+            cur_screen, cur_pt, cur_label = re_screen, re_found[0], re_found[1]
+            if dy <= 6:
+                break
+        return cur_screen, cur_pt, cur_label
+
     screen, found, prev_sig = _scan()
     if found is not None:
         return (screen, found[0], found[1]), tuple(seen_ordered)
@@ -315,10 +331,10 @@ def _search_scrollable_roi(
         bot.controller.swipe(
             swipe_down_start, swipe_down_end, duration=swipe_duration
         )
-        sleep_fn(0.32)
+        sleep_fn(0.75)
         screen, found, cur_sig = _scan()
         if found is not None:
-            return (screen, found[0], found[1]), tuple(seen_ordered)
+            return _settle_hit(screen, found), tuple(seen_ordered)
         if cur_sig == prev_sig:
             logger.debug("预设弹窗%s已触底（无变化），停止下滑", list_label)
             break
@@ -337,10 +353,10 @@ def _search_scrollable_roi(
         bot.controller.swipe(
             swipe_down_end, swipe_down_start, duration=swipe_duration
         )
-        sleep_fn(0.32)
+        sleep_fn(0.75)
         screen, found, cur_sig = _scan()
         if found is not None:
-            return (screen, found[0], found[1]), tuple(seen_ordered)
+            return _settle_hit(screen, found), tuple(seen_ordered)
         if cur_sig == prev_sig:
             logger.debug("预设弹窗%s已到顶（无变化），停止回滑", list_label)
             break
@@ -585,8 +601,18 @@ def apply_battle_preset(
 
         # 探索副本等无底部「出战」栏的场景：直接在卡片右侧点击「一键装备御魂」图标切换御魂
         if not layout.has_deploy_button and layout.equip_icon_x is not None:
-            equip_pt = Point(layout.equip_icon_x, int(team_pt.y))
+            cur_team_pt = team_pt
             for attempt in range(retries):
+                if attempt > 0:
+                    # 重试前重新定位当前静止帧中的目标阵容行，避免沿用旧坐标误点相邻行
+                    refreshed_frame = bot.capturer.capture()
+                    refreshed_ocr = _ocr_roi(refreshed_frame, layout.team_roi)
+                    refreshed_hit = _match_text_in_ocr_results(
+                        refreshed_ocr, layout.team_roi[0], team_name
+                    )
+                    if refreshed_hit is not None:
+                        cur_team_pt = refreshed_hit[0]
+                equip_pt = Point(layout.equip_icon_x, int(cur_team_pt.y))
                 logger.info(
                     "在 %s 点击预设「%s」一键切换御魂图标 @ (%d, %d) (%d/%d)",
                     scene.name,
