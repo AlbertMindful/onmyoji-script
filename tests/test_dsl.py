@@ -777,3 +777,47 @@ def test_high_level_dsl_completions_and_live_hints() -> None:
     assert "orochi" in get_code_hint("orochi 11 solo", 0, 8)
 
 
+def test_dsl_caches_preset_team_and_inherits_battle_duration() -> None:
+    seen_explore: list[ExplorationConfig] = []
+    seen_raid: list[RealmRaidConfig] = []
+
+    def fake_explore(cfg: ExplorationConfig) -> ExplorationStats:
+        seen_explore.append(cfg)
+        return ExplorationStats(
+            chapters_entered=1,
+            chapters_completed=1,
+            battles_completed=5,
+            stamina_consumed=15,
+            final_expected_battle_duration=11.4,
+            stop_reason=StopReason.MAX_CHAPTERS_REACHED,
+        )
+
+    def fake_raid(cfg: RealmRaidConfig) -> RealmRaidStats:
+        seen_raid.append(cfg)
+        return RealmRaidStats(
+            battles_attempted=3,
+            battles_won=3,
+            stop_reason=RealmRaidStopReason.NO_TICKETS,
+        )
+
+    interp = ScriptInterpreter(
+        run_exploration=fake_explore,
+        run_realm_raid=fake_raid,
+    )
+    interp.execute(
+        'explore.run(chapters=1, preset_team="默认/探索")\n'
+        'explore.run(chapters=1, preset_team="默认/探索")\n'
+        'realm_raid.run(rounds=1, preset_team="结界突破/速攻")\n'
+        'explore.run(chapters=1, preset_team="默认/探索")\n'
+    )
+
+    # 第 1 次探索切「默认/探索」，第 2 次跳过重复切队，突破切「结界突破/速攻」，第 3 次探索重新切回「默认/探索」
+    assert [c.preset_team for c in seen_explore] == ["默认/探索", "", "默认/探索"]
+    assert [c.preset_team for c in seen_raid] == ["结界突破/速攻"]
+    # 第 2、3 次探索自动继承上次学习到的 11.4s 预期战斗时长
+    assert seen_explore[0].expected_battle_duration == pytest.approx(8.0)
+    assert seen_explore[1].expected_battle_duration == pytest.approx(11.4)
+    assert seen_explore[2].expected_battle_duration == pytest.approx(11.4)
+
+
+

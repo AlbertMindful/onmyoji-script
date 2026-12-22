@@ -167,6 +167,7 @@ class ScriptState:
     out_of_stamina: bool = False
     current_team: str = ""
     current_group: str = ""
+    last_explore_battle_duration: Optional[float] = None
     started_at: Optional[float] = None
     _clock: Callable[[], float] = field(
         default=time.monotonic, repr=False, compare=False
@@ -470,12 +471,29 @@ class _ExploreTaskAPI:
 
     def run(self, **kwargs: Any) -> TaskRunResult:
         opts = self._merge(kwargs)
+        # 若脚本内已继承学习到的探索战斗预期时长且本次未显式指定，则直接复用，避免每章重置回 8.0s
+        if (
+            "expected_battle_duration" not in opts
+            and self._state.last_explore_battle_duration is not None
+        ):
+            opts["expected_battle_duration"] = self._state.last_explore_battle_duration
+        requested_team = str(opts.get("preset_team", "") or "").strip()
+        skip_preset = bool(requested_team) and self._state.current_team == requested_team
+        if skip_preset:
+            opts["preset_team"] = ""
         cfg = self._build_config(**opts)
         stats = self._executor(cfg)
         reason = stats.stop_reason.value if stats.stop_reason else "completed"
         self._state.total_battles += stats.battles_completed
         self._state.stamina_consumed += stats.stamina_consumed
         self._state.last_stop_reason = reason
+        if stats.final_expected_battle_duration is not None:
+            self._state.last_explore_battle_duration = stats.final_expected_battle_duration
+        if requested_team and not skip_preset and stats.stop_reason not in (
+            StopReason.UNSUPPORTED_SCENE,
+            StopReason.FAILED_TO_ENTER_CHAPTER,
+        ):
+            self._state.current_team = requested_team
         if stats.last_stamina is not None:
             self._state.stamina = stats.last_stamina
         if stats.last_realm_tickets is not None:
@@ -616,6 +634,10 @@ class _RealmRaidTaskAPI:
 
     def run(self, **kwargs: Any) -> TaskRunResult:
         opts = self._merge(kwargs)
+        requested_team = str(opts.get("preset_team", "") or "").strip()
+        skip_preset = bool(requested_team) and self._state.current_team == requested_team
+        if skip_preset:
+            opts["preset_team"] = ""
         cfg = self._build_config(**opts)
         stats = self._executor(cfg)
         reason = stats.stop_reason.value if stats.stop_reason else "completed"
@@ -623,6 +645,8 @@ class _RealmRaidTaskAPI:
         self._state.total_wins += stats.battles_won
         self._state.total_losses += stats.battles_lost
         self._state.last_stop_reason = reason
+        if requested_team and not skip_preset and stats.stop_reason is not RealmRaidStopReason.UNSUPPORTED_SCENE:
+            self._state.current_team = requested_team
         if stats.last_tickets is not None:
             self._state.tickets, self._state.ticket_cap = stats.last_tickets
         elif stats.stop_reason is RealmRaidStopReason.NO_TICKETS:
@@ -771,6 +795,10 @@ class _SoulZoneTaskAPI:
         if self._executor is None:
             raise ScriptRuntimeError("soul_zone is not configured in this runtime")
         opts = self._merge(kwargs)
+        requested_team = str(opts.get("preset_team", "") or "").strip()
+        skip_preset = bool(requested_team) and self._state.current_team == requested_team
+        if skip_preset:
+            opts["preset_team"] = ""
         cfg = self._build_config(**opts)
         stats = self._executor(cfg)
         reason = stats.stop_reason.value if stats.stop_reason else "completed"
@@ -778,6 +806,8 @@ class _SoulZoneTaskAPI:
         self._state.total_losses += stats.battles_lost
         self._state.stamina_consumed += stats.stamina_consumed
         self._state.last_stop_reason = reason
+        if requested_team and not skip_preset and stats.stop_reason is not SoulZoneStopReason.UNSUPPORTED_SCENE:
+            self._state.current_team = requested_team
         if stats.last_stamina is not None:
             self._state.stamina = stats.last_stamina
         if stats.stop_reason in (

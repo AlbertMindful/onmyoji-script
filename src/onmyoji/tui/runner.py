@@ -727,6 +727,7 @@ class QueueExecutor:
                         if is_custom_script
                         else f"探索中：{task.config_summary()}"
                     )
+                    snapshot.last_stop_reason = "—"
                     self._emit_snapshot(snapshot)
                     runner = self._explore_factory(
                         bot, exp_cfg, sleep_fn=_live_sleep
@@ -779,6 +780,7 @@ class QueueExecutor:
                         if is_custom_script
                         else f"结界突破中：{task.config_summary()}"
                     )
+                    snapshot.last_stop_reason = "—"
                     self._emit_snapshot(snapshot)
                     runner = self._realm_factory(
                         bot, realm_cfg, sleep_fn=_live_sleep

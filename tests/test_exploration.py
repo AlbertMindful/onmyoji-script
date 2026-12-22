@@ -955,4 +955,78 @@ def test_handle_battle_uses_expected_duration_and_adapts_without_20s_stall() -> 
     assert runner.expected_battle_duration > shortened
 
 
+def test_stamina_single_frame_ocr_glitch_does_not_trigger_insufficient_stamina() -> None:
+    """高体力下（如 4.0万）单帧误读为个位数（如 '9'）时，应忽略该误读而不误报体力不足。"""
+    from onmyoji.tasks.exploration import ExplorationStats
+
+    bot = FakeBot()
+    bot.current_scene = Scene.EXPLORATION_CHAPTER
+    bot.chapter_stamina_text = "4.0万"
+    bot.stamina_text = "9"
+
+    runner = ExplorationRunner(
+        bot,  # type: ignore[arg-type]
+        _fast_config(min_stamina=30, check_stamina=True),
+        sleep_fn=lambda _: None,
+    )
+    stats = ExplorationStats()
+    # 先在章节页读取到 4.0万
+    assert runner._check_stop_conditions(Scene.EXPLORATION_CHAPTER, stats) is None
+    assert stats.last_stamina == 40000
+
+    # 切图回到大地图单帧误读成 '9'，不应覆盖 40000 也不应触发 INSUFFICIENT_STAMINA
+    assert runner._check_stop_conditions(Scene.EXPLORATION_MAP, stats) is None
+    assert stats.last_stamina == 40000
+
+
+def test_observe_monsters_updates_latest_coords_and_exits_early_on_empty_frame() -> None:
+    """多帧采样应使用最新一帧坐标防止点空，且首帧无怪时立即返回不浪费额外截屏。"""
+    bot = FakeBot()
+    capture_calls = {"n": 0}
+    orig_capture = bot.capturer.capture
+
+    def counting_capture():
+        capture_calls["n"] += 1
+        return orig_capture()
+
+    bot.capturer.capture = counting_capture  # type: ignore[method-assign]
+
+    # 1. 首帧空走廊 -> 直接返回 []，不触发后续 2 帧采样
+    empty_runner = ExplorationRunner(
+        bot,  # type: ignore[arg-type]
+        _fast_config(target_buffs=(MonsterBuff.EXP,), buff_observe_frames=3),
+        sleep_fn=lambda _: None,
+        monster_detector=lambda _screen: [],
+    )
+    assert empty_runner.observe_monsters(initial_screen=orig_capture()) == []
+    assert capture_calls["n"] == 0
+
+    # 2. 怪物移动：第 0 帧无目标 buff 在 (500, 400)，第 1 帧移动到 (540, 405) 并露出 EXP buff
+    frame_idx = {"i": 0}
+
+    def moving_detector(_screen):
+        i = frame_idx["i"]
+        frame_idx["i"] += 1
+        if i == 0:
+            return [MonsterCandidate(Point(500, 400), frozenset())]
+        return [
+            MonsterCandidate(
+                Point(540, 405),
+                frozenset({MonsterBuff.EXP}),
+                {MonsterBuff.EXP: 0.9},
+            )
+        ]
+
+    move_runner = ExplorationRunner(
+        bot,  # type: ignore[arg-type]
+        _fast_config(target_buffs=(MonsterBuff.EXP,), buff_observe_frames=3),
+        sleep_fn=lambda _: None,
+        monster_detector=moving_detector,
+    )
+    res = move_runner.observe_monsters(initial_screen=orig_capture())
+    assert len(res) == 1
+    assert res[0].battle_icon_center == Point(540, 405)
+
+
+
 

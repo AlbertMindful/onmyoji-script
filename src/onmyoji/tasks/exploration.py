@@ -122,7 +122,7 @@ class ExplorationConfig:
     chest_icon_threshold: float = 0.80
     attack_boss: bool = True
     buff_observe_frames: int = 3
-    buff_observe_interval: float = 0.18
+    buff_observe_interval: float = 0.12
     exit_when_no_target_monsters: bool = True
 
     # --- 弱网容错：延长等待与重复重试 ---
@@ -144,10 +144,10 @@ class ExplorationConfig:
     max_expected_battle_duration: float = 45.0
     steps_per_sweep: int = 3
     max_empty_sweeps: int = 2
-    poll_interval: float = 0.15
-    action_delay_range: tuple[float, float] = (0.08, 0.20)
-    walk_delay_range: tuple[float, float] = (0.42, 0.72)
-    settle_delay_range: tuple[float, float] = (0.08, 0.16)
+    poll_interval: float = 0.10
+    action_delay_range: tuple[float, float] = (0.06, 0.16)
+    walk_delay_range: tuple[float, float] = (0.30, 0.50)
+    settle_delay_range: tuple[float, float] = (0.06, 0.12)
 
 
 class AdaptiveBattleTimer:
@@ -221,6 +221,7 @@ class ExplorationStats:
     stopped_scene: Scene = Scene.UNKNOWN
     stop_reason: Optional[StopReason] = None
     detail: str = ""
+    final_expected_battle_duration: Optional[float] = None
 
 
 def parse_stamina(text: Optional[str]) -> Optional[int]:
@@ -515,6 +516,7 @@ class ExplorationRunner:
             min_duration=self.config.min_expected_battle_duration,
             max_duration=self.config.max_expected_battle_duration,
         )
+        self._stamina_drop_streak: int = 0
 
     @property
     def expected_battle_duration(self) -> float:
@@ -626,16 +628,33 @@ class ExplorationRunner:
                 stamina = parse_stamina(text)
                 if stamina is not None:
                     prev_stamina = stats.last_stamina
-                    if stats.initial_stamina is None:
-                        stats.initial_stamina = stamina
-                    stats.last_stamina = stamina
-                    if stamina != prev_stamina:
-                        logger.info(
-                            "识别到体力: %d (原始文本=%r, 场景=%s)",
+                    # 防止切图过场（如退出副本回到大地图）把高体力单帧误读为个位数；需连续 2 帧确认才接受骤降
+                    if (
+                        prev_stamina is not None
+                        and prev_stamina >= 200
+                        and stamina < 50
+                        and self._stamina_drop_streak < 1
+                    ):
+                        self._stamina_drop_streak += 1
+                        logger.warning(
+                            "忽略单帧疑似体力 OCR 误读: %d -> %d (原始文本=%r, 场景=%s)",
+                            prev_stamina,
                             stamina,
                             text,
                             scene.name,
                         )
+                    else:
+                        self._stamina_drop_streak = 0
+                        if stats.initial_stamina is None:
+                            stats.initial_stamina = stamina
+                        stats.last_stamina = stamina
+                        if stamina != prev_stamina:
+                            logger.info(
+                                "识别到体力: %d (原始文本=%r, 场景=%s)",
+                                stamina,
+                                text,
+                                scene.name,
+                            )
                 elif scene == Scene.EXPLORATION_CHAPTER:
                     logger.warning("章节页未识别到体力 (原始文本=%r)", text)
 
@@ -685,6 +704,28 @@ class ExplorationRunner:
             and stats.last_stamina is not None
             and stats.last_stamina < self.config.min_stamina
         ):
+            # 若之前记录过充足体力或在过渡场景读到低体力，快速复检一帧防止 OCR 瞬时误判
+            if (
+                scene == Scene.EXPLORATION_MAP
+                or (
+                    stats.initial_stamina is not None
+                    and stats.initial_stamina >= max(200, self.config.min_stamina * 3)
+                )
+            ):
+                if self.config.poll_interval > 0:
+                    self._sleep(min(0.25, self.config.poll_interval * 2))
+                recheck_scene, recheck_frame = self.bot.detect_current_scene()
+                stamina_elem = (
+                    SceneElement.OCR_EXPLORE_CHAPTER_STAMINA
+                    if recheck_scene == Scene.EXPLORATION_CHAPTER
+                    else SceneElement.OCR_STAMINA
+                )
+                recheck_val = parse_stamina(
+                    self._get_text_on_frame(stamina_elem, recheck_frame)
+                )
+                if recheck_val is not None and recheck_val >= self.config.min_stamina:
+                    stats.last_stamina = recheck_val
+                    return None
             return StopReason.INSUFFICIENT_STAMINA
 
         if stats.last_realm_tickets is not None:
@@ -742,6 +783,9 @@ class ExplorationRunner:
                 else self.bot.capturer.capture()
             )
             detected = self._detect_monsters_single_frame(screen)
+            if frame_idx == 0 and not detected:
+                # 首帧视野内没有任何怪物时直接返回，无需继续多帧采样空走廊
+                return []
 
             for monster in detected:
                 matched_slot = None
@@ -761,7 +805,7 @@ class ExplorationRunner:
                         )
                     merged.append((monster.battle_icon_center, scores))
                 else:
-                    old_pt, old_scores = merged[matched_slot]
+                    _, old_scores = merged[matched_slot]
                     for buff, score in monster.buff_scores.items():
                         if score > old_scores.get(buff, 0.0):
                             old_scores[buff] = score
@@ -769,7 +813,8 @@ class ExplorationRunner:
                         old_scores[buff] = max(
                             old_scores.get(buff, 0.0), self.config.buff_match_threshold
                         )
-                    merged[matched_slot] = (old_pt, old_scores)
+                    # 使用最新一帧的实时坐标，避免怪物走动后点击到旧坐标
+                    merged[matched_slot] = (monster.battle_icon_center, old_scores)
 
             candidates = self._build_candidates(merged)
             if not self.config.target_buffs:
@@ -842,7 +887,7 @@ class ExplorationRunner:
         """点击怪物并确认已离开走廊进入战斗加载；若怪物走动导致点空则快速重新定位补点。"""
         current = monster
         attempts = max(1, self.config.action_retries)
-        per_try_wait = min(self.config.battle_enter_timeout, 3.2)
+        per_try_wait = min(self.config.battle_enter_timeout, 2.0)
 
         for attempt in range(attempts):
             buff_names = [
@@ -1056,6 +1101,7 @@ class ExplorationRunner:
         start: float,
         combat_end_elapsed: Optional[float],
         settlement_taps: int,
+        stats: Optional[ExplorationStats] = None,
     ) -> None:
         prev = self._battle_timer.expected_duration
         total = max(0.0, self._now() - start)
@@ -1064,6 +1110,8 @@ class ExplorationRunner:
             combat_end_elapsed=combat_end_elapsed,
             settlement_taps=settlement_taps,
         )
+        if stats is not None:
+            stats.final_expected_battle_duration = updated
         logger.info(
             "探索战斗完成：总耗时 %.2fs（结算点击 %d 次），预期战斗时长 %.2fs -> %.2fs",
             total,
@@ -1100,6 +1148,7 @@ class ExplorationRunner:
                     start=start,
                     combat_end_elapsed=combat_end_elapsed,
                     settlement_taps=settlement_taps,
+                    stats=stats,
                 )
                 self._human_pause(self.config.action_delay_range)
                 return scene
@@ -1190,7 +1239,13 @@ class ExplorationRunner:
                 < 14.0
             ):
                 idle_ticks = 0
-                self._sleep(self.config.poll_interval)
+                remaining = adaptive_threshold - (self._now() - start)
+                wait_step = (
+                    max(self.config.poll_interval, 0.25)
+                    if remaining > 1.5
+                    else min(self.config.poll_interval, 0.08)
+                )
+                self._sleep(wait_step)
                 continue
 
             auto_text = self._get_text_on_frame(SceneElement.OCR_BATTLE_AUTO, screen)
@@ -1290,7 +1345,7 @@ class ExplorationRunner:
         """点击探索 BOSS 专属战斗图标并确认进入战斗（若 BOSS 走动则快速重新定位补点）。"""
         current = boss_center
         attempts = max(1, self.config.action_retries)
-        per_try_wait = min(self.config.battle_enter_timeout, 3.2)
+        per_try_wait = min(self.config.battle_enter_timeout, 2.0)
         tmpl = TEMPLATES.get(SceneElement.ICON_EXPLORE_BOSS)
         area = (
             Size(*tmpl.image.shape[0:2])
@@ -1318,8 +1373,10 @@ class ExplorationRunner:
                     attempts,
                 )
                 if self.config.retry_delay > 0:
-                    self._sleep(min(self.config.retry_delay, 0.3))
-                screen = self.bot.capturer.capture()
+                    self._sleep(min(self.config.retry_delay, 0.25))
+                re_scene, screen = self.bot.detect_current_scene()
+                if re_scene != Scene.EXPLORATION_STAGE:
+                    return True
                 bosses = self._detect_bosses(screen)
                 if not bosses:
                     return False
@@ -1551,6 +1608,21 @@ class ExplorationRunner:
                     return None, end_scene
                 continue
 
+            # 当前画面已无目标普通怪时，若 BOSS 已在视野内直接开打，省去 6 步空扫走廊耗时
+            if self.config.attack_boss:
+                visible_bosses = self._detect_bosses(screen)
+                if visible_bosses:
+                    if self._engage_boss(visible_bosses[0]):
+                        end_scene = self._handle_battle(stats)
+                        stats.battles_completed += 1
+                        self._compute_stamina_consumed(stats)
+                        if end_scene == Scene.EXPLORATION_STAGE:
+                            end_scene = self._collect_boss_chests()
+                        if end_scene in (Scene.EXPLORATION_MAP, Scene.EXPLORATION_CHAPTER):
+                            stats.chapters_completed += 1
+                            return None, end_scene
+                    continue
+
             self._walk_one_step(direction)
             stats.walk_steps += 1
             steps_in_current_dir += 1
@@ -1584,6 +1656,7 @@ class ExplorationRunner:
         stats = ExplorationStats()
         self.stats = stats
         self._preset_team_applied = False
+        self._stamina_drop_streak = 0
 
         while True:
             scene = self._wait_for_scenes(
