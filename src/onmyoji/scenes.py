@@ -8,6 +8,10 @@ class General:
     BTN_RETURN = Template(AssetsPath.BTN_RETURN)
     BTN_ONMYOJI_MINI = Template(AssetsPath.BTN_ONMYOJI_MINI)
     OCR_STAMINA = OcrTemplate(roi=(Point(1140, 16), Point(1280, 62)))
+    LABEL_RECONNECTING = Template(
+        AssetsPath.LABEL_RECONNECTING,
+        roi=(Point(680, 390), Point(1020, 515)),
+    )
 
 
 class TitleScreen:

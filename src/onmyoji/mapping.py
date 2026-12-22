@@ -190,6 +190,7 @@ TEMPLATES: dict[SceneElement, Template | Sequence[np.ndarray] | OcrTemplate] = {
     SceneElement.BTN_RETURN: General.BTN_RETURN,
     SceneElement.BTN_ONMYOJI_MINI: General.BTN_ONMYOJI_MINI,
     SceneElement.OCR_STAMINA: General.OCR_STAMINA,
+    SceneElement.LABEL_RECONNECTING: General.LABEL_RECONNECTING,
     SceneElement.BTN_START: TitleScreen.BTN_START,
 
     # 庭院

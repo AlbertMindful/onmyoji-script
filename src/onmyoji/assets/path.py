@@ -7,6 +7,7 @@ class AssetsPath:
     # 通用
     BTN_RETURN = ASSETS_DIR / "button_return.png"
     BTN_ONMYOJI_MINI = ASSETS_DIR / "button_onmyoji_mini.png"
+    LABEL_RECONNECTING = ASSETS_DIR / "label_reconnecting.png"
 
     # 启动页 (Title Screen)
     BTN_START = ASSETS_DIR / "button_start.png"

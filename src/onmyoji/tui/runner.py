@@ -634,6 +634,24 @@ class QueueExecutor:
         try:
             raw_bot = self._bot_factory()
             raw_bot_ref.append(raw_bot)
+            reconnect_prev_progress: list[str] = [""]
+
+            def _on_reconnecting(is_waiting: bool, waited: float) -> None:
+                if is_waiting:
+                    reconnect_prev_progress[0] = snapshot.progress_text
+                    snapshot.progress_text = "网络波动，等待「正在连接......」恢复..."
+                    self._emit_snapshot(snapshot)
+                else:
+                    if reconnect_prev_progress[0]:
+                        snapshot.progress_text = reconnect_prev_progress[0]
+                    self._emit_snapshot(snapshot)
+
+            if hasattr(raw_bot, "set_reconnect_hooks"):
+                raw_bot.set_reconnect_hooks(
+                    sleep_fn=self.controller.sleep,
+                    on_reconnecting=_on_reconnecting,
+                )
+
             bot = _LiveBotProxy(
                 raw_bot,
                 on_scene=_on_live_scene,

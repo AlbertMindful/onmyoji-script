@@ -1,4 +1,5 @@
-from typing import Sequence, Optional
+from typing import Callable, Optional, Sequence
+import cv2
 from onmyoji.capturer import Capturer
 from onmyoji.controller import Controller
 from onmyoji.image import find_image
@@ -20,12 +21,133 @@ _OVERLAY_PRIORITY_SCENES: tuple[Scene, ...] = (
     Scene.SOUL_ZONE_DETAIL,
 )
 
+_RECONNECT_OCR_KEYWORDS: tuple[str, ...] = ("正在连接", "重新连接", "连接中")
+
 
 class Bot:
-    def __init__(self, capturer: Capturer, controller: Controller) -> None:
+    def __init__(
+        self,
+        capturer: Capturer,
+        controller: Controller,
+        *,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        time_fn: Callable[[], float] = time.monotonic,
+        reconnect_timeout: float = 60.0,
+        reconnect_poll_interval: float = 0.6,
+        reconnect_settle_delay: float = 0.35,
+        reconnect_threshold: float = 0.78,
+        on_reconnecting: Optional[Callable[[bool, float], None]] = None,
+    ) -> None:
         self.capturer = capturer
         self.controller = controller
         self._last_scene: Scene = Scene.UNKNOWN
+        self._sleep = sleep_fn
+        self._now = time_fn
+        self.reconnect_timeout = reconnect_timeout
+        self.reconnect_poll_interval = reconnect_poll_interval
+        self.reconnect_settle_delay = reconnect_settle_delay
+        self.reconnect_threshold = reconnect_threshold
+        self._on_reconnecting = on_reconnecting
+
+    def set_reconnect_hooks(
+        self,
+        *,
+        sleep_fn: Optional[Callable[[float], None]] = None,
+        on_reconnecting: Optional[Callable[[bool, float], None]] = None,
+    ) -> None:
+        """注入协作式休眠与重连状态回调（供 TUI 实时提示与响应暂停/停止）。"""
+        if sleep_fn is not None:
+            self._sleep = sleep_fn
+        if on_reconnecting is not None:
+            self._on_reconnecting = on_reconnecting
+
+    def is_reconnecting(self, screen: Optional[np.ndarray] = None) -> bool:
+        """检测画面中央是否出现「正在连接......」网络重连遮罩（亚毫秒级模板预筛 + 边界 OCR 兜底）。"""
+        frame = self.capturer.capture() if screen is None else screen
+        if not isinstance(frame, np.ndarray) or frame.size == 0:
+            return False
+
+        tmpl = TEMPLATES.get(SceneElement.LABEL_RECONNECTING)
+        if not isinstance(tmpl, Template) or not tmpl.path.exists():
+            return False
+
+        roi = tmpl.roi
+        if roi is not None:
+            p1, p2 = roi
+            if frame.shape[0] < p2.y or frame.shape[1] < p2.x:
+                return False
+            patch = frame[p1.y : p2.y, p1.x : p2.x]
+        else:
+            patch = frame
+
+        t_img = tmpl.image
+        if patch.shape[0] < t_img.shape[0] or patch.shape[1] < t_img.shape[1]:
+            return False
+
+        res = cv2.matchTemplate(patch, t_img, cv2.TM_CCOEFF_NORMED)
+        score = float(res.max())
+        if score >= self.reconnect_threshold:
+            return True
+
+        # 仅在分数处于边界区间时启用一次 OCR 复核，正常帧 (<0.45) 零 OCR 开销
+        if score >= 0.62:
+            ocr_res = ocr.recognize(patch)
+            if ocr_res:
+                joined = "".join(item.text for item in ocr_res)
+                if any(kw in joined for kw in _RECONNECT_OCR_KEYWORDS):
+                    return True
+        return False
+
+    def wait_for_reconnect(
+        self,
+        screen: Optional[np.ndarray] = None,
+        *,
+        timeout: Optional[float] = None,
+        poll_interval: Optional[float] = None,
+    ) -> tuple[bool, np.ndarray]:
+        """若当前处于「正在连接......」状态，则暂停操作直至恢复，返回 `(是否等待过, 恢复后的最新画面)`。"""
+        frame = self.capturer.capture() if screen is None else screen
+        if not self.is_reconnecting(frame):
+            return False, frame
+
+        max_wait = self.reconnect_timeout if timeout is None else max(0.0, float(timeout))
+        interval = (
+            self.reconnect_poll_interval
+            if poll_interval is None
+            else max(0.05, float(poll_interval))
+        )
+        t0 = self._now()
+        logger.warning("检测到网络波动「正在连接......」，暂停点击并等待恢复...")
+        if self._on_reconnecting is not None:
+            try:
+                self._on_reconnecting(True, 0.0)
+            except Exception:
+                pass
+
+        recovered = False
+        try:
+            while self._now() - t0 < max_wait:
+                self._sleep(interval)
+                frame = self.capturer.capture()
+                if not self.is_reconnecting(frame):
+                    recovered = True
+                    break
+        finally:
+            waited = max(0.0, self._now() - t0)
+            if recovered and self.reconnect_settle_delay > 0:
+                self._sleep(self.reconnect_settle_delay)
+                frame = self.capturer.capture()
+            if self._on_reconnecting is not None:
+                try:
+                    self._on_reconnecting(False, waited)
+                except Exception:
+                    pass
+
+        if recovered:
+            logger.info("网络连接已恢复（等待 %.1fs），继续执行", waited)
+        else:
+            logger.warning("等待「正在连接......」恢复超时（%.1fs），尝试继续", waited)
+        return True, frame
 
     def _click_text_on_current_screen(
             self, 
@@ -78,7 +200,16 @@ class Bot:
             *,
             screen: Optional[np.ndarray] = None,
     ) -> Point:
-        """返回点击的位置，失败抛出TemplateNotExistedError""" 
+        """返回点击的位置，失败抛出TemplateNotExistedError"""
+        if screen is not None:
+            waited, recovered_screen = self.wait_for_reconnect(screen)
+            if waited:
+                screen = recovered_screen
+        else:
+            waited, recovered_screen = self.wait_for_reconnect()
+            if waited:
+                screen = recovered_screen
+
         if text is not None:
             center = self._click_text_on_current_screen(
                 text, element, is_precise, screen=screen
@@ -154,8 +285,9 @@ class Bot:
         return self._matches_all_traits(traits, screen)
 
     def detect_current_scene(self) -> tuple[Scene, np.ndarray]:
-        """探查并返回当前所在Scene以及对应的画面（优先测试高优弹窗与上一帧场景）。"""
+        """探查并返回当前所在Scene以及对应的画面（优先测试高优弹窗与上一帧场景，遇「正在连接」自动等待恢复）。"""
         captured: np.ndarray = self.capturer.capture()
+        _, captured = self.wait_for_reconnect(captured)
         current: Scene = Scene.UNKNOWN
         checked: set[Scene] = set()
 
@@ -392,12 +524,17 @@ class Bot:
         Raises:
             TimeoutError: 等待超时抛出
         """
-        t0 = time.monotonic()
-        while time.monotonic() - t0 < timeout:
+        deadline = self._now() + timeout
+        while self._now() < deadline:
+            t_check = self._now()
             curr_scene, _ = self.detect_current_scene()
             if curr_scene == target:
                 return
-            time.sleep(interval)
+            # 若 detect_current_scene 内部等待了网络重连，顺延本次场景等待截止时间
+            elapsed_check = self._now() - t_check
+            if elapsed_check > max(interval * 3.0, 1.0):
+                deadline += elapsed_check
+            self._sleep(interval)
 
         raise TimeoutError
 
@@ -407,9 +544,13 @@ class Bot:
         timeout: float = 10.0,
         interval: float = 0.15,
     ) -> tuple[Point, Size]:
-        t0 = time.monotonic()
-        while time.monotonic() - t0 < timeout:
+        deadline = self._now() + timeout
+        while self._now() < deadline:
+            t_check = self._now()
             screen = self.capturer.capture()
+            waited, screen = self.wait_for_reconnect(screen)
+            if waited:
+                deadline += self._now() - t_check
             template = TEMPLATES[target]
             # OcrTemplate不支持waitfor
             if isinstance(template, OcrTemplate):
@@ -425,7 +566,7 @@ class Bot:
                 if center:
                     return center, Size(*template.image.shape[0:2])
 
-            time.sleep(interval)
+            self._sleep(interval)
 
         raise TimeoutError
 

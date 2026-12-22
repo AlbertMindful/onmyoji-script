@@ -64,6 +64,7 @@ class SceneElement(enum.Enum):
     BTN_RETURN = enum.auto()
     BTN_ONMYOJI_MINI = enum.auto()
     OCR_STAMINA = enum.auto()
+    LABEL_RECONNECTING = enum.auto()
 
     # 启动页
     BTN_START = enum.auto()
