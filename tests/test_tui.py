@@ -778,4 +778,125 @@ def test_tui_vim_indent_and_dedent(tmp_path) -> None:
     asyncio.run(_run())
 
 
+def test_tui_vim_operators_and_text_objects(tmp_path) -> None:
+    """验证完善后的 Vim 操作：dw/cw/yw/ds/diw/ci\"/da(/df/r/~/%%/计数/V 行选。"""
+    from onmyoji.tui.app import CodeEditorArea
+
+    async def _run() -> None:
+        app = OnmyojiTUI(
+            bot_factory=lambda: _FakeBot(Scene.COURTYARD),  # type: ignore[arg-type]
+            log_file=None,
+            scripts_file=tmp_path / "custom_scripts.json",
+            queue_file=None,
+        )
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("e")
+            await pilot.pause()
+
+            editor = app.screen.query_one("#script-code-editor", CodeEditorArea)
+            editor.focus()
+            await pilot.pause()
+
+            # 1. dw 删除单词、2dw 删除两个单词、cw 修改单词保留空格
+            editor.text = "alpha beta gamma delta"
+            editor.move_cursor((0, 0))
+            await pilot.pause()
+            await pilot.press("d", "w")
+            await pilot.pause()
+            assert editor.text == "beta gamma delta"
+            assert editor.vim_mode == "NORMAL"
+
+            await pilot.press("2", "d", "w")
+            await pilot.pause()
+            assert editor.text == "delta"
+
+            editor.text = "foo bar baz"
+            editor.move_cursor((0, 0))
+            await pilot.pause()
+            await pilot.press("c", "w")
+            await pilot.pause()
+            assert editor.vim_mode == "INSERT"
+            assert editor.text == " bar baz"
+            await pilot.press("escape")
+            await pilot.pause()
+
+            # 2. ds 删除句子（英文句号、中文句号、以及代码语句忽略属性点号）
+            editor.text = "First sentence. Second sentence."
+            editor.move_cursor((0, 2))
+            await pilot.pause()
+            await pilot.press("d", "s")
+            await pilot.pause()
+            assert editor.text == "Second sentence."
+
+            editor.text = "第一句。第二句。"
+            editor.move_cursor((0, 1))
+            await pilot.pause()
+            await pilot.press("d", "s")
+            await pilot.pause()
+            assert editor.text == "第二句。"
+
+            editor.text = "soul_zone.run(dungeon='orochi')"
+            editor.move_cursor((0, 5))
+            await pilot.pause()
+            await pilot.press("d", "s")
+            await pilot.pause()
+            assert editor.text == ""
+
+            # 3. 文本对象：diw、ci"、da(
+            editor.text = 'run_task(name="orochi", count=5)'
+            editor.move_cursor((0, 2))
+            await pilot.pause()
+            await pilot.press("d", "i", "w")
+            await pilot.pause()
+            assert editor.text == '(name="orochi", count=5)'
+
+            editor.move_cursor((0, 8))
+            await pilot.pause()
+            await pilot.press("c", "i", '"')
+            await pilot.pause()
+            assert editor.vim_mode == "INSERT"
+            assert editor.text == '(name="", count=5)'
+            await pilot.press("escape")
+            await pilot.pause()
+
+            editor.move_cursor((0, 4))
+            await pilot.pause()
+            await pilot.press("d", "a", "(")
+            await pilot.pause()
+            assert editor.text == ""
+
+            # 4. f/t 查找 + df) + r 替换 + ~ 大小写切换 + 2dd + V 行选删除
+            editor.text = "abc(123)xyz"
+            editor.move_cursor((0, 3))
+            await pilot.pause()
+            await pilot.press("d", "f", ")")
+            await pilot.pause()
+            assert editor.text == "abcxyz"
+
+            editor.move_cursor((0, 0))
+            await pilot.pause()
+            await pilot.press("r", "Z")
+            await pilot.pause()
+            assert editor.text == "Zbcxyz"
+
+            await pilot.press("~")
+            await pilot.pause()
+            assert editor.text == "zbcxyz"
+
+            editor.text = "a\nb\nc\nd"
+            editor.move_cursor((0, 0))
+            await pilot.pause()
+            await pilot.press("2", "d", "d")
+            await pilot.pause()
+            assert editor.text == "c\nd"
+
+            await pilot.press("V", "j", "d")
+            await pilot.pause()
+            assert editor.vim_mode == "NORMAL"
+            assert editor.text == ""
+
+    asyncio.run(_run())
+
+
+
 

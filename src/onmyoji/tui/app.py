@@ -300,7 +300,9 @@ class CodeEditorArea(TextArea):
         self._vim_pending: str = ""
         self._vim_register: str = ""
         self._vim_register_linewise: bool = False
+        self._vim_last_find: Optional[tuple[str, str]] = None
         self._visual_anchor: Optional[tuple[int, int]] = None
+        self._visual_linewise: bool = False
         self._insert_j_time: float = 0.0
         self._insert_j_loc: Optional[tuple[int, int]] = None
         self._build_highlight_map()
@@ -340,6 +342,7 @@ class CodeEditorArea(TextArea):
         self.vim_enabled = enabled
         self._vim_pending = ""
         self._visual_anchor = None
+        self._visual_linewise = False
         self._clear_insert_j()
         self.vim_mode = "NORMAL" if enabled else "INSERT"
         self._notify_mode_change()
@@ -351,6 +354,7 @@ class CodeEditorArea(TextArea):
         self._clear_insert_j()
         if mode != "VISUAL":
             self._visual_anchor = None
+            self._visual_linewise = False
             loc = self.cursor_location
             self.selection = Selection(loc, loc)
         self._notify_mode_change()
@@ -440,20 +444,157 @@ class CodeEditorArea(TextArea):
                 i += 1
         return row, min(i, max(0, n - 1))
 
-    def _delete_line(self, row: int) -> None:
+    @staticmethod
+    def _is_word_char(ch: str) -> bool:
+        return ch.isalnum() or ch == "_"
+
+    def _big_word_forward(self, row: int, col: int) -> tuple[int, int]:
         lines = self._lines()
-        self._vim_register = lines[row]
+        line = lines[row]
+        i = col
+        n = len(line)
+        while i < n and not line[i].isspace():
+            i += 1
+        while i < n and line[i].isspace():
+            i += 1
+        if i < n:
+            return row, i
+        if row + 1 < len(lines):
+            next_line = lines[row + 1]
+            j = 0
+            while j < len(next_line) and next_line[j].isspace():
+                j += 1
+            return row + 1, min(j, max(0, len(next_line) - 1))
+        return row, max(0, n - 1)
+
+    def _big_word_backward(self, row: int, col: int) -> tuple[int, int]:
+        lines = self._lines()
+        if col == 0:
+            if row == 0:
+                return 0, 0
+            row -= 1
+            col = len(lines[row])
+        line = lines[row]
+        i = min(col - 1, len(line) - 1)
+        while i > 0 and line[i].isspace():
+            i -= 1
+        while i > 0 and not line[i - 1].isspace():
+            i -= 1
+        return row, max(0, i)
+
+    def _big_word_end(self, row: int, col: int) -> tuple[int, int]:
+        lines = self._lines()
+        line = lines[row]
+        n = len(line)
+        i = min(col + 1, max(0, n - 1))
+        while i < n and line[i].isspace():
+            i += 1
+        while i + 1 < n and not line[i + 1].isspace():
+            i += 1
+        return row, min(i, max(0, n - 1))
+
+    def _find_char_on_line(
+        self, row: int, col: int, cmd: str, target_char: str, count: int = 1
+    ) -> Optional[tuple[int, int]]:
+        lines = self._lines()
+        line = lines[row]
+        if not line or not target_char:
+            return None
+        pos = col
+        if cmd in ("f", "t"):
+            for _ in range(max(1, count)):
+                idx = line.find(target_char, pos + 1)
+                if idx == -1:
+                    return None
+                pos = idx
+            return (row, pos - 1) if cmd == "t" else (row, pos)
+        if cmd in ("F", "T"):
+            for _ in range(max(1, count)):
+                idx = line.rfind(target_char, 0, pos)
+                if idx == -1:
+                    return None
+                pos = idx
+            return (row, pos + 1) if cmd == "T" else (row, pos)
+        return None
+
+    def _match_bracket(self, row: int, col: int) -> Optional[tuple[int, int]]:
+        lines = self._lines()
+        line = lines[row]
+        pairs = {"(": ")", "[": "]", "{": "}"}
+        reverse_pairs = {")": "(", "]": "[", "}": "{"}
+        start_col = None
+        for idx in range(min(col, len(line)), len(line)):
+            if line[idx] in pairs or line[idx] in reverse_pairs:
+                start_col = idx
+                break
+        if start_col is None:
+            return None
+        ch = line[start_col]
+        if ch in pairs:
+            target = pairs[ch]
+            depth = 0
+            for r in range(row, len(lines)):
+                cur = lines[r]
+                c_start = start_col if r == row else 0
+                for c in range(c_start, len(cur)):
+                    if cur[c] == ch:
+                        depth += 1
+                    elif cur[c] == target:
+                        depth -= 1
+                        if depth == 0:
+                            return (r, c)
+            return None
+        target = reverse_pairs[ch]
+        depth = 0
+        for r in range(row, -1, -1):
+            cur = lines[r]
+            c_start = start_col if r == row else len(cur) - 1
+            for c in range(c_start, -1, -1):
+                if cur[c] == ch:
+                    depth += 1
+                elif cur[c] == target:
+                    depth -= 1
+                    if depth == 0:
+                        return (r, c)
+        return None
+
+    def _extract_text(
+        self, start: tuple[int, int], end: tuple[int, int]
+    ) -> str:
+        lines = self._lines()
+        sr, sc = start
+        er, ec = end
+        if sr == er:
+            return lines[sr][sc:ec]
+        parts = [lines[sr][sc:]]
+        for r in range(sr + 1, er):
+            parts.append(lines[r])
+        parts.append(lines[er][:ec])
+        return "\n".join(parts)
+
+    def _delete_lines(self, start_row: int, end_row: int) -> None:
+        lines = self._lines()
+        start_row = max(0, min(start_row, len(lines) - 1))
+        end_row = max(start_row, min(end_row, len(lines) - 1))
+        self._vim_register = "\n".join(lines[start_row : end_row + 1])
         self._vim_register_linewise = True
-        if len(lines) == 1:
-            self.replace("", start=(0, 0), end=(0, len(lines[0])))
+        if start_row == 0 and end_row == len(lines) - 1:
+            self.replace("", start=(0, 0), end=(end_row, len(lines[end_row])))
             self.move_cursor((0, 0))
-        elif row == len(lines) - 1:
-            prev_len = len(lines[row - 1])
-            self.replace("", start=(row - 1, prev_len), end=(row, len(lines[row])))
-            self.move_cursor((row - 1, 0))
+        elif end_row == len(lines) - 1:
+            prev_len = len(lines[start_row - 1])
+            self.replace(
+                "",
+                start=(start_row - 1, prev_len),
+                end=(end_row, len(lines[end_row])),
+            )
+            self.move_cursor((start_row - 1, 0))
         else:
-            self.replace("", start=(row, 0), end=(row + 1, 0))
-            self.move_cursor((row, 0))
+            self.replace("", start=(start_row, 0), end=(end_row + 1, 0))
+            self.move_cursor((start_row, 0))
+
+    def _delete_line(self, row: int) -> None:
+        self._delete_lines(row, row)
 
     def _indent_lines(self, start_row: int, end_row: int, delta: int) -> None:
         """Vim 缩进/反缩进指定行区间（含首尾），delta=+1 增加一级缩进，delta=-1 减少一级缩进。"""
@@ -497,47 +638,531 @@ class CodeEditorArea(TextArea):
         first_non_blank = len(first_line) - len(first_line.lstrip())
         self._move_to(start_row, min(first_non_blank, max(0, len(first_line) - 1)))
 
-    def _handle_vim_motion(self, char: str, row: int, col: int) -> bool:
+    def _apply_vim_operator(
+        self,
+        op: str,
+        start: tuple[int, int],
+        end: tuple[int, int],
+        *,
+        linewise: bool = False,
+    ) -> None:
+        lines = self._lines()
+        if linewise:
+            sr, er = sorted((start[0], end[0]))
+            sr = max(0, min(sr, len(lines) - 1))
+            er = max(sr, min(er, len(lines) - 1))
+            if op == ">":
+                self._indent_lines(sr, er, 1)
+                return
+            if op == "<":
+                self._indent_lines(sr, er, -1)
+                return
+            if op == "y":
+                self._vim_register = "\n".join(lines[sr : er + 1])
+                self._vim_register_linewise = True
+                return
+            if op == "d":
+                self._delete_lines(sr, er)
+                return
+            if op == "c":
+                indent = len(lines[sr]) - len(lines[sr].lstrip())
+                self._vim_register = "\n".join(lines[sr : er + 1])
+                self._vim_register_linewise = True
+                self.replace(
+                    lines[sr][:indent],
+                    start=(sr, 0),
+                    end=(er, len(lines[er])),
+                )
+                self.move_cursor((sr, indent))
+                self._set_vim_mode("INSERT")
+                return
+            return
+
+        if op in (">", "<"):
+            sr, er = sorted((start[0], end[0]))
+            self._indent_lines(sr, er, 1 if op == ">" else -1)
+            return
+
+        if start > end:
+            start, end = end, start
+        if start == end:
+            if op == "c":
+                self._set_vim_mode("INSERT")
+            return
+
+        self._vim_register = self._extract_text(start, end)
+        self._vim_register_linewise = False
+        if op == "y":
+            self._move_to(start[0], start[1])
+            return
+        self.replace("", start=start, end=end)
+        if op == "c":
+            self._set_vim_mode("INSERT")
+            self.move_cursor(self._clamp_loc(start[0], start[1], insert_mode=True))
+        else:
+            self._move_to(start[0], start[1])
+
+    def _resolve_word_object(
+        self, row: int, col: int, *, inner: bool, big: bool = False
+    ) -> Optional[tuple[tuple[int, int], tuple[int, int]]]:
+        line = self._lines()[row]
+        n = len(line)
+        if n == 0:
+            return None
+        col = min(col, n - 1)
+
+        if big:
+            if line[col].isspace():
+                start = col
+                while start > 0 and line[start - 1].isspace():
+                    start -= 1
+                end = col + 1
+                while end < n and line[end].isspace():
+                    end += 1
+            else:
+                start = col
+                while start > 0 and not line[start - 1].isspace():
+                    start -= 1
+                end = col + 1
+                while end < n and not line[end].isspace():
+                    end += 1
+        else:
+            ch = line[col]
+            if ch.isspace():
+                start = col
+                while start > 0 and line[start - 1].isspace():
+                    start -= 1
+                end = col + 1
+                while end < n and line[end].isspace():
+                    end += 1
+            elif self._is_word_char(ch):
+                start = col
+                while start > 0 and self._is_word_char(line[start - 1]):
+                    start -= 1
+                end = col + 1
+                while end < n and self._is_word_char(line[end]):
+                    end += 1
+            else:
+                start = col
+                while (
+                    start > 0
+                    and not line[start - 1].isspace()
+                    and not self._is_word_char(line[start - 1])
+                ):
+                    start -= 1
+                end = col + 1
+                while (
+                    end < n
+                    and not line[end].isspace()
+                    and not self._is_word_char(line[end])
+                ):
+                    end += 1
+
+        if not inner:
+            if not line[col].isspace():
+                trailing = end
+                while trailing < n and line[trailing].isspace():
+                    trailing += 1
+                if trailing > end:
+                    end = trailing
+                else:
+                    leading = start
+                    while leading > 0 and line[leading - 1].isspace():
+                        leading -= 1
+                    start = leading
+            else:
+                if end < n:
+                    if big:
+                        while end < n and not line[end].isspace():
+                            end += 1
+                    elif self._is_word_char(line[end]):
+                        while end < n and self._is_word_char(line[end]):
+                            end += 1
+                    else:
+                        while (
+                            end < n
+                            and not line[end].isspace()
+                            and not self._is_word_char(line[end])
+                        ):
+                            end += 1
+        return (row, start), (row, end)
+
+    def _resolve_sentence_object(
+        self, row: int, col: int, *, inner: bool
+    ) -> Optional[tuple[tuple[int, int], tuple[int, int]]]:
+        """解析当前句子/语句范围（同时支持中英文句末标点与 Python 单行/分号语句）。"""
+        line = self._lines()[row]
+        n = len(line)
+        if n == 0:
+            return None
+        col = min(col, n - 1)
+
+        def _is_sentence_end(idx: int) -> bool:
+            ch = line[idx]
+            if ch in ("。", "！", "？", ";", "；"):
+                return True
+            if ch in (".", "!", "?"):
+                # 忽略代码中的属性访问/小数点（如 soul_zone.run / 3.5）
+                j = idx + 1
+                while j < n and line[j] in ('"', "'", ")", "]", "}", "”", "’", "）", "》"):
+                    j += 1
+                return j >= n or line[j].isspace()
+            return False
+
+        spans: list[tuple[int, int]] = []
+        seg_start = 0
+        while seg_start < n and line[seg_start].isspace():
+            seg_start += 1
+        idx = seg_start
+        while idx < n:
+            if _is_sentence_end(idx):
+                end_excl = idx + 1
+                while end_excl < n and line[end_excl] in (
+                    '"', "'", ")", "]", "}", "”", "’", "）", "》"
+                ):
+                    end_excl += 1
+                spans.append((seg_start, end_excl))
+                nxt = end_excl
+                while nxt < n and line[nxt].isspace():
+                    nxt += 1
+                seg_start = nxt
+                idx = nxt
+            else:
+                idx += 1
+        if seg_start < n:
+            end_excl = n
+            while end_excl > seg_start and line[end_excl - 1].isspace():
+                end_excl -= 1
+            if end_excl > seg_start:
+                spans.append((seg_start, end_excl))
+
+        if not spans:
+            return (row, 0), (row, n)
+
+        chosen_idx = len(spans) - 1
+        for i, (s, e) in enumerate(spans):
+            next_s = spans[i + 1][0] if i + 1 < len(spans) else n
+            if col < next_s:
+                chosen_idx = i
+                break
+
+        s, e = spans[chosen_idx]
+        if not inner:
+            trailing = e
+            while trailing < n and line[trailing].isspace():
+                trailing += 1
+            if trailing > e:
+                e = trailing
+            elif chosen_idx > 0:
+                leading = s
+                while leading > 0 and line[leading - 1].isspace():
+                    leading -= 1
+                s = leading
+        return (row, s), (row, e)
+
+    def _resolve_quote_object(
+        self, row: int, col: int, quote: str, *, inner: bool
+    ) -> Optional[tuple[tuple[int, int], tuple[int, int]]]:
+        line = self._lines()[row]
+        positions = [
+            i for i, ch in enumerate(line)
+            if ch == quote and (i == 0 or line[i - 1] != "\\")
+        ]
+        if len(positions) < 2:
+            return None
+        pairs = [(positions[i], positions[i + 1]) for i in range(0, len(positions) - 1, 2)]
+        chosen: Optional[tuple[int, int]] = None
+        for left, right in pairs:
+            if left <= col <= right:
+                chosen = (left, right)
+                break
+        if chosen is None:
+            for left, right in pairs:
+                if left > col:
+                    chosen = (left, right)
+                    break
+        if chosen is None:
+            return None
+        left, right = chosen
+        if inner:
+            return (row, left + 1), (row, right)
+        return (row, left), (row, right + 1)
+
+    def _resolve_pair_object(
+        self, row: int, col: int, open_ch: str, close_ch: str, *, inner: bool
+    ) -> Optional[tuple[tuple[int, int], tuple[int, int]]]:
+        lines = self._lines()
+        open_loc: Optional[tuple[int, int]] = None
+        depth = 0
+        for r in range(row, -1, -1):
+            cur = lines[r]
+            c_start = min(col, len(cur) - 1) if r == row else len(cur) - 1
+            for c in range(c_start, -1, -1):
+                ch = cur[c]
+                if ch == close_ch and not (r == row and c == col):
+                    depth += 1
+                elif ch == open_ch:
+                    if depth == 0:
+                        open_loc = (r, c)
+                        break
+                    depth -= 1
+            if open_loc is not None:
+                break
+
+        if open_loc is None:
+            cur = lines[row]
+            idx = cur.find(open_ch, col)
+            if idx == -1:
+                return None
+            open_loc = (row, idx)
+
+        close_loc: Optional[tuple[int, int]] = None
+        depth = 0
+        for r in range(open_loc[0], len(lines)):
+            cur = lines[r]
+            c_start = open_loc[1] if r == open_loc[0] else 0
+            for c in range(c_start, len(cur)):
+                if cur[c] == open_ch:
+                    depth += 1
+                elif cur[c] == close_ch:
+                    depth -= 1
+                    if depth == 0:
+                        close_loc = (r, c)
+                        break
+            if close_loc is not None:
+                break
+
+        if close_loc is None:
+            return None
+        if inner:
+            return (open_loc[0], open_loc[1] + 1), close_loc
+        return open_loc, (close_loc[0], close_loc[1] + 1)
+
+    def _resolve_text_object(
+        self, row: int, col: int, obj_char: str, *, inner: bool
+    ) -> Optional[tuple[tuple[int, int], tuple[int, int]]]:
+        if obj_char == "w":
+            return self._resolve_word_object(row, col, inner=inner, big=False)
+        if obj_char == "W":
+            return self._resolve_word_object(row, col, inner=inner, big=True)
+        if obj_char == "s":
+            return self._resolve_sentence_object(row, col, inner=inner)
+        if obj_char in ('"', "'", "`"):
+            return self._resolve_quote_object(row, col, obj_char, inner=inner)
+        if obj_char in ("(", ")", "b"):
+            return self._resolve_pair_object(row, col, "(", ")", inner=inner)
+        if obj_char in ("[", "]"):
+            return self._resolve_pair_object(row, col, "[", "]", inner=inner)
+        if obj_char in ("{", "}", "B"):
+            return self._resolve_pair_object(row, col, "{", "}", inner=inner)
+        return None
+
+    def _resolve_motion_target(
+        self,
+        char: str,
+        row: int,
+        col: int,
+        *,
+        count: int = 1,
+        has_explicit_count: bool = False,
+    ) -> Optional[tuple[int, int]]:
         lines = self._lines()
         if char == "h":
-            self._move_to(row, col - 1)
-            return True
+            return self._clamp_loc(row, col - count)
         if char == "l":
-            self._move_to(row, col + 1)
-            return True
+            return self._clamp_loc(row, col + count)
         if char == "j":
-            self._move_to(row + 1, col)
-            return True
+            return self._clamp_loc(row + count, col)
         if char == "k":
-            self._move_to(row - 1, col)
-            return True
+            return self._clamp_loc(row - count, col)
         if char == "0":
-            self._move_to(row, 0)
-            return True
+            return (row, 0)
         if char == "^":
             line = lines[row]
             first = len(line) - len(line.lstrip())
-            self._move_to(row, min(first, max(0, len(line) - 1)))
-            return True
+            return (row, min(first, max(0, len(line) - 1)))
         if char == "$":
-            self._move_to(row, max(0, len(lines[row]) - 1))
-            return True
+            return (row, max(0, len(lines[row]) - 1))
         if char == "w":
-            r, c = self._word_forward(row, col)
-            self._move_to(r, c)
-            return True
+            r, c = row, col
+            for _ in range(count):
+                r, c = self._word_forward(r, c)
+            return (r, c)
         if char == "b":
-            r, c = self._word_backward(row, col)
-            self._move_to(r, c)
-            return True
+            r, c = row, col
+            for _ in range(count):
+                r, c = self._word_backward(r, c)
+            return (r, c)
         if char == "e":
-            r, c = self._word_end(row, col)
-            self._move_to(r, c)
-            return True
+            r, c = row, col
+            for _ in range(count):
+                r, c = self._word_end(r, c)
+            return (r, c)
+        if char == "W":
+            r, c = row, col
+            for _ in range(count):
+                r, c = self._big_word_forward(r, c)
+            return (r, c)
+        if char == "B":
+            r, c = row, col
+            for _ in range(count):
+                r, c = self._big_word_backward(r, c)
+            return (r, c)
+        if char == "E":
+            r, c = row, col
+            for _ in range(count):
+                r, c = self._big_word_end(r, c)
+            return (r, c)
         if char == "G":
-            self._move_to(len(lines) - 1, 0)
-            return True
-        return False
+            target_row = (
+                max(0, min(count - 1, len(lines) - 1))
+                if has_explicit_count
+                else len(lines) - 1
+            )
+            return (target_row, 0)
+        if char == "%":
+            return self._match_bracket(row, col)
+        if char in (";", ",") and self._vim_last_find is not None:
+            last_cmd, last_target = self._vim_last_find
+            if char == ",":
+                flip = {"f": "F", "F": "f", "t": "T", "T": "t"}
+                last_cmd = flip[last_cmd]
+            return self._find_char_on_line(row, col, last_cmd, last_target, count)
+        return None
+
+    def _handle_vim_motion(
+        self,
+        char: str,
+        row: int,
+        col: int,
+        *,
+        count: int = 1,
+        has_explicit_count: bool = False,
+    ) -> bool:
+        target = self._resolve_motion_target(
+            char, row, col, count=count, has_explicit_count=has_explicit_count
+        )
+        if target is None:
+            return False
+        self._move_to(target[0], target[1])
+        return True
+
+    def _resolve_operator_motion(
+        self,
+        op: str,
+        motion: str,
+        row: int,
+        col: int,
+        count: int,
+    ) -> Optional[tuple[tuple[int, int], tuple[int, int], bool]]:
+        """解析操作符 + 移动命令的 (start, end, linewise) 作用范围。"""
+        lines = self._lines()
+        line = lines[row]
+
+        if motion in ("j", "k", "G"):
+            if motion == "j":
+                end_row = min(row + count, len(lines) - 1)
+            elif motion == "k":
+                end_row = max(0, row - count)
+            else:
+                end_row = len(lines) - 1
+            return (row, 0), (end_row, 0), True
+
+        if motion == "w":
+            if op == "c" and col < len(line) and not line[col].isspace():
+                r, c = row, col
+                for _ in range(count):
+                    r, c = self._word_end(r, c)
+                return (row, col), (r, min(c + 1, len(lines[r]))), False
+            r, c = row, col
+            for step in range(count):
+                nr, nc = self._word_forward(r, c)
+                if nr > r:
+                    if step == count - 1:
+                        return (row, col), (r, len(lines[r])), False
+                    r, c = nr, nc
+                elif (nr, nc) == (r, c):
+                    return (row, col), (r, len(lines[r])), False
+                else:
+                    r, c = nr, nc
+            return (row, col), (r, c), False
+
+        if motion == "W":
+            if op == "c" and col < len(line) and not line[col].isspace():
+                r, c = row, col
+                for _ in range(count):
+                    r, c = self._big_word_end(r, c)
+                return (row, col), (r, min(c + 1, len(lines[r]))), False
+            r, c = row, col
+            for step in range(count):
+                nr, nc = self._big_word_forward(r, c)
+                if nr > r:
+                    if step == count - 1:
+                        return (row, col), (r, len(lines[r])), False
+                    r, c = nr, nc
+                elif (nr, nc) == (r, c):
+                    return (row, col), (r, len(lines[r])), False
+                else:
+                    r, c = nr, nc
+            return (row, col), (r, c), False
+
+        if motion in ("e", "E"):
+            r, c = row, col
+            fn = self._word_end if motion == "e" else self._big_word_end
+            for _ in range(count):
+                r, c = fn(r, c)
+            return (row, col), (r, min(c + 1, len(lines[r]))), False
+
+        if motion in ("b", "B"):
+            r, c = row, col
+            fn = self._word_backward if motion == "b" else self._big_word_backward
+            for _ in range(count):
+                r, c = fn(r, c)
+            return (r, c), (row, col), False
+
+        if motion == "$":
+            return (row, col), (row, len(line)), False
+        if motion == "0":
+            return (row, 0), (row, col), False
+        if motion == "^":
+            first = len(line) - len(line.lstrip())
+            return (row, min(first, col)), (row, max(first, col)), False
+        if motion == "h":
+            return (row, max(0, col - count)), (row, col), False
+        if motion == "l":
+            return (row, col), (row, min(len(line), col + count)), False
+        if motion == "%":
+            target = self._match_bracket(row, col)
+            if target is None:
+                return None
+            if target >= (row, col):
+                return (row, col), (target[0], min(target[1] + 1, len(lines[target[0]]))), False
+            return target, (row, min(col + 1, len(line))), False
+        if motion in (";", ",") and self._vim_last_find is not None:
+            last_cmd, last_target = self._vim_last_find
+            if motion == ",":
+                flip = {"f": "F", "F": "f", "t": "T", "T": "t"}
+                last_cmd = flip[last_cmd]
+            target = self._find_char_on_line(row, col, last_cmd, last_target, count)
+            if target is None:
+                return None
+            if last_cmd in ("f", "t"):
+                return (row, col), (row, min(target[1] + 1, len(line))), False
+            return target, (row, col), False
+
+        return None
+
+    @staticmethod
+    def _split_vim_pending(pending: str) -> tuple[str, str, str]:
+        """将 pending 拆分为 (前置数字, 操作符/单键前缀, 后续修饰符)。"""
+        i = 0
+        while i < len(pending) and pending[i].isdigit():
+            i += 1
+        pre_digits = pending[:i]
+        rest = pending[i:]
+        if not rest:
+            return pre_digits, "", ""
+        return pre_digits, rest[0], rest[1:]
 
     def _handle_vim_normal_key(self, event: events.Key) -> bool:
         key = event.key
@@ -566,61 +1191,177 @@ class CodeEditorArea(TextArea):
                 return True
             return False
 
-        # Pending two-key sequences: gg, dd, yy, cc, >>, <<, >j, >k, <j, <k
-        if self._vim_pending:
-            seq = self._vim_pending + char
+        pre_digits, head, tail = self._split_vim_pending(self._vim_pending)
+        pre_count = int(pre_digits) if pre_digits else 1
+        has_pre_count = bool(pre_digits)
+
+        # 1) 正在等待操作符/单键前缀的后续输入
+        if head:
+            # 1a) r{c}: 替换光标下字符
+            if head == "r":
+                self._vim_pending = ""
+                self._notify_mode_change()
+                if char and col < len(line):
+                    end_col = min(len(line), col + pre_count)
+                    span_len = end_col - col
+                    self.replace(char * span_len, start=(row, col), end=(row, end_col))
+                    self._move_to(row, max(col, end_col - 1))
+                return True
+
+            # 1b) f/F/t/T + {c}: 行内字符查找
+            if head in ("f", "F", "t", "T"):
+                self._vim_pending = ""
+                self._notify_mode_change()
+                if char:
+                    self._vim_last_find = (head, char)
+                    target = self._find_char_on_line(row, col, head, char, pre_count)
+                    if target is not None:
+                        self._move_to(target[0], target[1])
+                return True
+
+            # 1c) g + g: 跳转到文件首行（或指定行号 count gg）
+            if head == "g":
+                self._vim_pending = ""
+                self._notify_mode_change()
+                if char == "g":
+                    target_row = (
+                        max(0, min(pre_count - 1, len(lines) - 1))
+                        if has_pre_count
+                        else 0
+                    )
+                    self._move_to(target_row, 0)
+                return True
+
+            # 1d) 操作符等待态: d / c / y / > / <
+            if head in ("d", "c", "y", ">", "<"):
+                op = head
+                j = 0
+                while j < len(tail) and tail[j].isdigit():
+                    j += 1
+                op_digits = tail[:j]
+                mod = tail[j:]
+                total_count = pre_count * (int(op_digits) if op_digits else 1)
+
+                # 允许在操作符后继续输入数字计数（如 d2w、2d3w）
+                if not mod and char.isdigit() and (char != "0" or op_digits):
+                    self._vim_pending += char
+                    self._notify_mode_change()
+                    return True
+
+                # 正在等待文本对象字符（diw / daw / dis / das / ci" / da( ...）
+                if mod in ("i", "a"):
+                    self._vim_pending = ""
+                    self._notify_mode_change()
+                    if op in ("d", "c", "y") and char:
+                        obj = self._resolve_text_object(
+                            row, col, char, inner=(mod == "i")
+                        )
+                        if obj is not None:
+                            self._apply_vim_operator(op, obj[0], obj[1], linewise=False)
+                    return True
+
+                # 正在等待行内字符查找目标（df) / dt, / cf" / yT( ...）
+                if mod in ("f", "F", "t", "T"):
+                    self._vim_pending = ""
+                    self._notify_mode_change()
+                    if op in ("d", "c", "y") and char:
+                        self._vim_last_find = (mod, char)
+                        target = self._find_char_on_line(row, col, mod, char, total_count)
+                        if target is not None:
+                            if mod in ("f", "t"):
+                                self._apply_vim_operator(
+                                    op,
+                                    (row, col),
+                                    (row, min(target[1] + 1, len(line))),
+                                    linewise=False,
+                                )
+                            else:
+                                self._apply_vim_operator(
+                                    op, target, (row, col), linewise=False
+                                )
+                    return True
+
+                # 正在等待第二个 g（dgg / cgg / ygg / >gg / <gg）
+                if mod == "g":
+                    self._vim_pending = ""
+                    self._notify_mode_change()
+                    if char == "g":
+                        self._apply_vim_operator(op, (0, 0), (row, 0), linewise=True)
+                    return True
+
+                # 双写操作符：dd / cc / yy / >> / <<（支持计数如 3dd、2>>）
+                if char == op:
+                    self._vim_pending = ""
+                    self._notify_mode_change()
+                    end_row = min(row + total_count - 1, len(lines) - 1)
+                    self._apply_vim_operator(op, (row, 0), (end_row, 0), linewise=True)
+                    return True
+
+                if op in ("d", "c", "y") and char in ("i", "a", "f", "F", "t", "T", "g"):
+                    self._vim_pending += char
+                    self._notify_mode_change()
+                    return True
+
+                if op in (">", "<") and char == "g":
+                    self._vim_pending += char
+                    self._notify_mode_change()
+                    return True
+
+                # ds / cs / ys：快捷删除/修改/复制当前句子（语句）
+                if op in ("d", "c", "y") and char == "s":
+                    self._vim_pending = ""
+                    self._notify_mode_change()
+                    obj = self._resolve_sentence_object(row, col, inner=(op == "c"))
+                    if obj is not None:
+                        self._apply_vim_operator(op, obj[0], obj[1], linewise=False)
+                    return True
+
+                # 操作符 + 移动（dw / db / de / dW / d$ / d0 / d^ / dj / dk / dG / d% / >j / <k ...）
+                self._vim_pending = ""
+                self._notify_mode_change()
+                resolved = self._resolve_operator_motion(op, char, row, col, total_count)
+                if resolved is not None:
+                    start_loc, end_loc, is_linewise = resolved
+                    self._apply_vim_operator(op, start_loc, end_loc, linewise=is_linewise)
+                return True
+
             self._vim_pending = ""
             self._notify_mode_change()
-            if seq == "gg":
-                self._move_to(0, 0)
-                return True
-            if seq == "dd":
-                self._delete_line(row)
-                return True
-            if seq == "yy":
-                self._vim_register = line
-                self._vim_register_linewise = True
-                return True
-            if seq == "cc":
-                indent = len(line) - len(line.lstrip())
-                self._vim_register = line
-                self._vim_register_linewise = True
-                self.replace(line[:indent], start=(row, 0), end=(row, len(line)))
-                self.move_cursor((row, indent))
-                self._set_vim_mode("INSERT")
-                return True
-            if seq == ">>":
-                self._indent_lines(row, row, 1)
-                return True
-            if seq == "<<":
-                self._indent_lines(row, row, -1)
-                return True
-            if seq == ">j":
-                self._indent_lines(row, min(row + 1, len(lines) - 1), 1)
-                return True
-            if seq == ">k":
-                self._indent_lines(max(0, row - 1), row, 1)
-                return True
-            if seq == "<j":
-                self._indent_lines(row, min(row + 1, len(lines) - 1), -1)
-                return True
-            if seq == "<k":
-                self._indent_lines(max(0, row - 1), row, -1)
-                return True
             return True
 
-        if char in ("g", "d", "y", "c", ">", "<"):
-            self._vim_pending = char
+        # 2) 累积前置数字计数（注意：0 仅在已有计数时作为数字，否则为行首移动）
+        if char.isdigit() and (char != "0" or has_pre_count):
+            self._vim_pending += char
             self._notify_mode_change()
             return True
 
-        if self._handle_vim_motion(char, row, col):
+        # 3) 进入等待后续按键的操作符/前缀状态
+        if char in ("g", "d", "y", "c", ">", "<", "f", "F", "t", "T", "r"):
+            self._vim_pending += char
+            self._notify_mode_change()
+            return True
+
+        if has_pre_count:
+            self._vim_pending = ""
+            self._notify_mode_change()
+
+        if self._handle_vim_motion(
+            char, row, col, count=pre_count, has_explicit_count=has_pre_count
+        ):
             return True
 
         if char == "v":
             self._visual_anchor = (row, col)
+            self._visual_linewise = False
             self._set_vim_mode("VISUAL")
             self.selection = Selection((row, col), (row, col))
+            return True
+
+        if char == "V":
+            self._visual_anchor = (row, 0)
+            self._visual_linewise = True
+            self._set_vim_mode("VISUAL")
+            self.selection = Selection((row, 0), (row, len(line)))
             return True
 
         if char == "i":
@@ -653,10 +1394,19 @@ class CodeEditorArea(TextArea):
             return True
         if char == "s":
             if col < len(line):
-                self._vim_register = line[col]
+                end_col = min(len(line), col + pre_count)
+                self._vim_register = line[col:end_col]
                 self._vim_register_linewise = False
-                self.replace("", start=(row, col), end=(row, col + 1))
+                self.replace("", start=(row, col), end=(row, end_col))
             self._set_vim_mode("INSERT")
+            return True
+        if char == "S":
+            end_row = min(row + pre_count - 1, len(lines) - 1)
+            self._apply_vim_operator("c", (row, 0), (end_row, 0), linewise=True)
+            return True
+        if char == "Y":
+            end_row = min(row + pre_count - 1, len(lines) - 1)
+            self._apply_vim_operator("y", (row, 0), (end_row, 0), linewise=True)
             return True
         if char == "C":
             self._vim_register = line[col:]
@@ -672,65 +1422,85 @@ class CodeEditorArea(TextArea):
             return True
         if char == "x":
             if col < len(line):
-                self._vim_register = line[col]
+                end_col = min(len(line), col + pre_count)
+                self._vim_register = line[col:end_col]
                 self._vim_register_linewise = False
-                self.replace("", start=(row, col), end=(row, col + 1))
+                self.replace("", start=(row, col), end=(row, end_col))
                 self._move_to(row, col)
             return True
         if char == "X":
             if col > 0:
-                self._vim_register = line[col - 1]
+                start_col = max(0, col - pre_count)
+                self._vim_register = line[start_col:col]
                 self._vim_register_linewise = False
-                self.replace("", start=(row, col - 1), end=(row, col))
-                self._move_to(row, col - 1)
+                self.replace("", start=(row, start_col), end=(row, col))
+                self._move_to(row, start_col)
+            return True
+        if char == "~":
+            if col < len(line):
+                end_col = min(len(line), col + pre_count)
+                swapped = line[col:end_col].swapcase()
+                self.replace(swapped, start=(row, col), end=(row, end_col))
+                self._move_to(row, min(end_col, max(0, len(line) - 1)))
             return True
         if char == "p":
             if self._vim_register:
-                if self._vim_register_linewise:
-                    self.replace(
-                        f"\n{self._vim_register}",
-                        start=(row, len(line)),
-                        end=(row, len(line)),
-                    )
-                    self._move_to(row + 1, 0)
-                else:
-                    ins_col = min(col + 1, len(line))
-                    self.replace(
-                        self._vim_register,
-                        start=(row, ins_col),
-                        end=(row, ins_col),
-                    )
-                    self._move_to(row, ins_col + len(self._vim_register) - 1)
+                for _ in range(pre_count):
+                    cur_r, cur_c = self.cursor_location
+                    cur_line = self._lines()[cur_r]
+                    if self._vim_register_linewise:
+                        self.replace(
+                            f"\n{self._vim_register}",
+                            start=(cur_r, len(cur_line)),
+                            end=(cur_r, len(cur_line)),
+                        )
+                        self._move_to(cur_r + 1, 0)
+                    else:
+                        ins_col = min(cur_c + 1, len(cur_line))
+                        self.replace(
+                            self._vim_register,
+                            start=(cur_r, ins_col),
+                            end=(cur_r, ins_col),
+                        )
+                        self._move_to(cur_r, ins_col + len(self._vim_register) - 1)
             return True
         if char == "P":
             if self._vim_register:
-                if self._vim_register_linewise:
-                    self.replace(
-                        f"{self._vim_register}\n",
-                        start=(row, 0),
-                        end=(row, 0),
-                    )
-                    self._move_to(row, 0)
-                else:
-                    self.replace(
-                        self._vim_register,
-                        start=(row, col),
-                        end=(row, col),
-                    )
-                    self._move_to(row, col)
+                for _ in range(pre_count):
+                    cur_r, cur_c = self.cursor_location
+                    if self._vim_register_linewise:
+                        self.replace(
+                            f"{self._vim_register}\n",
+                            start=(cur_r, 0),
+                            end=(cur_r, 0),
+                        )
+                        self._move_to(cur_r, 0)
+                    else:
+                        self.replace(
+                            self._vim_register,
+                            start=(cur_r, cur_c),
+                            end=(cur_r, cur_c),
+                        )
+                        self._move_to(cur_r, cur_c)
             return True
         if char == "J":
-            if row + 1 < len(lines):
-                next_trimmed = lines[row + 1].lstrip()
-                sep = " " if line and next_trimmed else ""
+            for _ in range(pre_count):
+                cur_lines = self._lines()
+                cur_r = self.cursor_location[0]
+                if cur_r + 1 >= len(cur_lines):
+                    break
+                cur_line = cur_lines[cur_r]
+                next_trimmed = cur_lines[cur_r + 1].lstrip()
+                sep = " " if cur_line and next_trimmed else ""
                 self.replace(
                     f"{sep}{next_trimmed}",
-                    start=(row, len(line)),
-                    end=(row + 1, len(lines[row + 1])),
+                    start=(cur_r, len(cur_line)),
+                    end=(cur_r + 1, len(cur_lines[cur_r + 1])),
                 )
             return True
         if char == "u":
-            self.undo()
+            for _ in range(pre_count):
+                self.undo()
             return True
 
         # Swallow all other printable keys in NORMAL mode so text isn't accidentally inserted
@@ -743,15 +1513,58 @@ class CodeEditorArea(TextArea):
 
         if key in ("ctrl+s", "f1", "f2"):
             return False
-        if key == "escape" or char == "v":
+        if (
+            key == "escape"
+            or (char == "v" and not self._visual_linewise)
+            or (char == "V" and self._visual_linewise)
+        ):
             self._set_vim_mode("NORMAL")
             return True
+
+        if self._vim_pending:
+            pending = self._vim_pending
+            self._vim_pending = ""
+            self._notify_mode_change()
+            if pending == "g" and char == "g":
+                self._move_to(0, 0)
+                return True
+            if pending in ("f", "F", "t", "T") and char:
+                self._vim_last_find = (pending, char)
+                target = self._find_char_on_line(row, col, pending, char, 1)
+                if target is not None:
+                    self._move_to(target[0], target[1])
+                return True
+            return True
+
+        if char in ("g", "f", "F", "t", "T"):
+            self._vim_pending = char
+            self._notify_mode_change()
+            return True
+
         if self._handle_vim_motion(char, row, col):
             return True
 
         start, end = sorted((self.selection.start, self.selection.end))
-        # Include the character under cursor in Vim character-wise visual mode
         lines = self._lines()
+        if self._visual_linewise:
+            sr, er = start[0], end[0]
+            if char == ">":
+                self._indent_lines(sr, er, 1)
+                self._set_vim_mode("NORMAL")
+                return True
+            if char == "<":
+                self._indent_lines(sr, er, -1)
+                self._set_vim_mode("NORMAL")
+                return True
+            if char in ("y", "d", "x", "c"):
+                op = "d" if char == "x" else char
+                self._apply_vim_operator(op, (sr, 0), (er, 0), linewise=True)
+                if op != "c":
+                    self._set_vim_mode("NORMAL")
+                return True
+            return bool(char) or key in ("backspace", "delete", "enter", "tab")
+
+        # Include the character under cursor in Vim character-wise visual mode
         end_r, end_c = end
         if end_c < len(lines[end_r]):
             end_inc = (end_r, end_c + 1)
@@ -765,6 +1578,12 @@ class CodeEditorArea(TextArea):
         if char == "<":
             self._indent_lines(start[0], end[0], -1)
             self._set_vim_mode("NORMAL")
+            return True
+        if char == "~":
+            selected = self._extract_text(start, end_inc)
+            self.replace(selected.swapcase(), start=start, end=end_inc)
+            self._set_vim_mode("NORMAL")
+            self._move_to(start[0], start[1])
             return True
 
         if char in ("y", "d", "x", "c"):
