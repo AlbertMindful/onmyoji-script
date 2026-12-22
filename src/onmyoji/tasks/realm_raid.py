@@ -536,7 +536,7 @@ class RealmRaidRunner:
             refresh_text = self.bot.get_current_text_on_scene_element(
                 SceneElement.OCR_REALM_REFRESH_TEXT
             )
-            if refresh_text and ":" in refresh_text:
+            if refresh_text and (":" in refresh_text or "：" in refresh_text):
                 return False
 
             try:
@@ -760,18 +760,25 @@ class RealmRaidRunner:
                                 failed_slots.add(chosen.slot)
                             continue
                         logger.warning(
-                            "格子 %s 连续 %d 次未打过，主动刷新结界列表",
+                            "格子 %s 连续 %d 次未打过，尝试主动刷新结界列表",
                             chosen.slot,
                             tries,
                         )
-                        if not self._try_refresh():
+                        if self._try_refresh():
+                            stats.refreshes += 1
+                            failed_slots.clear()
+                            attempts_by_slot.clear()
+                        elif self.config.skip_failed_targets:
+                            logger.info(
+                                "刷新冷却中，先跳过格子 %s，继续挑战当页其余可打结界",
+                                chosen.slot,
+                            )
+                            failed_slots.add(chosen.slot)
+                        else:
                             stats.stopped_scene = Scene.REALM_RAID
                             stats.stop_reason = (
                                 RealmRaidStopReason.REFRESH_ON_COOLDOWN
                             )
                             return stats
-                        stats.refreshes += 1
-                        failed_slots.clear()
-                        attempts_by_slot.clear()
                     elif self.config.skip_failed_targets:
                         failed_slots.add(chosen.slot)

@@ -579,3 +579,146 @@ def test_realm_raid_skips_team_lock_when_disabled() -> None:
         for elem, _ in bot.clicked_elements
     )
 
+
+def test_realm_raid_skips_failed_target_on_cooldown_then_refreshes_when_ready() -> None:
+    """打不过且刷新冷却中时，先跳过该目标继续打当页能打的；打完后若可刷新，刷新继续打。"""
+    bot = FakeRealmBot()
+    # 初始刷新冷却中；打完 (0,1) 后冷却结束变为“刷新”
+    refresh_texts = ["00:45", "刷新"]
+    orig_get_text = bot.get_current_text_on_scene_element
+
+    def scripted_get_text(element: SceneElement) -> Optional[str]:
+        if element == SceneElement.OCR_REALM_REFRESH_TEXT:
+            return refresh_texts.pop(0) if refresh_texts else "刷新"
+        return orig_get_text(element)
+
+    bot.get_current_text_on_scene_element = scripted_get_text  # type: ignore[method-assign]
+
+    p0 = Point(387, 256)
+    p1 = Point(799, 256)
+    p_new = Point(387, 422)
+
+    bot.scene_queue = [
+        Scene.REALM_RAID,  # 第1把：打 (0,0) -> 败（冷却中，跳过）
+        Scene.UNKNOWN,
+        Scene.REALM_RAID,
+        Scene.REALM_RAID,
+        Scene.REALM_RAID,  # 第2把：打 (0,1) -> 胜
+        Scene.UNKNOWN,
+        Scene.REALM_RAID,
+        Scene.REALM_RAID,
+        Scene.REALM_RAID,  # 当页已无其他可打目标 -> 此时可刷新 -> 刷新成功
+        Scene.REALM_RAID,  # _try_refresh 等待面板
+        Scene.REALM_RAID,  # 第3把：新页打 (1,0) -> 胜
+        Scene.UNKNOWN,
+        Scene.REALM_RAID,
+        Scene.REALM_RAID,
+        Scene.REALM_RAID,  # 达到 max_battles=3 停止
+    ]
+
+    board_initial = [
+        RealmTarget(0, 0, p0, is_broken=False),
+        RealmTarget(0, 1, p1, is_broken=False),
+    ]
+    board_p1_broken = [
+        RealmTarget(0, 0, p0, is_broken=False),
+        RealmTarget(0, 1, p1, is_broken=True),
+    ]
+    board_refreshed = [
+        RealmTarget(1, 0, p_new, is_broken=False),
+    ]
+    board_refreshed_broken = [
+        RealmTarget(1, 0, p_new, is_broken=True),
+    ]
+    scans = [
+        board_initial,           # 第1把前
+        board_initial,           # 第1把后（(0,0) 未破 -> 尝试刷新失败 -> 跳过）
+        board_initial,           # 第2把前（跳过 (0,0)，选 (0,1)）
+        board_p1_broken,         # 第2把后（(0,1) 已破）
+        board_p1_broken,         # 当页无可用目标 -> 刷新成功
+        board_refreshed,         # 第3把前（新页 (1,0)）
+        board_refreshed_broken,  # 第3把后（(1,0) 已破）
+    ]
+
+    runner = RealmRaidRunner(
+        bot,  # type: ignore[arg-type]
+        _fast_realm_config(
+            max_battles=3,
+            max_attempts_per_target=1,
+            refresh_on_target_failed=True,
+            auto_refresh=True,
+            skip_failed_targets=True,
+        ),
+        sleep_fn=lambda _: None,
+        target_scanner=lambda _: scans.pop(0),
+    )
+
+    stats = runner.run()
+    assert stats.battles_attempted == 3
+    assert stats.battles_lost == 1
+    assert stats.battles_won == 2
+    assert stats.refreshes == 1
+    assert stats.stop_reason == RealmRaidStopReason.MAX_BATTLES_REACHED
+    target_clicks = [pt for pt, _ in bot.controller.clicks if pt in (p0, p1, p_new)]
+    assert target_clicks == [p0, p1, p_new]
+
+
+def test_realm_raid_skips_failed_target_beats_rest_then_stops_if_still_on_cooldown() -> None:
+    """打不过且刷新冷却中时，先把当页其余能打的打完；若仍处于刷新冷却才停止切下一任务。"""
+    bot = FakeRealmBot()
+    bot.refresh_text = "02:30"
+
+    p0 = Point(387, 256)
+    p1 = Point(799, 256)
+
+    bot.scene_queue = [
+        Scene.REALM_RAID,  # 第1把：打 (0,0) -> 败（冷却中，跳过）
+        Scene.UNKNOWN,
+        Scene.REALM_RAID,
+        Scene.REALM_RAID,
+        Scene.REALM_RAID,  # 第2把：打 (0,1) -> 胜
+        Scene.UNKNOWN,
+        Scene.REALM_RAID,
+        Scene.REALM_RAID,
+        Scene.REALM_RAID,  # 当页已无其他可打目标 -> 刷新仍冷却 -> 停止
+    ]
+
+    board_initial = [
+        RealmTarget(0, 0, p0, is_broken=False),
+        RealmTarget(0, 1, p1, is_broken=False),
+    ]
+    board_p1_broken = [
+        RealmTarget(0, 0, p0, is_broken=False),
+        RealmTarget(0, 1, p1, is_broken=True),
+    ]
+    scans = [
+        board_initial,
+        board_initial,
+        board_initial,
+        board_p1_broken,
+        board_p1_broken,
+    ]
+
+    runner = RealmRaidRunner(
+        bot,  # type: ignore[arg-type]
+        _fast_realm_config(
+            max_battles=0,
+            max_attempts_per_target=1,
+            refresh_on_target_failed=True,
+            auto_refresh=True,
+            skip_failed_targets=True,
+        ),
+        sleep_fn=lambda _: None,
+        target_scanner=lambda _: scans.pop(0),
+    )
+
+    stats = runner.run()
+    assert stats.battles_attempted == 2
+    assert stats.battles_lost == 1
+    assert stats.battles_won == 1
+    assert stats.refreshes == 0
+    assert stats.stop_reason == RealmRaidStopReason.REFRESH_ON_COOLDOWN
+    target_clicks = [pt for pt, _ in bot.controller.clicks if pt in (p0, p1)]
+    assert target_clicks == [p0, p1]
+
+
