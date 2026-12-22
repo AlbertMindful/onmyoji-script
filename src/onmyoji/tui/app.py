@@ -3036,6 +3036,7 @@ class OnmyojiTUI(App[None]):
         root_logger.addHandler(self._tui_log_handler)
 
         self.set_interval(1.0, self._tick_elapsed)
+        self.set_interval(2.0, self._sync_external_scripts)
         self._refresh_status_card()
         self._refresh_queue_view()
         logger.info("TUI 控制台已就绪")
@@ -3193,6 +3194,36 @@ class OnmyojiTUI(App[None]):
             self._apply_task_type_visibility(TaskType.EXPLORATION.value)
             self.notify(f"已删除自定义配置：{name}", severity="warning")
             logger.info("已删除自定义脚本配置: %s", name)
+
+    def _sync_external_scripts(self) -> None:
+        """检测 `configs/scripts/` 目录中的外部 DSL 文件变更并自动同步到界面与队列。"""
+        if not self._script_store.reload_if_changed():
+            return
+        if not self.is_mounted:
+            return
+        select_widget = self.query_one("#select-task-type", Select)
+        prev_val = str(select_widget.value)
+        options = self._build_task_type_options()
+        valid_vals = {val for _, val in options}
+        select_widget.set_options(options)
+        if prev_val in valid_vals:
+            select_widget.value = prev_val
+            self._apply_task_type_visibility(prev_val)
+        else:
+            select_widget.value = TaskType.EXPLORATION.value
+            self._apply_task_type_visibility(TaskType.EXPLORATION.value)
+
+        updated_queue = False
+        for task in self._tasks:
+            if isinstance(task.config, CustomScriptConfig):
+                latest = self._script_store.get(task.config.name)
+                if latest is not None and latest.code != task.config.code:
+                    task.config = CustomScriptConfig(name=latest.name, code=latest.code)
+                    updated_queue = True
+        if updated_queue:
+            self._refresh_queue_view()
+            self._persist_queue()
+        logger.info("检测到外部 DSL 脚本变更，已自动同步配置")
 
     @on(Button.Pressed, "#btn-edit-current-script")
     def _handle_edit_current_script(self) -> None:
@@ -3670,6 +3701,7 @@ class OnmyojiTUI(App[None]):
     def _start_execution(self) -> None:
         if self._is_worker_alive():
             return
+        self._sync_external_scripts()
         if not self._tasks:
             self.notify("请先向执行顺序中添加至少一个任务", severity="warning")
             return

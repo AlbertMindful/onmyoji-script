@@ -43,6 +43,8 @@ from onmyoji.types.types import Point
 logger = get_logger("dsl")
 
 DEFAULT_SCRIPTS_FILE = Path("configs") / "custom_scripts.json"
+DEFAULT_SCRIPTS_DIR = Path("configs") / "scripts"
+SCRIPT_FILE_SUFFIXES: tuple[str, ...] = (".oas", ".dsl")
 
 DEFAULT_SCRIPT_TEMPLATE = """\
 # Custom workflow — supports def/return, f-strings, task presets & farm_cycle()
@@ -2218,40 +2220,106 @@ class CustomScript:
 
     name: str
     code: str
+    source_path: Optional[Path] = None
 
 
 class ScriptStore:
-    """Loads and saves custom scripts in a local JSON file."""
+    """Loads and saves custom scripts from local JSON and/or a scripts directory (`configs/scripts/*.oas`)."""
 
-    def __init__(self, path: Optional[Path] = DEFAULT_SCRIPTS_FILE) -> None:
+    def __init__(
+        self,
+        path: Optional[Path] = DEFAULT_SCRIPTS_FILE,
+        scripts_dir: Optional[Path] = None,
+    ) -> None:
         self.path = path
+        if scripts_dir is None and path == DEFAULT_SCRIPTS_FILE:
+            self.scripts_dir: Optional[Path] = DEFAULT_SCRIPTS_DIR
+        else:
+            self.scripts_dir = scripts_dir
         self._scripts: dict[str, CustomScript] = {}
+        self._json_names: set[str] = set()
+        self._last_signature: tuple[tuple[str, int, int], ...] = ()
         self.load()
+
+    def _iter_script_files(self) -> list[Path]:
+        if self.scripts_dir is None or not self.scripts_dir.exists():
+            return []
+        files: list[Path] = []
+        for p in sorted(self.scripts_dir.rglob("*")):
+            if p.is_file() and p.suffix.lower() in SCRIPT_FILE_SUFFIXES:
+                files.append(p)
+        return files
+
+    def _compute_signature(self) -> tuple[tuple[str, int, int], ...]:
+        entries: list[tuple[str, int, int]] = []
+        if self.path is not None and self.path.exists():
+            try:
+                st = self.path.stat()
+                entries.append((str(self.path), st.st_mtime_ns, st.st_size))
+            except OSError:
+                pass
+        for fp in self._iter_script_files():
+            try:
+                st = fp.stat()
+                entries.append((str(fp), st.st_mtime_ns, st.st_size))
+            except OSError:
+                pass
+        return tuple(entries)
 
     def load(self) -> list[CustomScript]:
         self._scripts.clear()
-        if self.path is None or not self.path.exists():
-            return []
-        try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except Exception as exc:
-            logger.warning("Failed to load custom scripts (%s): %s", self.path, exc)
-            return []
-        if isinstance(raw, list):
-            for item in raw:
-                if isinstance(item, dict) and item.get("name") and item.get("code"):
-                    name = str(item["name"]).strip()
-                    self._scripts[name] = CustomScript(
-                        name=name, code=str(item["code"])
-                    )
+        self._json_names.clear()
+        if self.path is not None and self.path.exists():
+            try:
+                raw = json.loads(self.path.read_text(encoding="utf-8"))
+            except Exception as exc:
+                logger.warning("Failed to load custom scripts (%s): %s", self.path, exc)
+                raw = None
+            if isinstance(raw, list):
+                for item in raw:
+                    if isinstance(item, dict) and item.get("name") and item.get("code"):
+                        name = str(item["name"]).strip()
+                        self._scripts[name] = CustomScript(
+                            name=name, code=str(item["code"]), source_path=None
+                        )
+                        self._json_names.add(name)
+
+        if self.scripts_dir is not None and self.scripts_dir.exists():
+            for fp in self._iter_script_files():
+                try:
+                    code = fp.read_text(encoding="utf-8")
+                except Exception as exc:
+                    logger.warning("Failed to read DSL script file (%s): %s", fp, exc)
+                    continue
+                if not code.strip():
+                    continue
+                rel = fp.relative_to(self.scripts_dir).with_suffix("").as_posix()
+                name = rel.strip()
+                if not name:
+                    continue
+                self._scripts[name] = CustomScript(
+                    name=name, code=code, source_path=fp
+                )
+
+        self._last_signature = self._compute_signature()
         return self.list_all()
+
+    def reload_if_changed(self) -> bool:
+        """Reload scripts if JSON or any file in `scripts_dir` changed on disk."""
+        sig = self._compute_signature()
+        if sig == self._last_signature:
+            return False
+        self.load()
+        return True
 
     def _persist(self) -> None:
         if self.path is None:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = [
-            {"name": s.name, "code": s.code} for s in self._scripts.values()
+            {"name": s.name, "code": s.code}
+            for s in self._scripts.values()
+            if s.source_path is None or s.name in self._json_names
         ]
         self.path.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2),
@@ -2269,15 +2337,30 @@ class ScriptStore:
         if not clean_name:
             raise ScriptSyntaxError("Script name cannot be empty")
         validate_script(code)
-        script = CustomScript(name=clean_name, code=code)
+        existing = self._scripts.get(clean_name)
+        source_path = existing.source_path if existing is not None else None
+        if source_path is not None:
+            source_path.parent.mkdir(parents=True, exist_ok=True)
+            source_path.write_text(code, encoding="utf-8")
+        else:
+            self._json_names.add(clean_name)
+        script = CustomScript(name=clean_name, code=code, source_path=source_path)
         self._scripts[clean_name] = script
         self._persist()
+        self._last_signature = self._compute_signature()
         return script
 
     def delete(self, name: str) -> bool:
         if name in self._scripts:
-            del self._scripts[name]
+            script = self._scripts.pop(name)
+            if script.source_path is not None and script.source_path.exists():
+                try:
+                    script.source_path.unlink()
+                except OSError as exc:
+                    logger.warning("Failed to delete script file (%s): %s", script.source_path, exc)
+            self._json_names.discard(name)
             self._persist()
+            self._last_signature = self._compute_signature()
             return True
         return False
 
