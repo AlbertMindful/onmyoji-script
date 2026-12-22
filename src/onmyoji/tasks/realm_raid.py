@@ -13,6 +13,7 @@ from onmyoji.bot import Bot
 from onmyoji.exceptions import TargetNotNavigatedError, TemplateNotExistedError
 from onmyoji.logger import get_logger
 from onmyoji.mapping import TEMPLATES
+from onmyoji.tasks.battle_preset import apply_battle_preset
 from onmyoji.tasks.exploration import parse_realm_tickets
 from onmyoji.types.scene import Scene, SceneElement
 from onmyoji.types.template import Template
@@ -91,6 +92,7 @@ class RealmRaidConfig:
     auto_navigate: bool = False
     ensure_auto_battle: bool = True
     ensure_team_locked: bool = True
+    preset_team: str = ""
     broken_threshold: float = 0.75
     reward_popup_threshold: float = 0.78
 
@@ -640,6 +642,16 @@ class RealmRaidRunner:
                 return stats
 
             if not team_lock_checked:
+                if self.config.preset_team.strip():
+                    apply_battle_preset(
+                        self.bot,
+                        Scene.REALM_RAID,
+                        self.config.preset_team,
+                        action_retries=self.config.action_retries,
+                        sleep_fn=self._sleep,
+                        time_fn=self._now,
+                    )
+                    _, screen = self.bot.detect_current_scene()
                 screen = self._ensure_team_locked(screen)
                 team_lock_checked = True
 

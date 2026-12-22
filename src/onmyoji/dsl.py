@@ -292,6 +292,7 @@ _EXPLORE_OPTION_KEYS = frozenset(
         "buffs",
         "buff_mode",
         "entry",
+        "preset_team",
     }
 )
 
@@ -303,6 +304,7 @@ _REALM_OPTION_KEYS = frozenset(
         "refresh_on_fail",
         "auto_refresh",
         "min_tickets",
+        "preset_team",
     }
 )
 
@@ -317,6 +319,7 @@ _SOUL_ZONE_OPTION_KEYS = frozenset(
         "lock_team",
         "auto_battle",
         "max_stage_scrolls",
+        "preset_team",
     }
 )
 
@@ -405,6 +408,7 @@ class _ExploreTaskAPI:
         buffs: Any = None,
         buff_mode: str = "any",
         entry: Optional[tuple[int, int]] = (1450, 680),
+        preset_team: str = "",
     ) -> ExplorationConfig:
         parsed_difficulty = _parse_difficulty(difficulty)
         parsed_max_stamina = int(max_stamina) if max_stamina is not None else None
@@ -429,6 +433,7 @@ class _ExploreTaskAPI:
             stop_on_realm_tickets_full=bool(stop_on_full),
             target_buffs=parsed_buffs,
             buff_match_mode="all" if parsed_buff_mode == "all" else "any",
+            preset_team=str(preset_team or "").strip(),
         )
 
     def run(self, **kwargs: Any) -> TaskRunResult:
@@ -557,6 +562,7 @@ class _RealmRaidTaskAPI:
         refresh_on_fail: bool = True,
         auto_refresh: bool = True,
         min_tickets: int = 1,
+        preset_team: str = "",
     ) -> RealmRaidConfig:
         return RealmRaidConfig(
             max_rounds=max(0, int(rounds)),
@@ -565,6 +571,7 @@ class _RealmRaidTaskAPI:
             refresh_on_target_failed=bool(refresh_on_fail),
             auto_refresh=bool(auto_refresh),
             min_tickets=max(0, int(min_tickets)),
+            preset_team=str(preset_team or "").strip(),
         )
 
     def run(self, **kwargs: Any) -> TaskRunResult:
@@ -694,6 +701,7 @@ class _SoulZoneTaskAPI:
         lock_team: bool = True,
         auto_battle: bool = True,
         max_stage_scrolls: int = 5,
+        preset_team: str = "",
     ) -> SoulZoneConfig:
         try:
             parsed_dungeon = normalize_soul_dungeon(dungeon)
@@ -711,6 +719,7 @@ class _SoulZoneTaskAPI:
             ensure_team_locked=bool(lock_team),
             ensure_auto_battle=bool(auto_battle),
             max_stage_scrolls=max(0, int(max_stage_scrolls)),
+            preset_team=str(preset_team or "").strip(),
         )
 
     def run(self, **kwargs: Any) -> TaskRunResult:
@@ -2294,6 +2303,7 @@ _EXPLORE_PARAMS: tuple[CompletionItem, ...] = (
     CompletionItem("chapters=", "chapters=", "param", "1", "Max chapters per call (0 = unlimited)"),
     CompletionItem("buffs=", "buffs=", "param", "None", "Target buffs: 'exp', 'coin', 'drop' or list"),
     CompletionItem("buff_mode=", "buff_mode=", "param", "'any'", "Buff match mode: 'any' or 'all'"),
+    CompletionItem("preset_team=", "preset_team=", "param", "''", "Optional in-battle preset team: 'group/team' or 'team' (empty = no switch)"),
     CompletionItem("stop_on_full=", "stop_on_full=", "param", "True", "Stop when realm tickets reach cap"),
     CompletionItem("max_battles=", "max_battles=", "param", "0", "Max battles per call (0 = unlimited)"),
     CompletionItem("max_stamina=", "max_stamina=", "param", "None", "Max stamina to spend (None = unlimited)"),
@@ -2309,6 +2319,7 @@ _REALM_PARAMS: tuple[CompletionItem, ...] = (
     CompletionItem("auto_refresh=", "auto_refresh=", "param", "True", "Allow refreshing realm raid board"),
     CompletionItem("min_tickets=", "min_tickets=", "param", "1", "Minimum realm tickets to keep"),
     CompletionItem("max_battles=", "max_battles=", "param", "0", "Max battles per call (0 = unlimited)"),
+    CompletionItem("preset_team=", "preset_team=", "param", "''", "Optional in-battle preset team: 'group/team' or 'team' (empty = no switch)"),
 )
 
 _SOUL_ZONE_PARAMS: tuple[CompletionItem, ...] = (
@@ -2317,6 +2328,7 @@ _SOUL_ZONE_PARAMS: tuple[CompletionItem, ...] = (
     CompletionItem("max_battles=", "max_battles=", "param", "1", "Max battles per call (0 = unlimited)"),
     CompletionItem("max_stamina=", "max_stamina=", "param", "None", "Max stamina to spend (None = unlimited)"),
     CompletionItem("min_stamina=", "min_stamina=", "param", "12", "Minimum stamina threshold to stop"),
+    CompletionItem("preset_team=", "preset_team=", "param", "''", "Optional in-battle preset team: 'group/team' or 'team' (empty = no switch)"),
     CompletionItem("stop_on_storage_full=", "stop_on_storage_full=", "param", "True", "Stop when soul storage reaches cap"),
     CompletionItem("lock_team=", "lock_team=", "param", "True", "Ensure team lock icon is locked before challenge"),
     CompletionItem("auto_battle=", "auto_battle=", "param", "True", "Switch manual battle to auto"),
@@ -2464,17 +2476,17 @@ _TOP_LEVEL_COMPLETIONS: tuple[CompletionItem, ...] = (
 )
 
 _CALL_SIGNATURES: dict[str, str] = {
-    "explore.run": "explore.run(difficulty='hard', chapters=1, buffs=None, stop_on_full=True, max_stamina=None)",
-    "explore.run_when": "explore.run_when(cond, difficulty='hard', chapters=1, buffs=None)  # default: not tickets_full and has_stamina",
-    "explore.run_until": "explore.run_until(cond, difficulty='hard', chapters=1, buffs=None)  # default: tickets_full or not has_stamina",
-    "explore.run_while": "explore.run_while(cond, difficulty='hard', chapters=1, buffs=None)  # default: has_stamina and not tickets_full",
-    "explore.preset": "explore.preset(difficulty='hard', chapters=1, buffs=None, ...) -> reusable explore preset",
-    "realm_raid.run": "realm_raid.run(rounds=0, max_attempts=2, refresh_on_fail=True, auto_refresh=True, min_tickets=1)",
-    "realm_raid.run_when": "realm_raid.run_when(cond, rounds=0, max_attempts=2, refresh_on_fail=True)  # default: has_tickets",
-    "realm_raid.run_until": "realm_raid.run_until(cond, rounds=1/step, max_attempts=2, refresh_on_fail=True)  # default: tickets_empty",
-    "realm_raid.run_while": "realm_raid.run_while(cond, rounds=1/step, max_attempts=2, refresh_on_fail=True)  # default: has_tickets",
-    "realm_raid.preset": "realm_raid.preset(rounds=0, max_attempts=2, refresh_on_fail=True, ...) -> reusable realm_raid preset",
-    "soul_zone.run": "soul_zone.run(dungeon='orochi', stage='悲鸣', max_battles=1, max_stamina=None, stop_on_storage_full=True, lock_team=True)",
+    "explore.run": "explore.run(difficulty='hard', chapters=1, buffs=None, preset_team='', stop_on_full=True, max_stamina=None)",
+    "explore.run_when": "explore.run_when(cond, difficulty='hard', chapters=1, buffs=None, preset_team='')  # default: not tickets_full and has_stamina",
+    "explore.run_until": "explore.run_until(cond, difficulty='hard', chapters=1, buffs=None, preset_team='')  # default: tickets_full or not has_stamina",
+    "explore.run_while": "explore.run_while(cond, difficulty='hard', chapters=1, buffs=None, preset_team='')  # default: has_stamina and not tickets_full",
+    "explore.preset": "explore.preset(difficulty='hard', chapters=1, buffs=None, preset_team='', ...) -> reusable explore preset",
+    "realm_raid.run": "realm_raid.run(rounds=0, max_attempts=2, refresh_on_fail=True, auto_refresh=True, min_tickets=1, preset_team='')",
+    "realm_raid.run_when": "realm_raid.run_when(cond, rounds=0, max_attempts=2, refresh_on_fail=True, preset_team='')  # default: has_tickets",
+    "realm_raid.run_until": "realm_raid.run_until(cond, rounds=1/step, max_attempts=2, refresh_on_fail=True, preset_team='')  # default: tickets_empty",
+    "realm_raid.run_while": "realm_raid.run_while(cond, rounds=1/step, max_attempts=2, refresh_on_fail=True, preset_team='')  # default: has_tickets",
+    "realm_raid.preset": "realm_raid.preset(rounds=0, max_attempts=2, refresh_on_fail=True, preset_team='', ...) -> reusable realm_raid preset",
+    "soul_zone.run": "soul_zone.run(dungeon='orochi', stage='悲鸣', max_battles=1, max_stamina=None, preset_team='', stop_on_storage_full=True, lock_team=True)",
     "soul_zone.run_when": "soul_zone.run_when(cond, dungeon='orochi', stage='悲鸣', ...)  # default: has_stamina",
     "soul_zone.run_until": "soul_zone.run_until(cond, dungeon='orochi', stage='悲鸣', ...)  # default: not has_stamina",
     "soul_zone.run_while": "soul_zone.run_while(cond, dungeon='orochi', stage='悲鸣', ...)  # default: has_stamina",
@@ -2814,21 +2826,22 @@ raid_fast = realm_raid.preset(max_attempts=2, refresh_on_fail=True)
 ```
 
 ### `explore`（探索副本）
-- `explore.run(difficulty="hard", chapters=1, buffs=None, buff_mode="any", stop_on_full=True, max_battles=0, max_stamina=None, min_stamina=3, repeat=True, entry=(1450, 680))`
+- `explore.run(difficulty="hard", chapters=1, buffs=None, buff_mode="any", preset_team="", stop_on_full=True, max_battles=0, max_stamina=None, min_stamina=3, repeat=True, entry=(1450, 680))`
+  - `preset_team` 可选，格式为 `"分组/阵容"` 或 `"阵容"`（留空则不切换）
 - `explore.run_when(cond, ...)`：条件为真时执行（默认 `not tickets_full and has_stamina`）
 - `explore.run_until(cond, ..., max_iterations=200)`：循环直到条件为真（默认 `tickets_full or not has_stamina`）
 - `explore.run_while(cond, ..., max_iterations=200)`：条件为真时持续循环（默认 `has_stamina and not tickets_full`）
 - `explore.preset(...)`：返回绑定默认参数的探索对象
 
 ### `realm_raid`（结界突破）
-- `realm_raid.run(rounds=0, max_battles=0, max_attempts=2, refresh_on_fail=True, auto_refresh=True, min_tickets=1)`
+- `realm_raid.run(rounds=0, max_battles=0, max_attempts=2, refresh_on_fail=True, auto_refresh=True, min_tickets=1, preset_team="")`
 - `realm_raid.run_when(cond, ...)`：默认 `has_tickets`
 - `realm_raid.run_until(cond, rounds=1/step, ..., max_iterations=200)`：默认 `tickets_empty`
 - `realm_raid.run_while(cond, rounds=1/step, ..., max_iterations=200)`：默认 `has_tickets`
 - `realm_raid.preset(...)`：返回绑定默认参数的结界突破对象
 
 ### `soul_zone`（御魂副本）
-- `soul_zone.run(dungeon="orochi", stage="悲鸣", max_battles=1, max_stamina=None, min_stamina=12, stop_on_storage_full=True, lock_team=True, auto_battle=True)`
+- `soul_zone.run(dungeon="orochi", stage="悲鸣", max_battles=1, max_stamina=None, min_stamina=12, preset_team="", stop_on_storage_full=True, lock_team=True, auto_battle=True)`
   - `dungeon` 支持 `"orochi"`(八岐大蛇) / `"sougenbi"`(业原火) / `"himiko"`(日轮之陨) / `"sea"`(永生之海)
 - `soul_zone.run_when(cond, ...)`：默认 `has_stamina`
 - `soul_zone.run_until(cond, ..., max_iterations=200)`：默认 `not has_stamina`

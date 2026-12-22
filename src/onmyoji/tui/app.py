@@ -2595,6 +2595,15 @@ class OnmyojiTUI(App[None]):
                                     yield Checkbox("金币", value=False, compact=True, id="exp-buff-coin")
                                     yield Checkbox("掉落", value=False, compact=True, id="exp-buff-drop")
                                 with Horizontal(classes="form-row"):
+                                    yield Label("使用阵容", classes="field-label")
+                                    yield Input(
+                                        value="",
+                                        placeholder="留空不切，如:分组/阵容或阵容名",
+                                        compact=True,
+                                        id="exp-preset-team",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="form-row"):
                                     yield Label("满券停止", classes="field-label")
                                     yield Checkbox(
                                         "30/30 自动停",
@@ -2716,6 +2725,15 @@ class OnmyojiTUI(App[None]):
                                         id="realm-min-tickets",
                                         classes="field-input",
                                     )
+                                with Horizontal(classes="form-row"):
+                                    yield Label("使用阵容", classes="field-label")
+                                    yield Input(
+                                        value="",
+                                        placeholder="留空不切，如:分组/阵容或阵容名",
+                                        compact=True,
+                                        id="realm-preset-team",
+                                        classes="field-input",
+                                    )
 
                                 # 结界突破复杂配置区（默认隐藏）
                                 with Vertical(id="realm-advanced", classes="hidden"):
@@ -2812,6 +2830,15 @@ class OnmyojiTUI(App[None]):
                                         placeholder="留空不限",
                                         compact=True,
                                         id="soul-max-stamina",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="form-row"):
+                                    yield Label("使用阵容", classes="field-label")
+                                    yield Input(
+                                        value="",
+                                        placeholder="留空不切，如:分组/阵容或阵容名",
+                                        compact=True,
+                                        id="soul-preset-team",
                                         classes="field-input",
                                     )
                                 with Horizontal(classes="form-row"):
@@ -3297,6 +3324,7 @@ class OnmyojiTUI(App[None]):
             if self.query_one("#exp-buff-drop", Checkbox).value:
                 buffs.append(MonsterBuff.DROP)
             stop_full = self.query_one("#exp-stop-full-tickets", Checkbox).value
+            preset_team = self.query_one("#exp-preset-team", Input).value.strip()
 
             if mode is ConfigMode.SIMPLE:
                 cfg = build_default_exploration_config(
@@ -3305,6 +3333,7 @@ class OnmyojiTUI(App[None]):
                     target_buffs=tuple(buffs) if buffs else None,
                     stop_on_realm_tickets_full=stop_full,
                     max_stamina_consume=max_stamina,
+                    preset_team=preset_team,
                 )
             else:
                 buff_mode_raw = self.query_one("#exp-buff-mode", Select).value
@@ -3345,6 +3374,7 @@ class OnmyojiTUI(App[None]):
                     exit_when_no_target_monsters=exit_no_target,
                     action_retries=retries,
                     scene_wait_timeout=timeout,
+                    preset_team=preset_team,
                 )
             return QueuedTask(
                 task_type=TaskType.EXPLORATION,
@@ -3363,6 +3393,7 @@ class OnmyojiTUI(App[None]):
             min_tickets = _parse_int(
                 self.query_one("#realm-min-tickets", Input).value, 1, minimum=0
             )
+            preset_team = self.query_one("#realm-preset-team", Input).value.strip()
 
             if mode is ConfigMode.SIMPLE:
                 cfg = build_default_realm_config(
@@ -3370,6 +3401,7 @@ class OnmyojiTUI(App[None]):
                     max_attempts_per_target=max_attempts,
                     refresh_on_target_failed=refresh_on_fail,
                     min_tickets=min_tickets,
+                    preset_team=preset_team,
                 )
             else:
                 max_battles = _parse_int(
@@ -3397,6 +3429,7 @@ class OnmyojiTUI(App[None]):
                     action_retries=retries,
                     attack_popup_timeout=popup_timeout,
                     scene_wait_timeout=timeout,
+                    preset_team=preset_team,
                 )
             return QueuedTask(
                 task_type=TaskType.REALM_RAID,
@@ -3422,6 +3455,7 @@ class OnmyojiTUI(App[None]):
             stop_storage_full = self.query_one(
                 "#soul-stop-storage-full", Checkbox
             ).value
+            preset_team = self.query_one("#soul-preset-team", Input).value.strip()
 
             if mode is ConfigMode.SIMPLE:
                 scfg = build_default_soul_zone_config(
@@ -3431,6 +3465,7 @@ class OnmyojiTUI(App[None]):
                     max_stamina_consume=max_stamina,
                     min_stamina=stamina_cost_for_stage(dungeon, stage),
                     stop_on_storage_full=stop_storage_full,
+                    preset_team=preset_team,
                 )
             else:
                 min_stamina = _parse_int(
@@ -3457,6 +3492,7 @@ class OnmyojiTUI(App[None]):
                     ensure_auto_battle=auto_battle,
                     action_retries=retries,
                     scene_wait_timeout=timeout,
+                    preset_team=preset_team,
                 )
             return QueuedTask(
                 task_type=TaskType.SOUL_ZONE,

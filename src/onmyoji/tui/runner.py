@@ -218,6 +218,8 @@ class QueuedTask:
                 SoulDungeon.HIMIKO,
             ):
                 parts.append("满仓停")
+            if cfg.preset_team.strip():
+                parts.append(f"阵容:{cfg.preset_team.strip()}")
             if not cfg.ensure_team_locked:
                 parts.append("不锁阵容")
             return " · ".join(parts)
@@ -250,6 +252,8 @@ class QueuedTask:
                 parts.append(f"体力≤{cfg.max_stamina_consume}")
             if cfg.stop_on_realm_tickets_full:
                 parts.append("满券停")
+            if cfg.preset_team.strip():
+                parts.append(f"阵容:{cfg.preset_team.strip()}")
             if self.config_mode is ConfigMode.ADVANCED:
                 if cfg.max_battles > 0:
                     parts.append(f"≤{cfg.max_battles}场")
@@ -272,6 +276,8 @@ class QueuedTask:
             parts.append("败即刷")
         if cfg.min_tickets > 1:
             parts.append(f"留券≥{cfg.min_tickets}")
+        if cfg.preset_team.strip():
+            parts.append(f"阵容:{cfg.preset_team.strip()}")
         return " · ".join(parts)
 
 
@@ -1082,6 +1088,7 @@ def build_default_exploration_config(
     exit_when_no_target_monsters: bool = True,
     action_retries: int = 4,
     scene_wait_timeout: float = 30.0,
+    preset_team: str = "",
 ) -> ExplorationConfig:
     """构造 TUI 探索任务配置。"""
     return ExplorationConfig(
@@ -1099,6 +1106,7 @@ def build_default_exploration_config(
         action_retries=action_retries,
         enter_timeout=scene_wait_timeout,
         scene_wait_timeout=scene_wait_timeout,
+        preset_team=preset_team.strip(),
     )
 
 
@@ -1114,6 +1122,7 @@ def build_default_realm_config(
     action_retries: int = 4,
     attack_popup_timeout: float = 12.0,
     scene_wait_timeout: float = 30.0,
+    preset_team: str = "",
 ) -> RealmRaidConfig:
     """构造 TUI 结界突破任务配置。"""
     return RealmRaidConfig(
@@ -1127,6 +1136,7 @@ def build_default_realm_config(
         action_retries=action_retries,
         attack_popup_timeout=attack_popup_timeout,
         scene_wait_timeout=scene_wait_timeout,
+        preset_team=preset_team.strip(),
     )
 
 
@@ -1165,6 +1175,7 @@ def build_default_soul_zone_config(
     max_stage_scrolls: int = 5,
     action_retries: int = 4,
     scene_wait_timeout: float = 25.0,
+    preset_team: str = "",
 ) -> SoulZoneConfig:
     """构造 TUI 御魂副本任务配置。"""
     parsed_dungeon = normalize_soul_dungeon(dungeon)
@@ -1181,4 +1192,5 @@ def build_default_soul_zone_config(
         max_stage_scrolls=max(0, max_stage_scrolls),
         action_retries=max(1, action_retries),
         scene_wait_timeout=max(1.0, scene_wait_timeout),
+        preset_team=preset_team.strip(),
     )

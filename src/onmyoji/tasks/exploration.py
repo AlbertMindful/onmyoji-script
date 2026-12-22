@@ -15,6 +15,7 @@ from onmyoji.exceptions import TemplateNotExistedError
 from onmyoji.logger import get_logger
 from onmyoji.mapping import TEMPLATES
 from onmyoji.ocr_engine import ocr
+from onmyoji.tasks.battle_preset import apply_battle_preset
 from onmyoji.types.scene import Scene, SceneElement
 from onmyoji.types.template import Template
 from onmyoji.types.types import Point, Size
@@ -136,6 +137,7 @@ class ExplorationConfig:
     # --- 战斗与拟人化节奏 ---
     ensure_auto_battle: bool = True
     ensure_team_locked: bool = True
+    preset_team: str = ""
     steps_per_sweep: int = 3
     max_empty_sweeps: int = 2
     poll_interval: float = 0.15
@@ -1328,6 +1330,22 @@ class ExplorationRunner:
             logger.warning("多次点击探索固定阵容锁图标后仍显示未固定，继续执行")
         return current
 
+    def _apply_preset_team_if_configured(self, screen: np.ndarray) -> np.ndarray:
+        """若配置了 preset_team，则在探索走廊内通过「队伍预设」弹窗切换阵容。"""
+        spec = self.config.preset_team.strip()
+        if not spec:
+            return screen
+        apply_battle_preset(
+            self.bot,
+            Scene.EXPLORATION_STAGE,
+            spec,
+            action_retries=self.config.action_retries,
+            sleep_fn=self._sleep,
+            time_fn=self._now,
+        )
+        _, current = self.bot.detect_current_scene()
+        return current
+
     def _run_stage_loop(
         self, stats: ExplorationStats
     ) -> tuple[Optional[StopReason], Scene]:
@@ -1359,6 +1377,9 @@ class ExplorationRunner:
                 return StopReason.UNSUPPORTED_SCENE, scene
 
             if not team_lock_checked:
+                if not getattr(self, "_preset_team_applied", False):
+                    screen = self._apply_preset_team_if_configured(screen)
+                    self._preset_team_applied = True
                 screen = self._ensure_team_locked(screen)
                 team_lock_checked = True
 
@@ -1429,6 +1450,7 @@ class ExplorationRunner:
         """执行可重复刷章的完整探索流程，返回带有明确停止原因与现场数据的统计对象。"""
         stats = ExplorationStats()
         self.stats = stats
+        self._preset_team_applied = False
 
         while True:
             scene = self._wait_for_scenes(

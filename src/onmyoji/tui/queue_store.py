@@ -53,6 +53,7 @@ def _serialize_queued_task(task: QueuedTask) -> dict[str, Any]:
             "ensure_auto_battle": cfg.ensure_auto_battle,
             "action_retries": cfg.action_retries,
             "scene_wait_timeout": cfg.scene_wait_timeout,
+            "preset_team": cfg.preset_team,
         }
     elif isinstance(task.config, ExplorationConfig):
         cfg = task.config
@@ -77,6 +78,7 @@ def _serialize_queued_task(task: QueuedTask) -> dict[str, Any]:
             "action_retries": cfg.action_retries,
             "enter_timeout": cfg.enter_timeout,
             "scene_wait_timeout": cfg.scene_wait_timeout,
+            "preset_team": cfg.preset_team,
         }
     else:
         cfg = task.config
@@ -91,6 +93,7 @@ def _serialize_queued_task(task: QueuedTask) -> dict[str, Any]:
             "action_retries": cfg.action_retries,
             "attack_popup_timeout": cfg.attack_popup_timeout,
             "scene_wait_timeout": cfg.scene_wait_timeout,
+            "preset_team": cfg.preset_team,
         }
     return {
         "task_type": task.task_type.value,
@@ -164,6 +167,7 @@ def _deserialize_queued_task(
                 ensure_auto_battle=bool(cfg_data.get("ensure_auto_battle", True)),
                 action_retries=max(1, int(cfg_data.get("action_retries", 4))),
                 scene_wait_timeout=float(cfg_data.get("scene_wait_timeout", 25.0)),
+                preset_team=str(cfg_data.get("preset_team", "") or "").strip(),
             )
             return QueuedTask(
                 task_type=TaskType.SOUL_ZONE,
@@ -210,6 +214,7 @@ def _deserialize_queued_task(
                 action_retries=max(1, int(cfg_data.get("action_retries", 4))),
                 enter_timeout=float(cfg_data.get("enter_timeout", 30.0)),
                 scene_wait_timeout=float(cfg_data.get("scene_wait_timeout", 30.0)),
+                preset_team=str(cfg_data.get("preset_team", "") or "").strip(),
             )
             return QueuedTask(
                 task_type=TaskType.EXPLORATION,
@@ -232,6 +237,7 @@ def _deserialize_queued_task(
             action_retries=max(1, int(cfg_data.get("action_retries", 4))),
             attack_popup_timeout=float(cfg_data.get("attack_popup_timeout", 12.0)),
             scene_wait_timeout=float(cfg_data.get("scene_wait_timeout", 30.0)),
+            preset_team=str(cfg_data.get("preset_team", "") or "").strip(),
         )
         return QueuedTask(
             task_type=TaskType.REALM_RAID,

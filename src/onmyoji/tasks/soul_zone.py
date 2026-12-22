@@ -14,6 +14,7 @@ from onmyoji.exceptions import TemplateNotExistedError
 from onmyoji.logger import get_logger
 from onmyoji.mapping import TEMPLATES
 from onmyoji.ocr_engine import ocr
+from onmyoji.tasks.battle_preset import apply_battle_preset
 from onmyoji.tasks.exploration import parse_stamina
 from onmyoji.types.scene import Scene, SceneElement
 from onmyoji.types.types import Point, Size
@@ -301,6 +302,7 @@ class SoulZoneConfig:
     stop_on_storage_full: bool = True
     ensure_team_locked: bool = True
     ensure_auto_battle: bool = True
+    preset_team: str = ""
     max_stage_scrolls: int = 5
 
     # --- 弱网容错与拟人节奏 ---
@@ -1018,6 +1020,16 @@ class SoulZoneRunner:
             stats.detail = f"stage_not_found:{stats.stage}"
             return stats
 
+        if self.config.preset_team.strip():
+            apply_battle_preset(
+                self.bot,
+                Scene.SOUL_ZONE_DETAIL,
+                self.config.preset_team,
+                action_retries=self.config.action_retries,
+                sleep_fn=self._sleep,
+                time_fn=self._now,
+            )
+            _, screen = self.bot.detect_current_scene()
         screen = self._ensure_team_locked(screen)
 
         while True:

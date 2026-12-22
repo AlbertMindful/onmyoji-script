@@ -1,0 +1,502 @@
+"""战斗场景内队伍预设切换（battle_preset）、三战斗配置、队列持久化与 DSL 单元测试。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import numpy as np
+import pytest
+
+from onmyoji.dsl import (
+    ScriptInterpreter,
+    get_completions,
+    validate_script,
+)
+from onmyoji.tasks import (
+    BattlePresetResult,
+    BattlePresetStatus,
+    ExplorationConfig,
+    ExplorationRunner,
+    ExplorationStats,
+    RealmRaidConfig,
+    RealmRaidRunner,
+    RealmRaidStats,
+    SoulDungeon,
+    SoulZoneConfig,
+    SoulZoneRunner,
+    SoulZoneStats,
+    apply_battle_preset,
+    parse_preset_team_spec,
+)
+from onmyoji.tasks.battle_preset import (
+    BATTLE_PRESET_CONFIRM_ROI,
+    BATTLE_PRESET_DEPLOY_ROI,
+    BATTLE_PRESET_DISMISS_POINT,
+    BATTLE_PRESET_ENTRY_BUTTONS,
+    BATTLE_PRESET_GROUP_ROI,
+    BATTLE_PRESET_TEAM_ROI,
+)
+from onmyoji.tui.queue_store import QueueStore
+from onmyoji.tui.runner import (
+    ConfigMode,
+    QueuedTask,
+    TaskType,
+    build_default_exploration_config,
+    build_default_realm_config,
+    build_default_soul_zone_config,
+)
+from onmyoji.types.scene import Scene
+from onmyoji.types.types import Point
+
+
+@dataclass
+class _FakeOCRItem:
+    text: str
+    box: list[list[float]]
+    score: float = 0.99
+
+
+def _box(x: int, y: int, w: int = 80, h: int = 24) -> list[list[float]]:
+    return [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+
+
+def _dummy_screen(tag: int = 0) -> np.ndarray:
+    img = np.zeros((900, 1600, 3), dtype=np.uint8)
+    img[0, 0, 0] = tag % 256
+    return img
+
+
+class _FakeBot:
+    def __init__(self, screens: list[np.ndarray]) -> None:
+        self._screens = list(screens)
+        self._idx = 0
+        self.clicks: list[Point] = []
+        self.swipes: list[tuple[Point, Point]] = []
+        self.capturer = MagicMock()
+        self.capturer.capture.side_effect = self._capture
+        self.controller = MagicMock()
+        self.controller.click.side_effect = self._click
+        self.controller.swipe.side_effect = self._swipe
+
+    def _capture(self) -> np.ndarray:
+        frame = self._screens[min(self._idx, len(self._screens) - 1)]
+        if self._idx < len(self._screens) - 1:
+            self._idx += 1
+        return frame
+
+    def _click(self, pt: Point, *args, **kwargs) -> None:
+        self.clicks.append(pt)
+
+    def _swipe(self, start: Point, end: Point, *args, **kwargs) -> None:
+        self.swipes.append((start, end))
+
+
+# ---------------------------------------------------------------------------
+# 1. parse_preset_team_spec
+# ---------------------------------------------------------------------------
+def test_parse_preset_team_spec() -> None:
+    assert parse_preset_team_spec("") == ("", "")
+    assert parse_preset_team_spec("   ") == ("", "")
+    assert parse_preset_team_spec("魂土20s") == ("", "魂土20s")
+    assert parse_preset_team_spec("御魂/魂土20s") == ("御魂", "魂土20s")
+    assert parse_preset_team_spec(" 御魂 ／ 魂土20s ") == ("御魂", "魂土20s")
+
+
+# ---------------------------------------------------------------------------
+# 2. apply_battle_preset 行为测试
+# ---------------------------------------------------------------------------
+def test_apply_battle_preset_skips_when_empty() -> None:
+    bot = _FakeBot([_dummy_screen(0)])
+    res = apply_battle_preset(bot, Scene.SOUL_ZONE_DETAIL, "", sleep_fn=lambda _: None)
+    assert res.status is BattlePresetStatus.SKIPPED
+    assert not res.applied
+    assert bot.clicks == []
+
+
+def test_apply_battle_preset_unsupported_scene() -> None:
+    bot = _FakeBot([_dummy_screen(0)])
+    res = apply_battle_preset(bot, Scene.COURTYARD, "魂土", sleep_fn=lambda _: None)
+    assert res.status is BattlePresetStatus.UNSUPPORTED_SCENE
+    assert not res.applied
+    assert bot.clicks == []
+
+
+def test_apply_battle_preset_with_confirm_dialog_and_retry() -> None:
+    # Frame 0: initial screen (popup closed)
+    # Frame 1: popup opened (出战 visible)
+    # Frame 2: group ROI scan -> matches 御魂
+    # Frame 3: team ROI scan -> matches 魂土20s
+    # Frame 4: deploy button scan
+    # Frame 5: confirm dialog visible (御魂不一致)
+    # Frame 6: after 1st confirm click, confirm dialog still visible -> retry!
+    # Frame 7: after 2nd confirm click, confirm dialog gone -> success!
+    bot = _FakeBot([_dummy_screen(i) for i in range(8)])
+
+    def fake_ocr(screen: np.ndarray, roi: tuple[Point, Point]):
+        tag = int(screen[0, 0, 0])
+        if roi == BATTLE_PRESET_DEPLOY_ROI:
+            if tag in (1, 2, 3, 4):
+                return [_FakeOCRItem("出战", _box(60, 20))]
+            return []
+        if roi == BATTLE_PRESET_GROUP_ROI:
+            if tag == 2:
+                return [_FakeOCRItem("日常", _box(20, 40)), _FakeOCRItem("御魂", _box(20, 120))]
+            return []
+        if roi == BATTLE_PRESET_TEAM_ROI:
+            if tag == 3:
+                return [_FakeOCRItem("魂土20s", _box(40, 80))]
+            return []
+        if roi == BATTLE_PRESET_CONFIRM_ROI:
+            if tag in (5, 6):
+                return [
+                    _FakeOCRItem("御魂不一致，是否自动装配御魂并出战？", _box(60, 60)),
+                    _FakeOCRItem("取消", _box(120, 220)),
+                    _FakeOCRItem("确定", _box(400, 220)),
+                ]
+            return []
+        return []
+
+    with patch("onmyoji.tasks.battle_preset._ocr_roi", side_effect=fake_ocr):
+        res = apply_battle_preset(
+            bot,
+            Scene.SOUL_ZONE_DETAIL,
+            "御魂/魂土20s",
+            sleep_fn=lambda _: None,
+        )
+
+    assert res.applied is True
+    assert res.souls_equipped is True
+    assert res.status is BattlePresetStatus.APPLIED_WITH_SOULS
+    assert res.matched_group == "御魂"
+    assert res.matched_team == "魂土20s"
+    # Click sequence: entry button, group, team, deploy, confirm(1st), confirm(2nd)
+    assert len(bot.clicks) == 6
+    assert bot.clicks[0] == BATTLE_PRESET_ENTRY_BUTTONS[Scene.SOUL_ZONE_DETAIL][0]
+
+
+def test_apply_battle_preset_without_confirm_dialog() -> None:
+    # Frame 0: closed; Frame 1: opened; Frame 2: team scan (no group specified);
+    # Frame 3: deploy scan; Frame 4: popup closed, no confirm dialog; Frame 5: recheck still no dialog
+    bot = _FakeBot([_dummy_screen(i) for i in range(6)])
+
+    def fake_ocr(screen: np.ndarray, roi: tuple[Point, Point]):
+        tag = int(screen[0, 0, 0])
+        if roi == BATTLE_PRESET_DEPLOY_ROI:
+            return [_FakeOCRItem("出战", _box(60, 20))] if tag in (1, 2, 3) else []
+        if roi == BATTLE_PRESET_TEAM_ROI:
+            return [_FakeOCRItem("突破速刷", _box(40, 80))] if tag == 2 else []
+        if roi == BATTLE_PRESET_CONFIRM_ROI:
+            return []
+        return []
+
+    with patch("onmyoji.tasks.battle_preset._ocr_roi", side_effect=fake_ocr):
+        res = apply_battle_preset(
+            bot,
+            Scene.REALM_RAID,
+            "突破速刷",
+            sleep_fn=lambda _: None,
+        )
+
+    assert res.applied is True
+    assert res.souls_equipped is False
+    assert res.status is BattlePresetStatus.APPLIED
+    assert res.matched_team == "突破速刷"
+    # Click sequence: entry button, team, deploy
+    assert len(bot.clicks) == 3
+    assert bot.clicks[0] == BATTLE_PRESET_ENTRY_BUTTONS[Scene.REALM_RAID][0]
+
+
+def test_apply_battle_preset_missing_group_early_stops_and_dismisses() -> None:
+    # Popup opens and stays open; group list never changes across swipes -> stops early & dismisses
+    bot = _FakeBot([_dummy_screen(0)] + [_dummy_screen(1)] * 10)
+
+    def fake_ocr(screen: np.ndarray, roi: tuple[Point, Point]):
+        tag = int(screen[0, 0, 0])
+        if roi == BATTLE_PRESET_DEPLOY_ROI:
+            return [_FakeOCRItem("出战", _box(60, 20))] if tag == 1 else []
+        if roi == BATTLE_PRESET_GROUP_ROI:
+            return [_FakeOCRItem("日常", _box(20, 40)), _FakeOCRItem("斗技", _box(20, 120))]
+        return []
+
+    with patch("onmyoji.tasks.battle_preset._ocr_roi", side_effect=fake_ocr):
+        res = apply_battle_preset(
+            bot,
+            Scene.EXPLORATION_STAGE,
+            "不存在分组/狗粮",
+            max_group_scrolls=4,
+            sleep_fn=lambda _: None,
+        )
+
+    assert res.applied is False
+    assert res.status is BattlePresetStatus.GROUP_NOT_FOUND
+    assert res.seen_labels == ("日常", "斗技")
+    # 1 swipe down (no change -> break) + 1 swipe up (no change -> break) = 2 swipes, not 10
+    assert len(bot.swipes) == 2
+    # Final click dismisses the popup
+    assert bot.clicks[-1] == BATTLE_PRESET_DISMISS_POINT
+
+
+def test_apply_battle_preset_no_group_scans_visible_groups() -> None:
+    # Current group only has "其他", then switching to visible group "御魂" reveals "困28狗粮"
+    state = {"group": "日常", "closed": False}
+
+    class _DynamicBot(_FakeBot):
+        def _click(self, pt: Point, *args, **kwargs) -> None:
+            super()._click(pt, *args, **kwargs)
+            if 508 <= pt.x <= 656 and pt.y > 300:
+                state["group"] = "御魂"
+            elif 810 <= pt.x <= 1010 and 590 <= pt.y <= 670:
+                state["closed"] = True
+
+    bot = _DynamicBot([_dummy_screen(0)] + [_dummy_screen(1)] * 20)
+
+    def fake_ocr(screen: np.ndarray, roi: tuple[Point, Point]):
+        tag = int(screen[0, 0, 0])
+        if roi == BATTLE_PRESET_DEPLOY_ROI:
+            if tag == 1 and not state["closed"]:
+                return [_FakeOCRItem("出战", _box(60, 20))]
+            return []
+        if roi == BATTLE_PRESET_GROUP_ROI:
+            return [
+                _FakeOCRItem("日常", _box(20, 40)),
+                _FakeOCRItem("御魂", _box(20, 150)),
+            ]
+        if roi == BATTLE_PRESET_TEAM_ROI:
+            if state["group"] == "御魂":
+                return [_FakeOCRItem("困28狗粮", _box(40, 80))]
+            return [_FakeOCRItem("其他队伍", _box(40, 80))]
+        return []
+
+    with patch("onmyoji.tasks.battle_preset._ocr_roi", side_effect=fake_ocr):
+        res = apply_battle_preset(
+            bot,
+            Scene.EXPLORATION_STAGE,
+            "困28狗粮",
+            max_team_scrolls=0,
+            sleep_fn=lambda _: None,
+        )
+
+    assert res.applied is True
+    assert res.matched_group == "御魂"
+    assert res.matched_team == "困28狗粮"
+
+
+# ---------------------------------------------------------------------------
+# 3. 三个战斗 Runner 的集成（默认留空不切，填写时切换一次）
+# ---------------------------------------------------------------------------
+def test_exploration_runner_preset_team_hook() -> None:
+    screen = _dummy_screen(0)
+    bot = MagicMock()
+    bot.detect_current_scene.return_value = (Scene.EXPLORATION_STAGE, screen)
+
+    # Empty preset_team -> does not call apply_battle_preset
+    runner_empty = ExplorationRunner(bot, ExplorationConfig(preset_team=""), sleep_fn=lambda _: None)
+    with patch("onmyoji.tasks.exploration.apply_battle_preset") as mock_apply:
+        runner_empty._apply_preset_team_if_configured(screen)
+        mock_apply.assert_not_called()
+
+    # Non-empty preset_team -> calls apply_battle_preset with Scene.EXPLORATION_STAGE
+    runner_set = ExplorationRunner(
+        bot, ExplorationConfig(preset_team="探索/狗粮"), sleep_fn=lambda _: None
+    )
+    with patch(
+        "onmyoji.tasks.exploration.apply_battle_preset",
+        return_value=BattlePresetResult(applied=True, status=BattlePresetStatus.APPLIED),
+    ) as mock_apply:
+        runner_set._apply_preset_team_if_configured(screen)
+        mock_apply.assert_called_once()
+        assert mock_apply.call_args.args[1] is Scene.EXPLORATION_STAGE
+        assert mock_apply.call_args.args[2] == "探索/狗粮"
+
+
+def test_realm_raid_runner_preset_team_hook() -> None:
+    screen = _dummy_screen(0)
+    bot = MagicMock()
+    bot.detect_current_scene.return_value = (Scene.REALM_RAID, screen)
+
+    # Empty preset_team -> skipped even when entering run()
+    runner_empty = RealmRaidRunner(
+        bot,
+        RealmRaidConfig(preset_team="", ensure_team_locked=False, max_rounds=1),
+        sleep_fn=lambda _: None,
+    )
+    with (
+        patch("onmyoji.tasks.realm_raid.apply_battle_preset") as mock_apply,
+        patch.object(runner_empty, "_read_tickets", return_value=(10, 30)),
+        patch.object(runner_empty, "_scan_targets", return_value=[]),
+    ):
+        runner_empty.run()
+        mock_apply.assert_not_called()
+
+    # Non-empty preset_team -> called once on Scene.REALM_RAID
+    runner_set = RealmRaidRunner(
+        bot,
+        RealmRaidConfig(preset_team="突破/速刷", ensure_team_locked=False, max_rounds=1),
+        sleep_fn=lambda _: None,
+    )
+    with (
+        patch(
+            "onmyoji.tasks.realm_raid.apply_battle_preset",
+            return_value=BattlePresetResult(applied=True, status=BattlePresetStatus.APPLIED),
+        ) as mock_apply,
+        patch.object(runner_set, "_read_tickets", return_value=(10, 30)),
+        patch.object(runner_set, "_scan_targets", return_value=[]),
+    ):
+        runner_set.run()
+        mock_apply.assert_called_once()
+        assert mock_apply.call_args.args[1] is Scene.REALM_RAID
+        assert mock_apply.call_args.args[2] == "突破/速刷"
+
+
+def test_soul_zone_runner_preset_team_hook() -> None:
+    from onmyoji.tasks.soul_zone import SoulZoneStopReason
+
+    screen = _dummy_screen(0)
+    bot = MagicMock()
+    bot.detect_current_scene.return_value = (Scene.SOUL_ZONE_DETAIL, screen)
+
+    runner_empty = SoulZoneRunner(
+        bot,
+        SoulZoneConfig(preset_team="", ensure_team_locked=False, max_battles=1),
+        sleep_fn=lambda _: None,
+    )
+    with (
+        patch("onmyoji.tasks.soul_zone.apply_battle_preset") as mock_apply,
+        patch.object(runner_empty, "_ensure_dungeon_tab", return_value=screen),
+        patch.object(runner_empty, "_select_stage", return_value=(True, screen)),
+        patch.object(
+            runner_empty,
+            "_check_stop_conditions",
+            return_value=SoulZoneStopReason.INSUFFICIENT_STAMINA,
+        ),
+    ):
+        runner_empty.run()
+        mock_apply.assert_not_called()
+
+    runner_set = SoulZoneRunner(
+        bot,
+        SoulZoneConfig(preset_team="御魂/魂土", ensure_team_locked=False, max_battles=1),
+        sleep_fn=lambda _: None,
+    )
+    with (
+        patch(
+            "onmyoji.tasks.soul_zone.apply_battle_preset",
+            return_value=BattlePresetResult(applied=True, status=BattlePresetStatus.APPLIED),
+        ) as mock_apply,
+        patch.object(runner_set, "_ensure_dungeon_tab", return_value=screen),
+        patch.object(runner_set, "_select_stage", return_value=(True, screen)),
+        patch.object(
+            runner_set,
+            "_check_stop_conditions",
+            return_value=SoulZoneStopReason.INSUFFICIENT_STAMINA,
+        ),
+    ):
+        runner_set.run()
+        mock_apply.assert_called_once()
+        assert mock_apply.call_args.args[1] is Scene.SOUL_ZONE_DETAIL
+        assert mock_apply.call_args.args[2] == "御魂/魂土"
+
+
+# ---------------------------------------------------------------------------
+# 4. QueueStore 持久化 & config_summary 展示
+# ---------------------------------------------------------------------------
+def test_queue_store_roundtrip_and_summary_with_preset_team(tmp_path: Path) -> None:
+    tasks = [
+        QueuedTask(
+            task_type=TaskType.EXPLORATION,
+            config=build_default_exploration_config(preset_team="探索/困28"),
+            config_mode=ConfigMode.SIMPLE,
+        ),
+        QueuedTask(
+            task_type=TaskType.REALM_RAID,
+            config=build_default_realm_config(preset_team="突破队"),
+            config_mode=ConfigMode.SIMPLE,
+        ),
+        QueuedTask(
+            task_type=TaskType.SOUL_ZONE,
+            config=build_default_soul_zone_config(
+                dungeon=SoulDungeon.OROCHI, stage="悲鸣", preset_team="御魂/魂土20s"
+            ),
+            config_mode=ConfigMode.SIMPLE,
+        ),
+        QueuedTask(
+            task_type=TaskType.SOUL_ZONE,
+            config=build_default_soul_zone_config(
+                dungeon=SoulDungeon.OROCHI, stage="神罚", preset_team=""
+            ),
+            config_mode=ConfigMode.SIMPLE,
+        ),
+    ]
+
+    assert "阵容:探索/困28" in tasks[0].config_summary()
+    assert "阵容:突破队" in tasks[1].config_summary()
+    assert "阵容:御魂/魂土20s" in tasks[2].config_summary()
+    assert "阵容:" not in tasks[3].config_summary()
+
+    store = QueueStore(tmp_path / "queue.json")
+    store.save(tasks, return_to_courtyard=False)
+    loaded, ret_cy = store.load()
+    assert ret_cy is False
+    assert len(loaded) == 4
+    assert isinstance(loaded[0].config, ExplorationConfig)
+    assert loaded[0].config.preset_team == "探索/困28"
+    assert isinstance(loaded[1].config, RealmRaidConfig)
+    assert loaded[1].config.preset_team == "突破队"
+    assert isinstance(loaded[2].config, SoulZoneConfig)
+    assert loaded[2].config.preset_team == "御魂/魂土20s"
+    assert isinstance(loaded[3].config, SoulZoneConfig)
+    assert loaded[3].config.preset_team == ""
+
+
+# ---------------------------------------------------------------------------
+# 5. DSL 支持 preset_team（语法校验、执行、preset 继承、代码补全）
+# ---------------------------------------------------------------------------
+def test_dsl_preset_team_execution_and_completions() -> None:
+    seen_exp: list[ExplorationConfig] = []
+    seen_realm: list[RealmRaidConfig] = []
+    seen_soul: list[SoulZoneConfig] = []
+
+    def run_exp(cfg: ExplorationConfig) -> ExplorationStats:
+        seen_exp.append(cfg)
+        return ExplorationStats(chapters_completed=1, battles_completed=1)
+
+    def run_realm(cfg: RealmRaidConfig) -> RealmRaidStats:
+        seen_realm.append(cfg)
+        return RealmRaidStats(battles_attempted=1, battles_won=1)
+
+    def run_soul(cfg: SoulZoneConfig) -> SoulZoneStats:
+        seen_soul.append(cfg)
+        return SoulZoneStats(battles_completed=1)
+
+    script = """\
+exp_p = explore.preset(difficulty="hard", preset_team="探索/狗粮")
+exp_p.run(chapters=1)
+explore.run(chapters=1)
+realm_raid.run(rounds=1, preset_team="突破/速刷")
+realm_raid.run(rounds=1)
+soul_zone.run(dungeon="orochi", stage="悲鸣", max_battles=2, preset_team="御魂/魂土")
+soul_zone.run(dungeon="orochi", stage="神罚", max_battles=1)
+"""
+    validate_script(script)
+    interp = ScriptInterpreter(
+        run_exploration=run_exp,
+        run_realm_raid=run_realm,
+        run_soul_zone=run_soul,
+    )
+    interp.execute(script)
+
+    assert [c.preset_team for c in seen_exp] == ["探索/狗粮", ""]
+    assert [c.preset_team for c in seen_realm] == ["突破/速刷", ""]
+    assert [c.preset_team for c in seen_soul] == ["御魂/魂土", ""]
+
+    # Code completion checks
+    for snippet in (
+        "explore.run(pre",
+        "realm_raid.run(pre",
+        "soul_zone.run(pre",
+    ):
+        _, items = get_completions(snippet, 0, len(snippet), explicit=True)
+        labels = [it.label for it in items]
+        assert "preset_team=" in labels
