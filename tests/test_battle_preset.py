@@ -36,7 +36,9 @@ from onmyoji.tasks.battle_preset import (
     BATTLE_PRESET_DISMISS_POINT,
     BATTLE_PRESET_ENTRY_BUTTONS,
     BATTLE_PRESET_GROUP_ROI,
+    BATTLE_PRESET_LAYOUTS,
     BATTLE_PRESET_TEAM_ROI,
+    is_battle_preset_popup_open,
 )
 from onmyoji.tui.queue_store import QueueStore
 from onmyoji.tui.runner import (
@@ -177,15 +179,18 @@ def test_apply_battle_preset_with_confirm_dialog_and_retry() -> None:
 
 
 def test_apply_battle_preset_without_confirm_dialog() -> None:
+    # REALM_RAID uses its own right-shifted popup layout (x≈792..1450)
+    layout = BATTLE_PRESET_LAYOUTS[Scene.REALM_RAID]
     # Frame 0: closed; Frame 1: opened; Frame 2: team scan (no group specified);
-    # Frame 3: deploy scan; Frame 4: popup closed, no confirm dialog; Frame 5: recheck still no dialog
+    # Frame 3: after-select check (no confirm, deploy visible);
+    # Frame 4: popup closed, no confirm dialog; Frame 5: recheck still no dialog
     bot = _FakeBot([_dummy_screen(i) for i in range(6)])
 
     def fake_ocr(screen: np.ndarray, roi: tuple[Point, Point]):
         tag = int(screen[0, 0, 0])
-        if roi == BATTLE_PRESET_DEPLOY_ROI:
+        if roi == layout.deploy_roi:
             return [_FakeOCRItem("出战", _box(60, 20))] if tag in (1, 2, 3) else []
-        if roi == BATTLE_PRESET_TEAM_ROI:
+        if roi == layout.team_roi:
             return [_FakeOCRItem("突破速刷", _box(40, 80))] if tag == 2 else []
         if roi == BATTLE_PRESET_CONFIRM_ROI:
             return []
@@ -205,19 +210,19 @@ def test_apply_battle_preset_without_confirm_dialog() -> None:
     assert res.matched_team == "突破速刷"
     # Click sequence: entry button, team, deploy
     assert len(bot.clicks) == 3
-    assert bot.clicks[0] == BATTLE_PRESET_ENTRY_BUTTONS[Scene.REALM_RAID][0]
+    assert bot.clicks[0] == layout.entry_center
+    assert bot.clicks[2].x >= layout.deploy_roi[0].x
 
 
 def test_apply_battle_preset_missing_group_early_stops_and_dismisses() -> None:
-    # Popup opens and stays open; group list never changes across swipes -> stops early & dismisses
+    # EXPLORATION_STAGE opens without a bottom 「出战」 button; detected via group column
+    layout = BATTLE_PRESET_LAYOUTS[Scene.EXPLORATION_STAGE]
     bot = _FakeBot([_dummy_screen(0)] + [_dummy_screen(1)] * 10)
 
     def fake_ocr(screen: np.ndarray, roi: tuple[Point, Point]):
         tag = int(screen[0, 0, 0])
-        if roi == BATTLE_PRESET_DEPLOY_ROI:
-            return [_FakeOCRItem("出战", _box(60, 20))] if tag == 1 else []
-        if roi == BATTLE_PRESET_GROUP_ROI:
-            return [_FakeOCRItem("日常", _box(20, 40)), _FakeOCRItem("斗技", _box(20, 120))]
+        if roi == layout.group_roi and tag == 1:
+            return [_FakeOCRItem("默认", _box(20, 40)), _FakeOCRItem("斗技", _box(20, 120))]
         return []
 
     with patch("onmyoji.tasks.battle_preset._ocr_roi", side_effect=fake_ocr):
@@ -231,39 +236,41 @@ def test_apply_battle_preset_missing_group_early_stops_and_dismisses() -> None:
 
     assert res.applied is False
     assert res.status is BattlePresetStatus.GROUP_NOT_FOUND
-    assert res.seen_labels == ("日常", "斗技")
+    assert res.seen_labels == ("默认", "斗技")
     # 1 swipe down (no change -> break) + 1 swipe up (no change -> break) = 2 swipes, not 10
     assert len(bot.swipes) == 2
-    # Final click dismisses the popup
-    assert bot.clicks[-1] == BATTLE_PRESET_DISMISS_POINT
+    # Final click dismisses the popup using EXPLORATION_STAGE's dismiss point
+    assert bot.clicks[-1] == layout.dismiss_point
 
 
 def test_apply_battle_preset_no_group_scans_visible_groups() -> None:
-    # Current group only has "其他", then switching to visible group "御魂" reveals "困28狗粮"
-    state = {"group": "日常", "closed": False}
+    # EXPLORATION_STAGE: no bottom 「出战」 bar; scans visible groups, selects team directly, and dismisses popup
+    layout = BATTLE_PRESET_LAYOUTS[Scene.EXPLORATION_STAGE]
+    state = {"group": "默认", "closed": False}
 
     class _DynamicBot(_FakeBot):
         def _click(self, pt: Point, *args, **kwargs) -> None:
             super()._click(pt, *args, **kwargs)
-            if 508 <= pt.x <= 656 and pt.y > 300:
+            if (
+                layout.group_roi[0].x <= pt.x <= layout.group_roi[1].x
+                and pt.y > layout.group_roi[0].y + 100
+            ):
                 state["group"] = "御魂"
-            elif 810 <= pt.x <= 1010 and 590 <= pt.y <= 670:
+            elif pt == layout.dismiss_point:
                 state["closed"] = True
 
     bot = _DynamicBot([_dummy_screen(0)] + [_dummy_screen(1)] * 20)
 
     def fake_ocr(screen: np.ndarray, roi: tuple[Point, Point]):
         tag = int(screen[0, 0, 0])
-        if roi == BATTLE_PRESET_DEPLOY_ROI:
-            if tag == 1 and not state["closed"]:
-                return [_FakeOCRItem("出战", _box(60, 20))]
+        if tag != 1 or state["closed"]:
             return []
-        if roi == BATTLE_PRESET_GROUP_ROI:
+        if roi == layout.group_roi:
             return [
-                _FakeOCRItem("日常", _box(20, 40)),
+                _FakeOCRItem("默认", _box(20, 40)),
                 _FakeOCRItem("御魂", _box(20, 150)),
             ]
-        if roi == BATTLE_PRESET_TEAM_ROI:
+        if roi == layout.team_roi:
             if state["group"] == "御魂":
                 return [_FakeOCRItem("困28狗粮", _box(40, 80))]
             return [_FakeOCRItem("其他队伍", _box(40, 80))]
@@ -279,7 +286,55 @@ def test_apply_battle_preset_no_group_scans_visible_groups() -> None:
         )
 
     assert res.applied is True
+    assert res.status is BattlePresetStatus.APPLIED
     assert res.matched_group == "御魂"
+    assert res.matched_team == "困28狗粮"
+    assert bot.clicks[-1] == layout.dismiss_point
+
+
+def test_apply_battle_preset_exploration_direct_confirm_dialog() -> None:
+    # EXPLORATION_STAGE: clicking team card directly pops up soul-mismatch confirm dialog
+    layout = BATTLE_PRESET_LAYOUTS[Scene.EXPLORATION_STAGE]
+    state = {"phase": "closed"}
+
+    class _ExpConfirmBot(_FakeBot):
+        def _click(self, pt: Point, *args, **kwargs) -> None:
+            super()._click(pt, *args, **kwargs)
+            if pt == layout.entry_center:
+                state["phase"] = "open"
+            elif layout.team_roi[0].x <= pt.x <= layout.team_roi[1].x and state["phase"] == "open":
+                state["phase"] = "confirm"
+            elif state["phase"] == "confirm":
+                state["phase"] = "done"
+
+    bot = _ExpConfirmBot([_dummy_screen(1)] * 12)
+
+    def fake_ocr(screen: np.ndarray, roi: tuple[Point, Point]):
+        if state["phase"] == "open":
+            if roi == layout.group_roi:
+                return [_FakeOCRItem("默认", _box(20, 40)), _FakeOCRItem("御魂", _box(20, 100))]
+            if roi == layout.team_roi:
+                return [_FakeOCRItem("困28狗粮", _box(40, 80))]
+        elif state["phase"] == "confirm":
+            if roi == BATTLE_PRESET_CONFIRM_ROI:
+                return [
+                    _FakeOCRItem("御魂不一致，是否自动装配御魂并出战？", _box(60, 60)),
+                    _FakeOCRItem("取消", _box(120, 220)),
+                    _FakeOCRItem("确定", _box(400, 220)),
+                ]
+        return []
+
+    with patch("onmyoji.tasks.battle_preset._ocr_roi", side_effect=fake_ocr):
+        res = apply_battle_preset(
+            bot,
+            Scene.EXPLORATION_STAGE,
+            "困28狗粮",
+            sleep_fn=lambda _: None,
+        )
+
+    assert res.applied is True
+    assert res.souls_equipped is True
+    assert res.status is BattlePresetStatus.APPLIED_WITH_SOULS
     assert res.matched_team == "困28狗粮"
 
 

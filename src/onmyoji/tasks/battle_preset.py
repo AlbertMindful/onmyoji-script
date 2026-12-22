@@ -1,8 +1,9 @@
 """战斗场景内「队伍预设」快速切换模块。
 
 支持在探索副本、结界突破、御魂详情等战斗前场景中直接点击「队伍预设」按钮，
-打开预设子窗口，按分组（可选）与阵容名称选中目标队伍并点击「出战」；
-若弹出御魂不一致提示框则自动点击「确定」装配御魂并出战，若无弹窗则直接完成切换。
+打开预设子窗口，按分组（可选）与阵容名称选中目标队伍并点击「出战」（探索场景
+无底部出战栏时则直接选中并收起弹窗）；若弹出御魂不一致提示框则自动点击「确定」
+装配御魂并出战，若无弹窗则直接完成切换。
 """
 
 from __future__ import annotations
@@ -27,31 +28,116 @@ from onmyoji.types.types import Point, Size
 
 logger = get_logger("tasks.battle_preset")
 
-# 1600×900 基准坐标系下各战斗场景的「队伍预设」按钮中心及点击范围 (height, width)
-BATTLE_PRESET_ENTRY_BUTTONS: dict[Scene, tuple[Point, Size]] = {
-    Scene.SOUL_ZONE_DETAIL: (Point(975, 742), Size(54, 62)),
-    Scene.EXPLORATION_STAGE: (Point(915, 830), Size(54, 62)),
-    Scene.REALM_RAID: (Point(1538, 704), Size(54, 62)),
+
+@dataclass(frozen=True)
+class BattlePresetLayout:
+    """单个战斗场景下「队伍预设」入口按钮与弹窗坐标布局（1600×900 实测）。"""
+
+    entry_center: Point
+    entry_size: Size
+    popup_roi: tuple[Point, Point]
+    group_roi: tuple[Point, Point]
+    team_roi: tuple[Point, Point]
+    deploy_roi: tuple[Point, Point]
+    default_deploy_center: Point
+    group_swipe_start: Point
+    group_swipe_end: Point
+    team_swipe_start: Point
+    team_swipe_end: Point
+    dismiss_point: Point
+    has_deploy_button: bool = True
+
+
+# 各战斗场景实测弹窗布局（1600×900 基准坐标系）
+# 注意：不同战斗场景的「队伍预设」弹窗锚点不同，不能共用同一套 ROI。
+BATTLE_PRESET_LAYOUTS: dict[Scene, BattlePresetLayout] = {
+    Scene.SOUL_ZONE_DETAIL: BattlePresetLayout(
+        entry_center=Point(975, 742),
+        entry_size=Size(54, 62),
+        popup_roi=(Point(500, 190), Point(1165, 675)),
+        group_roi=(Point(508, 195), Point(656, 660)),
+        team_roi=(Point(675, 195), Point(1080, 585)),
+        deploy_roi=(Point(810, 590), Point(1010, 670)),
+        default_deploy_center=Point(909, 629),
+        group_swipe_start=Point(580, 580),
+        group_swipe_end=Point(580, 260),
+        team_swipe_start=Point(910, 530),
+        team_swipe_end=Point(910, 250),
+        dismiss_point=Point(300, 450),
+        has_deploy_button=True,
+    ),
+    Scene.REALM_RAID: BattlePresetLayout(
+        entry_center=Point(1538, 704),
+        entry_size=Size(54, 62),
+        popup_roi=(Point(785, 215), Point(1450, 695)),
+        group_roi=(Point(792, 220), Point(940, 688)),
+        team_roi=(Point(955, 220), Point(1360, 622)),
+        deploy_roi=(Point(1090, 622), Point(1295, 692)),
+        default_deploy_center=Point(1191, 657),
+        group_swipe_start=Point(865, 600),
+        group_swipe_end=Point(865, 280),
+        team_swipe_start=Point(1160, 560),
+        team_swipe_end=Point(1160, 280),
+        dismiss_point=Point(300, 450),
+        has_deploy_button=True,
+    ),
+    Scene.EXPLORATION_STAGE: BattlePresetLayout(
+        entry_center=Point(915, 830),
+        entry_size=Size(54, 62),
+        popup_roi=(Point(445, 280), Point(1110, 765)),
+        group_roi=(Point(452, 285), Point(600, 752)),
+        team_roi=(Point(615, 285), Point(1030, 750)),
+        deploy_roi=(Point(750, 680), Point(955, 760)),
+        default_deploy_center=Point(851, 723),
+        group_swipe_start=Point(525, 670),
+        group_swipe_end=Point(525, 350),
+        team_swipe_start=Point(820, 650),
+        team_swipe_end=Point(820, 350),
+        dismiss_point=Point(250, 450),
+        has_deploy_button=False,
+    ),
 }
 
-# 战斗场景内「队伍预设」弹窗区域（1600×900 实测）
-BATTLE_PRESET_GROUP_ROI: tuple[Point, Point] = (Point(508, 195), Point(656, 660))
-BATTLE_PRESET_TEAM_ROI: tuple[Point, Point] = (Point(675, 195), Point(1010, 585))
-BATTLE_PRESET_DEPLOY_ROI: tuple[Point, Point] = (Point(810, 590), Point(1010, 670))
+# 向后兼容的默认常量（以御魂详情页布局为基准）
+BATTLE_PRESET_ENTRY_BUTTONS: dict[Scene, tuple[Point, Size]] = {
+    scene: (layout.entry_center, layout.entry_size)
+    for scene, layout in BATTLE_PRESET_LAYOUTS.items()
+}
+_DEFAULT_LAYOUT = BATTLE_PRESET_LAYOUTS[Scene.SOUL_ZONE_DETAIL]
+BATTLE_PRESET_GROUP_ROI: tuple[Point, Point] = _DEFAULT_LAYOUT.group_roi
+BATTLE_PRESET_TEAM_ROI: tuple[Point, Point] = _DEFAULT_LAYOUT.team_roi
+BATTLE_PRESET_DEPLOY_ROI: tuple[Point, Point] = _DEFAULT_LAYOUT.deploy_roi
 BATTLE_PRESET_CONFIRM_ROI: tuple[Point, Point] = (Point(490, 290), Point(1110, 600))
 
 # 按钮中心兜底坐标
-DEFAULT_DEPLOY_BUTTON_CENTER = Point(909, 629)
+DEFAULT_DEPLOY_BUTTON_CENTER = _DEFAULT_LAYOUT.default_deploy_center
 DEFAULT_CONFIRM_BUTTON_CENTER = Point(941, 531)
 
 # 点击弹窗外空白处收起「队伍预设」弹窗
-BATTLE_PRESET_DISMISS_POINT = Point(300, 450)
+BATTLE_PRESET_DISMISS_POINT = _DEFAULT_LAYOUT.dismiss_point
 
 # 列表滑动起止坐标（向下浏览更多条目）
-BATTLE_PRESET_GROUP_SWIPE_START = Point(580, 580)
-BATTLE_PRESET_GROUP_SWIPE_END = Point(580, 260)
-BATTLE_PRESET_TEAM_SWIPE_START = Point(910, 530)
-BATTLE_PRESET_TEAM_SWIPE_END = Point(910, 250)
+BATTLE_PRESET_GROUP_SWIPE_START = _DEFAULT_LAYOUT.group_swipe_start
+BATTLE_PRESET_GROUP_SWIPE_END = _DEFAULT_LAYOUT.group_swipe_end
+BATTLE_PRESET_TEAM_SWIPE_START = _DEFAULT_LAYOUT.team_swipe_start
+BATTLE_PRESET_TEAM_SWIPE_END = _DEFAULT_LAYOUT.team_swipe_end
+
+# 阴阳师队伍预设左侧栏常见的内置/高频分组名称（用于辅助判断弹窗已打开，避免背景文字误判）
+_KNOWN_PRESET_GROUP_HINTS: tuple[str, ...] = (
+    "默认",
+    "御魂",
+    "逢魔",
+    "斗技",
+    "秘闻",
+    "爬塔",
+    "结界突破",
+    "探索",
+    "道馆",
+    "狩猎",
+    "契灵",
+    "日常",
+    "活动",
+)
 
 
 class BattlePresetStatus(enum.Enum):
@@ -78,6 +164,11 @@ class BattlePresetResult:
     seen_labels: tuple[str, ...] = ()
 
 
+def get_battle_preset_layout(scene: Scene) -> Optional[BattlePresetLayout]:
+    """返回指定战斗场景对应的预设弹窗坐标布局。"""
+    return BATTLE_PRESET_LAYOUTS.get(scene)
+
+
 def parse_preset_team_spec(spec: str) -> tuple[str, str]:
     """解析阵容参数字符串：支持 '分组/阵容'（兼容全角／）或仅 '阵容'。"""
     cleaned = (spec or "").strip()
@@ -90,15 +181,57 @@ def parse_preset_team_spec(spec: str) -> tuple[str, str]:
     return "", normalized
 
 
-def inspect_battle_preset_deploy(screen: np.ndarray) -> Optional[Point]:
+def inspect_battle_preset_deploy(
+    screen: np.ndarray,
+    scene: Scene = Scene.SOUL_ZONE_DETAIL,
+) -> Optional[Point]:
     """检测「队伍预设」弹窗底部的「出战」按钮，存在时返回按钮中心坐标。"""
-    results = _ocr_roi(screen, BATTLE_PRESET_DEPLOY_ROI)
+    layout = BATTLE_PRESET_LAYOUTS.get(scene, _DEFAULT_LAYOUT)
+    results = _ocr_roi(screen, layout.deploy_roi)
     if not results:
         return None
     for item in results:
         if "出战" in item.text or "出戰" in item.text:
-            return _ocr_box_center(item.box, BATTLE_PRESET_DEPLOY_ROI[0])
+            return _ocr_box_center(item.box, layout.deploy_roi[0])
     return None
+
+
+def _has_preset_group_column(
+    screen: np.ndarray,
+    layout: BattlePresetLayout,
+    *,
+    target_group: str = "",
+) -> bool:
+    """通过左侧分组栏的特征文字判断「队伍预设」弹窗是否已打开。"""
+    results = _ocr_roi(screen, layout.group_roi)
+    if not results:
+        return False
+    norm_target = _normalize_label(target_group) if target_group else ""
+    hint_hits = 0
+    for item in results:
+        norm = _normalize_label(item.text)
+        if not norm:
+            continue
+        if norm == "默认":
+            return True
+        if norm_target and (norm == norm_target or norm_target in norm):
+            hint_hits += 1
+        elif any(hint in norm for hint in _KNOWN_PRESET_GROUP_HINTS):
+            hint_hits += 1
+    return hint_hits >= 2
+
+
+def is_battle_preset_popup_open(
+    screen: np.ndarray,
+    scene: Scene = Scene.SOUL_ZONE_DETAIL,
+    *,
+    target_group: str = "",
+) -> bool:
+    """综合检测指定战斗场景的「队伍预设」弹窗是否处于打开状态。"""
+    layout = BATTLE_PRESET_LAYOUTS.get(scene, _DEFAULT_LAYOUT)
+    if inspect_battle_preset_deploy(screen, scene) is not None:
+        return True
+    return _has_preset_group_column(screen, layout, target_group=target_group)
 
 
 def inspect_battle_preset_confirm(screen: np.ndarray) -> Optional[Point]:
@@ -142,28 +275,30 @@ def _search_scrollable_roi(
     def _scan() -> tuple[np.ndarray, Optional[tuple[Point, str]], tuple[str, ...]]:
         frame = bot.capturer.capture()
         results = _ocr_roi(frame, roi)
-        sig_items: list[str] = []
+        labels: list[str] = []
         for item in results:
-            raw = item.text.strip()
-            norm = _normalize_label(raw)
-            if norm:
-                sig_items.append(norm)
-                if norm not in seen_norm:
-                    seen_norm.add(norm)
-                    seen_ordered.append(raw)
-        found = _match_text_in_ocr_results(results, roi[0], target_text)
-        return frame, found, tuple(sig_items)
+            txt = item.text.strip()
+            norm = _normalize_label(txt)
+            if not norm:
+                continue
+            labels.append(norm)
+            if norm not in seen_norm:
+                seen_norm.add(norm)
+                seen_ordered.append(txt)
+        matched = _match_text_in_ocr_results(results, roi[0], target_text)
+        return frame, matched, tuple(labels)
 
     screen, found, prev_sig = _scan()
     if found is not None:
         return (screen, found[0], found[1]), tuple(seen_ordered)
-    if not prev_sig or scroll_limit <= 0 or not hasattr(bot.controller, "swipe"):
+
+    if not prev_sig or scroll_limit == 0:
         return None, tuple(seen_ordered)
 
     down_moved = False
     for scroll_idx in range(scroll_limit):
         logger.debug(
-            "预设弹窗%s未匹配「%s」，下滑 (%d/%d)",
+            "预设弹窗%s向下滑动查找「%s」(%d/%d)",
             list_label,
             target_text,
             scroll_idx + 1,
@@ -245,12 +380,15 @@ def _confirm_soul_equip_dialog(
 def _dismiss_popup_if_open(
     bot: Bot,
     *,
+    scene: Scene = Scene.SOUL_ZONE_DETAIL,
+    target_group: str = "",
     sleep_fn: Callable[[float], None],
 ) -> None:
     """若「队伍预设」弹窗仍处于打开状态，点击弹窗外空白区域将其关闭。"""
+    layout = BATTLE_PRESET_LAYOUTS.get(scene, _DEFAULT_LAYOUT)
     screen = bot.capturer.capture()
-    if inspect_battle_preset_deploy(screen) is not None:
-        bot.controller.click(BATTLE_PRESET_DISMISS_POINT, Size(40, 40))
+    if is_battle_preset_popup_open(screen, scene, target_group=target_group):
+        bot.controller.click(layout.dismiss_point, Size(40, 40))
         sleep_fn(0.25)
 
 
@@ -278,45 +416,49 @@ def apply_battle_preset(
     if not team_name:
         return BattlePresetResult(applied=False, status=BattlePresetStatus.SKIPPED)
 
-    entry = BATTLE_PRESET_ENTRY_BUTTONS.get(scene)
-    if entry is None:
+    layout = get_battle_preset_layout(scene)
+    if layout is None:
         logger.warning("场景 %s 暂不支持战斗内队伍预设切换", scene.name)
         return BattlePresetResult(
             applied=False, status=BattlePresetStatus.UNSUPPORTED_SCENE
         )
 
-    entry_pt, entry_size = entry
     retries = max(1, action_retries)
 
     # 1. 点击「队伍预设」按钮打开弹窗
-    deploy_pt: Optional[Point] = None
     initial_screen = bot.capturer.capture()
-    deploy_pt = inspect_battle_preset_deploy(initial_screen)
-    if deploy_pt is None:
+    popup_open = is_battle_preset_popup_open(
+        initial_screen, scene, target_group=group_name
+    )
+    deploy_pt: Optional[Point] = inspect_battle_preset_deploy(initial_screen, scene)
+    if not popup_open:
         for attempt in range(retries):
             logger.info(
                 "在 %s 点击「队伍预设」@ (%d, %d) (%d/%d)",
                 scene.name,
-                entry_pt.x,
-                entry_pt.y,
+                layout.entry_center.x,
+                layout.entry_center.y,
                 attempt + 1,
                 retries,
             )
-            bot.controller.click(entry_pt, entry_size)
+            bot.controller.click(layout.entry_center, layout.entry_size)
             sleep_fn(0.25)
             deadline = time_fn() + max(0.5, open_timeout)
             while True:
                 frame = bot.capturer.capture()
-                deploy_pt = inspect_battle_preset_deploy(frame)
-                if deploy_pt is not None:
+                deploy_pt = inspect_battle_preset_deploy(frame, scene)
+                if deploy_pt is not None or _has_preset_group_column(
+                    frame, layout, target_group=group_name
+                ):
+                    popup_open = True
                     break
                 if time_fn() >= deadline:
                     break
                 sleep_fn(0.18)
-            if deploy_pt is not None:
+            if popup_open:
                 break
 
-    if deploy_pt is None:
+    if not popup_open:
         logger.warning("未能打开 %s 的「队伍预设」弹窗，跳过切阵容", scene.name)
         return BattlePresetResult(
             applied=False, status=BattlePresetStatus.FAILED_TO_OPEN
@@ -329,10 +471,10 @@ def apply_battle_preset(
         if group_name:
             group_hit, seen_groups = _search_scrollable_roi(
                 bot,
-                roi=BATTLE_PRESET_GROUP_ROI,
+                roi=layout.group_roi,
                 target_text=group_name,
-                swipe_down_start=BATTLE_PRESET_GROUP_SWIPE_START,
-                swipe_down_end=BATTLE_PRESET_GROUP_SWIPE_END,
+                swipe_down_start=layout.group_swipe_start,
+                swipe_down_end=layout.group_swipe_end,
                 max_scrolls=max_group_scrolls,
                 swipe_duration=0.35,
                 list_label="分组",
@@ -355,10 +497,10 @@ def apply_battle_preset(
 
             team_hit, seen_teams = _search_scrollable_roi(
                 bot,
-                roi=BATTLE_PRESET_TEAM_ROI,
+                roi=layout.team_roi,
                 target_text=team_name,
-                swipe_down_start=BATTLE_PRESET_TEAM_SWIPE_START,
-                swipe_down_end=BATTLE_PRESET_TEAM_SWIPE_END,
+                swipe_down_start=layout.team_swipe_start,
+                swipe_down_end=layout.team_swipe_end,
                 max_scrolls=max_team_scrolls,
                 swipe_duration=0.38,
                 list_label="阵容",
@@ -369,10 +511,10 @@ def apply_battle_preset(
             # 未指定分组：先查当前分组，未命中再依次遍历可见分组
             team_hit, seen_teams = _search_scrollable_roi(
                 bot,
-                roi=BATTLE_PRESET_TEAM_ROI,
+                roi=layout.team_roi,
                 target_text=team_name,
-                swipe_down_start=BATTLE_PRESET_TEAM_SWIPE_START,
-                swipe_down_end=BATTLE_PRESET_TEAM_SWIPE_END,
+                swipe_down_start=layout.team_swipe_start,
+                swipe_down_end=layout.team_swipe_end,
                 max_scrolls=max_team_scrolls,
                 swipe_duration=0.38,
                 list_label="阵容",
@@ -381,14 +523,14 @@ def apply_battle_preset(
             all_seen_teams = list(seen_teams)
             if team_hit is None:
                 frame = bot.capturer.capture()
-                visible_groups = _ocr_roi(frame, BATTLE_PRESET_GROUP_ROI)
+                visible_groups = _ocr_roi(frame, layout.group_roi)
                 tried_groups: set[str] = set()
                 for grp_item in visible_groups:
                     norm_grp = _normalize_label(grp_item.text)
                     if not norm_grp or norm_grp in tried_groups:
                         continue
                     tried_groups.add(norm_grp)
-                    grp_pt = _ocr_box_center(grp_item.box, BATTLE_PRESET_GROUP_ROI[0])
+                    grp_pt = _ocr_box_center(grp_item.box, layout.group_roi[0])
                     logger.debug(
                         "当前分组未找到「%s」，切换分组「%s」继续查找",
                         team_name,
@@ -398,10 +540,10 @@ def apply_battle_preset(
                     sleep_fn(0.30)
                     team_hit, grp_seen = _search_scrollable_roi(
                         bot,
-                        roi=BATTLE_PRESET_TEAM_ROI,
+                        roi=layout.team_roi,
                         target_text=team_name,
-                        swipe_down_start=BATTLE_PRESET_TEAM_SWIPE_START,
-                        swipe_down_end=BATTLE_PRESET_TEAM_SWIPE_END,
+                        swipe_down_start=layout.team_swipe_start,
+                        swipe_down_end=layout.team_swipe_end,
                         max_scrolls=max_team_scrolls,
                         swipe_duration=0.38,
                         list_label="阵容",
@@ -434,15 +576,68 @@ def apply_battle_preset(
         result.matched_team = matched_team
         logger.info("选中预设阵容「%s」@ (%d, %d)", matched_team, team_pt.x, team_pt.y)
         bot.controller.click(team_pt, Size(44, 240))
-        sleep_fn(0.25)
+        sleep_fn(0.28)
+
+        # 选中后先检查是否直接弹出御魂不一致确认弹窗（如探索场景直接选中即生效的情况）
+        after_select = bot.capturer.capture()
+        direct_confirm_pt = inspect_battle_preset_confirm(after_select)
+        if direct_confirm_pt is not None:
+            _confirm_soul_equip_dialog(
+                bot,
+                direct_confirm_pt,
+                action_retries=retries,
+                sleep_fn=sleep_fn,
+            )
+            _dismiss_popup_if_open(
+                bot, scene=scene, target_group=group_name, sleep_fn=sleep_fn
+            )
+            result.applied = True
+            result.souls_equipped = True
+            result.status = BattlePresetStatus.APPLIED_WITH_SOULS
+            logger.info("已切换阵容「%s」并自动装配对应御魂", matched_team)
+            return result
+
+        # 若当前场景无底部「出战」按钮且点击阵容后未出现「出战」按钮（如探索副本直接选中生效）
+        detected_deploy = inspect_battle_preset_deploy(after_select, scene)
+        if not layout.has_deploy_button and detected_deploy is None:
+            sleep_fn(0.20)
+            recheck = bot.capturer.capture()
+            confirm_pt = inspect_battle_preset_confirm(recheck)
+            if confirm_pt is not None:
+                _confirm_soul_equip_dialog(
+                    bot,
+                    confirm_pt,
+                    action_retries=retries,
+                    sleep_fn=sleep_fn,
+                )
+                _dismiss_popup_if_open(
+                    bot, scene=scene, target_group=group_name, sleep_fn=sleep_fn
+                )
+                result.applied = True
+                result.souls_equipped = True
+                result.status = BattlePresetStatus.APPLIED_WITH_SOULS
+                logger.info("已切换阵容「%s」并自动装配对应御魂", matched_team)
+                return result
+
+            detected_deploy = inspect_battle_preset_deploy(recheck, scene)
+            if detected_deploy is None:
+                _dismiss_popup_if_open(
+                    bot, scene=scene, target_group=group_name, sleep_fn=sleep_fn
+                )
+                result.applied = True
+                result.souls_equipped = False
+                result.status = BattlePresetStatus.APPLIED
+                logger.info("已切换阵容「%s」（直接选中生效，无出战按钮）", matched_team)
+                return result
 
         # 3. 点击「出战」，并处理可能出现的御魂不一致确认弹窗
         for attempt in range(retries):
-            cur_frame = bot.capturer.capture()
+            cur_frame = after_select if attempt == 0 else bot.capturer.capture()
             btn_pt = (
-                inspect_battle_preset_deploy(cur_frame)
+                (detected_deploy if attempt == 0 else None)
+                or inspect_battle_preset_deploy(cur_frame, scene)
                 or deploy_pt
-                or DEFAULT_DEPLOY_BUTTON_CENTER
+                or layout.default_deploy_center
             )
             logger.info(
                 "点击「出战」应用预设阵容「%s」@ (%d, %d) (%d/%d)",
@@ -475,7 +670,9 @@ def apply_battle_preset(
                     )
                     return result
 
-                still_open = inspect_battle_preset_deploy(after) is not None
+                still_open = is_battle_preset_popup_open(
+                    after, scene, target_group=group_name
+                )
                 if not still_open:
                     # 弹窗关闭后短暂复检一次，防止御魂不一致弹窗刚切出动画
                     sleep_fn(0.20)
@@ -508,9 +705,14 @@ def apply_battle_preset(
                 sleep_fn(0.18)
 
         # 兜底：若已点过多次仍未检测到弹窗关闭，尝试收起弹窗并标记已应用
+        _dismiss_popup_if_open(
+            bot, scene=scene, target_group=group_name, sleep_fn=sleep_fn
+        )
         result.applied = True
         result.status = BattlePresetStatus.APPLIED
         return result
     finally:
         if not result.applied:
-            _dismiss_popup_if_open(bot, sleep_fn=sleep_fn)
+            _dismiss_popup_if_open(
+                bot, scene=scene, target_group=group_name, sleep_fn=sleep_fn
+            )
