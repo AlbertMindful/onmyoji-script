@@ -925,5 +925,70 @@ def test_tui_oas_line_highlighter_and_smart_indent() -> None:
     assert "string" in ir_styles
 
 
+def test_stamina_rate_estimator_priors_and_deviation_correction() -> None:
+    import pytest
+    from onmyoji.tui.runner import (
+        CustomScriptConfig,
+        StaminaRateEstimator,
+        _detect_workload_overhead_flags,
+        format_stamina_eta,
+    )
+
+    # 1. 纯探索速率（无额外任务先验）
+    pure = StaminaRateEstimator()
+    pure.begin_segment("explore", 0.0)
+    # 实测 180s 消耗 30 体力 -> 6.0 s/体力
+    assert pure.estimate_sec_per_stamina(live_stamina_delta=30, now=180.0) == pytest.approx(6.0)
+    pure.end_segment(180.0, stamina_delta=30, tickets_gained=3)
+    assert pure.estimate_sec_per_stamina() == pytest.approx(6.0)
+
+    # 2. 探索 + 结界突破：开局即计入突破先验额外耗时 (1/9) * 20.0 ≈ 2.222 s/体力
+    mixed = StaminaRateEstimator(has_raid=True)
+    mixed.begin_segment("explore", 0.0)
+    mixed.end_segment(180.0, stamina_delta=30, tickets_gained=3)
+    expected_prior = 6.0 + (1.0 / 9.0) * 20.0
+    assert mixed.estimate_sec_per_stamina() == pytest.approx(expected_prior)
+
+    # 3. 突破实测偏差 <= 20%（如 18s/场 vs 先验 20s/场，偏差 10%）保持先验不变，避免抖动
+    mixed.begin_segment("raid", 200.0)
+    mixed.end_segment(290.0, raid_battles=5)  # 90 / 5 = 18.0s/场
+    assert mixed.est_raid_sec_per_ticket == pytest.approx(20.0)
+
+    # 4. 突破实测偏差 > 20%（如 36s/场，整体均摊后显著高于 20s）触发平滑修正
+    mixed.begin_segment("raid", 300.0)
+    mixed.end_segment(660.0, raid_battles=10)  # 累计 450s / 15场 = 30.0s/场 (偏差 50% > 20%)
+    # 0.5 * 20.0 + 0.5 * 30.0 = 25.0
+    assert mixed.est_raid_sec_per_ticket == pytest.approx(25.0)
+    assert mixed.estimate_sec_per_stamina() == pytest.approx(6.0 + (1.0 / 9.0) * 25.0)
+
+    # 5. 其他额外任务（业原火 / 切御魂）先验与实测大偏差修正
+    extra = StaminaRateEstimator(has_sougenbi=True, has_equip=True)
+    extra.begin_segment("explore", 0.0)
+    extra.end_segment(300.0, stamina_delta=50, tickets_gained=5)
+    prior_other = (
+        StaminaRateEstimator.DEFAULT_SOUGENBI_OVERHEAD_PER_STAMINA
+        + StaminaRateEstimator.DEFAULT_EQUIP_OVERHEAD_PER_STAMINA
+    )
+    assert extra.estimate_sec_per_stamina() == pytest.approx(6.0 + prior_other)
+    # 实测其他任务共耗时 100s / 50 体力 = 2.0 s/体力（偏差远超 20%）-> 平滑修正
+    extra.begin_segment("other", 300.0)
+    extra.end_segment(400.0)
+    assert extra.est_other_sec_per_stamina == pytest.approx(0.5 * prior_other + 0.5 * 2.0)
+
+    # 6. 队列/脚本源码任务特征自动识别
+    script_task = QueuedTask(
+        task_type=TaskType.CUSTOM_SCRIPT,
+        config=CustomScriptConfig(
+            name="daily",
+            code="equip '探索'\nexplore hard -> 30m\nwhenever tickets full:\n    raid\n",
+        ),
+    )
+    assert _detect_workload_overhead_flags([script_task]) == (True, False, True)
+
+    # 7. format_stamina_eta 支持外部传入综合速率 sec_per_stamina
+    assert format_stamina_eta(0, 0.0, sec_per_stamina=9.0) == "1k:2.5h/1w:25.0h"
+
+
+
 
 

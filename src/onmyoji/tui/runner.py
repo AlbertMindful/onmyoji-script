@@ -124,11 +124,202 @@ def format_stamina_display(
     return f"{curr_str}(-{consumed})"
 
 
-def format_stamina_eta(stamina_consumed: int, elapsed_seconds: float) -> str:
-    """按当前速率预估消耗 1000 / 10000 体力所需小时数（单位 h，保留 1 位小数）。"""
-    if stamina_consumed <= 0 or elapsed_seconds <= 0:
-        return "—"
-    hours_per_stamina = (elapsed_seconds / 3600.0) / stamina_consumed
+class StaminaRateEstimator:
+    """综合耗体速率预估器：将探索/御魂的实际耗体速度与突破/业原火/切御魂等额外任务耗时统一建模。
+
+    采用“先验预估 + 大偏差自适应修正”策略：
+    - 启动初期即按脚本/队列包含的额外任务（如结界突破、业原火、切御魂）计入先验耗时；
+    - 只有当实测数据（如每张突破券实际耗时、每体力掉券率、其他任务占比）与当前预估偏差超过 20% 时才平滑修正。
+    """
+
+    DEFAULT_TICKETS_PER_STAMINA: float = 1.0 / 9.0  # 探索约每耗 9 体力掉 1 张突破券
+    DEFAULT_RAID_SEC_PER_TICKET: float = 20.0       # 单场结界突破（含加载/刷新/导航）约 20s
+    DEFAULT_SOUGENBI_OVERHEAD_PER_STAMINA: float = 0.35
+    DEFAULT_EQUIP_OVERHEAD_PER_STAMINA: float = 0.12
+    DEVIATION_THRESHOLD: float = 0.20
+
+    def __init__(
+        self,
+        *,
+        has_raid: bool = False,
+        has_sougenbi: bool = False,
+        has_equip: bool = False,
+    ) -> None:
+        self.has_raid: bool = has_raid
+        self.has_sougenbi: bool = has_sougenbi
+        self.has_equip: bool = has_equip
+
+        self.est_tickets_per_stamina: float = self.DEFAULT_TICKETS_PER_STAMINA
+        self.est_raid_sec_per_ticket: float = self.DEFAULT_RAID_SEC_PER_TICKET
+        self.est_other_sec_per_stamina: float = (
+            (self.DEFAULT_SOUGENBI_OVERHEAD_PER_STAMINA if has_sougenbi else 0.0)
+            + (self.DEFAULT_EQUIP_OVERHEAD_PER_STAMINA if has_equip else 0.0)
+        )
+
+        self.active_seconds: float = 0.0
+        self.active_stamina: int = 0
+        self.explore_stamina: int = 0
+        self.explore_tickets_gained: int = 0
+        self.raid_seconds: float = 0.0
+        self.raid_battles: int = 0
+        self.other_overhead_seconds: float = 0.0
+
+        self._seg_kind: Optional[str] = None
+        self._seg_start: Optional[float] = None
+
+    def configure_workload(
+        self,
+        *,
+        has_raid: bool = False,
+        has_sougenbi: bool = False,
+        has_equip: bool = False,
+    ) -> None:
+        if has_raid:
+            self.has_raid = True
+        if has_sougenbi and not self.has_sougenbi:
+            self.has_sougenbi = True
+            self.est_other_sec_per_stamina += self.DEFAULT_SOUGENBI_OVERHEAD_PER_STAMINA
+        if has_equip and not self.has_equip:
+            self.has_equip = True
+            self.est_other_sec_per_stamina += self.DEFAULT_EQUIP_OVERHEAD_PER_STAMINA
+
+    @staticmethod
+    def _maybe_correct(
+        current: float, observed: float, threshold: float = 0.20
+    ) -> float:
+        if observed <= 0:
+            return current
+        if current <= 0:
+            return observed
+        if abs(observed - current) / current > threshold:
+            return 0.5 * current + 0.5 * observed
+        return current
+
+    def begin_segment(
+        self,
+        kind: Literal["explore", "soul_stamina", "raid", "other"],
+        now: float,
+    ) -> None:
+        self._seg_kind = kind
+        self._seg_start = float(now)
+        if kind == "raid":
+            self.has_raid = True
+
+    def end_segment(
+        self,
+        now: float,
+        *,
+        stamina_delta: int = 0,
+        tickets_gained: int = 0,
+        raid_battles: int = 0,
+    ) -> None:
+        if self._seg_kind is None or self._seg_start is None:
+            return
+        dur = max(0.0, float(now) - self._seg_start)
+        kind = self._seg_kind
+        self._seg_kind = None
+        self._seg_start = None
+
+        if kind in ("explore", "soul_stamina"):
+            self.active_seconds += dur
+            self.active_stamina += max(0, int(stamina_delta))
+            if kind == "explore":
+                self.explore_stamina += max(0, int(stamina_delta))
+                self.explore_tickets_gained += max(0, int(tickets_gained))
+                if self.explore_stamina >= 30 and self.explore_tickets_gained >= 3:
+                    obs_tps = self.explore_tickets_gained / self.explore_stamina
+                    self.est_tickets_per_stamina = self._maybe_correct(
+                        self.est_tickets_per_stamina,
+                        obs_tps,
+                        self.DEVIATION_THRESHOLD,
+                    )
+        elif kind == "raid":
+            self.raid_seconds += dur
+            self.raid_battles += max(0, int(raid_battles))
+            if self.raid_battles >= 3 and self.raid_seconds > 0:
+                obs_spt = self.raid_seconds / self.raid_battles
+                self.est_raid_sec_per_ticket = self._maybe_correct(
+                    self.est_raid_sec_per_ticket,
+                    obs_spt,
+                    self.DEVIATION_THRESHOLD,
+                )
+        else:
+            self.other_overhead_seconds += dur
+            if self.active_stamina >= 30 and self.other_overhead_seconds > 0:
+                obs_other = self.other_overhead_seconds / self.active_stamina
+                self.est_other_sec_per_stamina = self._maybe_correct(
+                    self.est_other_sec_per_stamina,
+                    obs_other,
+                    self.DEVIATION_THRESHOLD,
+                )
+
+    def estimate_sec_per_stamina(
+        self,
+        *,
+        live_stamina_delta: int = 0,
+        now: Optional[float] = None,
+    ) -> Optional[float]:
+        eff_active_stamina = self.active_stamina
+        eff_active_seconds = self.active_seconds
+        if (
+            self._seg_kind in ("explore", "soul_stamina")
+            and self._seg_start is not None
+            and now is not None
+        ):
+            eff_active_stamina += max(0, int(live_stamina_delta))
+            eff_active_seconds += max(0.0, float(now) - self._seg_start)
+
+        if eff_active_stamina <= 0 or eff_active_seconds <= 0:
+            return None
+
+        active_rate = eff_active_seconds / eff_active_stamina
+        raid_overhead = (
+            self.est_tickets_per_stamina * self.est_raid_sec_per_ticket
+            if self.has_raid
+            else 0.0
+        )
+        other_overhead = self.est_other_sec_per_stamina
+        return active_rate + raid_overhead + other_overhead
+
+
+def _detect_workload_overhead_flags(
+    tasks: list[QueuedTask],
+) -> tuple[bool, bool, bool]:
+    """扫描队列与自定义脚本源码，预判是否包含结界突破、业原火或切换御魂等额外耗时任务。"""
+    has_raid = False
+    has_sougenbi = False
+    has_equip = False
+    for t in tasks:
+        if t.task_type is TaskType.REALM_RAID:
+            has_raid = True
+        elif t.task_type is TaskType.EQUIP_SOULS:
+            has_equip = True
+        elif isinstance(t.config, SoulZoneConfig) and t.config.dungeon is SoulDungeon.SOUGENBI:
+            has_sougenbi = True
+        elif isinstance(t.config, CustomScriptConfig):
+            low = t.config.code.lower()
+            if "raid" in low or "realm_raid" in low:
+                has_raid = True
+            if "sougenbi" in low or "业原火" in t.config.code:
+                has_sougenbi = True
+            if "equip_souls" in low or "equip " in low:
+                has_equip = True
+    return has_raid, has_sougenbi, has_equip
+
+
+def format_stamina_eta(
+    stamina_consumed: int,
+    elapsed_seconds: float,
+    *,
+    sec_per_stamina: Optional[float] = None,
+) -> str:
+    """按综合速率（含突破/其他任务额外耗时预估与偏差修正）预估消耗 1000 / 10000 体力所需小时数。"""
+    if sec_per_stamina is not None and sec_per_stamina > 0:
+        hours_per_stamina = sec_per_stamina / 3600.0
+    else:
+        if stamina_consumed <= 0 or elapsed_seconds <= 0:
+            return "—"
+        hours_per_stamina = (elapsed_seconds / 3600.0) / stamina_consumed
     hours_1k = hours_per_stamina * 1000.0
     hours_1w = hours_per_stamina * 10000.0
     return f"1k:{hours_1k:.1f}h/1w:{hours_1w:.1f}h"
@@ -306,6 +497,7 @@ class RuntimeSnapshot:
     total_losses: int = 0
     current_stamina: Optional[int] = None
     stamina_consumed: int = 0
+    estimated_sec_per_stamina: Optional[float] = None
     realm_tickets: str = "—"
 
 
@@ -546,6 +738,12 @@ class QueueExecutor:
         base_wins = 0
         base_losses = 0
         base_stamina = 0
+        has_raid, has_sougenbi, has_equip = _detect_workload_overhead_flags(tasks)
+        rate_estimator = StaminaRateEstimator(
+            has_raid=has_raid,
+            has_sougenbi=has_sougenbi,
+            has_equip=has_equip,
+        )
         active_runner: Any = None
         last_scene: Scene = Scene.UNKNOWN
         last_screen: Any = None
@@ -554,9 +752,11 @@ class QueueExecutor:
 
         def _sync_live_stats() -> None:
             stats = getattr(active_runner, "stats", None)
+            live_stamina_delta = 0
             if isinstance(stats, ExplorationStats):
                 snapshot.total_battles = base_battles + stats.battles_completed
                 snapshot.stamina_consumed = base_stamina + stats.stamina_consumed
+                live_stamina_delta = stats.stamina_consumed
                 if stats.last_stamina is not None:
                     snapshot.current_stamina = stats.last_stamina
                 if stats.last_realm_tickets is not None:
@@ -575,8 +775,15 @@ class QueueExecutor:
                 snapshot.total_battles = base_battles + stats.battles_completed
                 snapshot.total_losses = base_losses + stats.battles_lost
                 snapshot.stamina_consumed = base_stamina + stats.stamina_consumed
+                live_stamina_delta = stats.stamina_consumed
                 if stats.last_stamina is not None:
                     snapshot.current_stamina = stats.last_stamina
+            est_sps = rate_estimator.estimate_sec_per_stamina(
+                live_stamina_delta=live_stamina_delta,
+                now=time.monotonic(),
+            )
+            if est_sps is not None:
+                snapshot.estimated_sec_per_stamina = est_sps
 
         def _on_live_scene(scene: Scene, screen: Any = None) -> None:
             nonlocal last_scene, last_screen
@@ -739,15 +946,26 @@ class QueueExecutor:
                         bot, effective_exp_cfg, sleep_fn=_live_sleep
                     )
                     active_runner = runner
+                    rate_estimator.begin_segment("explore", time.monotonic())
+                    estats_opt: Optional[ExplorationStats] = None
                     try:
                         estats: ExplorationStats = runner.run()
+                        estats_opt = estats
                     finally:
                         active_runner = None
+                        rate_estimator.end_segment(
+                            time.monotonic(),
+                            stamina_delta=estats_opt.stamina_consumed if estats_opt else 0,
+                            tickets_gained=estats_opt.realm_tickets_gained if estats_opt else 0,
+                        )
                     last_explore_stats = estats
                     base_battles += estats.battles_completed
                     base_stamina += estats.stamina_consumed
                     snapshot.total_battles = base_battles
                     snapshot.stamina_consumed = base_stamina
+                    est_sps = rate_estimator.estimate_sec_per_stamina()
+                    if est_sps is not None:
+                        snapshot.estimated_sec_per_stamina = est_sps
                     if estats.last_stamina is not None:
                         snapshot.current_stamina = estats.last_stamina
                     if estats.last_realm_tickets is not None:
@@ -792,10 +1010,17 @@ class QueueExecutor:
                         bot, realm_cfg, sleep_fn=_live_sleep
                     )
                     active_runner = runner
+                    rate_estimator.begin_segment("raid", time.monotonic())
+                    rstats_opt: Optional[RealmRaidStats] = None
                     try:
                         rstats_local: RealmRaidStats = runner.run()
+                        rstats_opt = rstats_local
                     finally:
                         active_runner = None
+                        rate_estimator.end_segment(
+                            time.monotonic(),
+                            raid_battles=rstats_opt.battles_attempted if rstats_opt else 0,
+                        )
                     last_realm_stats = rstats_local
                     base_battles += rstats_local.battles_attempted
                     base_wins += rstats_local.battles_won
@@ -803,6 +1028,9 @@ class QueueExecutor:
                     snapshot.total_battles = base_battles
                     snapshot.total_wins = base_wins
                     snapshot.total_losses = base_losses
+                    est_sps = rate_estimator.estimate_sec_per_stamina()
+                    if est_sps is not None:
+                        snapshot.estimated_sec_per_stamina = est_sps
                     if rstats_local.last_tickets is not None:
                         snapshot.realm_tickets = (
                             f"{rstats_local.last_tickets[0]}/"
@@ -834,15 +1062,18 @@ class QueueExecutor:
                         if is_custom_script
                         else f"装备御魂：{task.config_summary()}"
                     )
+                    snapshot.last_stop_reason = "—"
                     self._emit_snapshot(snapshot)
                     runner = self._equip_souls_factory(
                         bot, equip_cfg, sleep_fn=_live_sleep
                     )
                     active_runner = runner
+                    rate_estimator.begin_segment("other", time.monotonic())
                     try:
                         estats_local: EquipSoulsStats = runner.run()
                     finally:
                         active_runner = None
+                        rate_estimator.end_segment(time.monotonic())
                     last_equip_stats = estats_local
                     snapshot.current_scene = format_scene_name(
                         estats_local.stopped_scene
@@ -875,15 +1106,26 @@ class QueueExecutor:
                         if is_custom_script
                         else f"御魂中：{task.config_summary()}"
                     )
+                    snapshot.last_stop_reason = "—"
                     self._emit_snapshot(snapshot)
                     runner = self._soul_zone_factory(
                         bot, soul_cfg, sleep_fn=_live_sleep
                     )
                     active_runner = runner
+                    seg_kind: Literal["soul_stamina", "other"] = (
+                        "other" if soul_cfg.dungeon is SoulDungeon.SOUGENBI else "soul_stamina"
+                    )
+                    rate_estimator.begin_segment(seg_kind, time.monotonic())
+                    sstats_opt: Optional[SoulZoneStats] = None
                     try:
                         sstats_local: SoulZoneStats = runner.run()
+                        sstats_opt = sstats_local
                     finally:
                         active_runner = None
+                        rate_estimator.end_segment(
+                            time.monotonic(),
+                            stamina_delta=sstats_opt.stamina_consumed if sstats_opt else 0,
+                        )
                     last_soul_stats = sstats_local
                     base_battles += sstats_local.battles_completed
                     base_losses += sstats_local.battles_lost
@@ -891,6 +1133,9 @@ class QueueExecutor:
                     snapshot.total_battles = base_battles
                     snapshot.total_losses = base_losses
                     snapshot.stamina_consumed = base_stamina
+                    est_sps = rate_estimator.estimate_sec_per_stamina()
+                    if est_sps is not None:
+                        snapshot.estimated_sec_per_stamina = est_sps
                     if sstats_local.last_stamina is not None:
                         snapshot.current_stamina = sstats_local.last_stamina
                     snapshot.current_scene = format_scene_name(

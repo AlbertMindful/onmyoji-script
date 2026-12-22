@@ -3933,7 +3933,7 @@ class OnmyojiTUI(App[None]):
                 f"耗时:{_format_duration(self._snapshot.started_at, self._snapshot.finished_at)}"
             )
             self.query_one("#metric-eta", Static).update(
-                f"耗体:{format_stamina_eta(self._snapshot.stamina_consumed, elapsed)}"
+                f"耗体:{format_stamina_eta(self._snapshot.stamina_consumed, elapsed, sec_per_stamina=self._snapshot.estimated_sec_per_stamina)}"
             )
 
     def _refresh_status_card(self) -> None:
@@ -3981,7 +3981,7 @@ class OnmyojiTUI(App[None]):
         )
         elapsed = _elapsed_seconds(snap.started_at, snap.finished_at)
         self.query_one("#metric-eta", Static).update(
-            f"耗体:{format_stamina_eta(snap.stamina_consumed, elapsed)}"
+            f"耗体:{format_stamina_eta(snap.stamina_consumed, elapsed, sec_per_stamina=snap.estimated_sec_per_stamina)}"
         )
 
 
