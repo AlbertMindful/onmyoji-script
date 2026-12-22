@@ -463,3 +463,117 @@ def test_equip_souls_reverse_scrolls_to_find_top_item() -> None:
     assert stats.matched_team == "顶部魂土"
     assert any(s.y > e.y for s, e, _ in bot.swipes)
     assert any(s.y < e.y for s, e, _ in bot.swipes)
+
+
+def test_real_confirm_dialog_captures_locate_confirm_button() -> None:
+    paths = [
+        ROOT / "captures" / "snap_20261222_122840_096.png",
+        ROOT / "captures" / "snap_20261222_122845_762.png",
+    ]
+    if not all(p.exists() for p in paths):
+        pytest.skip("本地装备御魂确认弹窗实图截图不存在")
+
+    for path in paths:
+        img = cv2.imread(str(path))
+        pt = inspect_confirm_dialog(img)
+        assert pt is not None
+        assert 900 <= pt.x <= 990
+        assert 520 <= pt.y <= 575
+
+
+def test_equip_souls_retries_confirm_click_with_proper_size_until_dismissed() -> None:
+    bot = FakeEquipBot(initial_scene=Scene.SHIKIGAMI_PRESET)
+    recorded_areas: list[Size] = []
+
+    def _record_click_with_area(pt: Point, area: Size) -> Point:
+        bot.clicked_points.append(pt)
+        recorded_areas.append(area)
+        return pt
+
+    bot.controller.click.side_effect = _record_click_with_area
+    cfg = EquipSoulsConfig(
+        group_name="御魂",
+        team_name="魂土20s",
+        return_after_equip=False,
+        action_retries=3,
+    )
+    confirm_checks = {"n": 0}
+
+    def fake_ocr_roi(screen, roi):
+        if roi == GROUP_COLUMN_ROI:
+            return [_ocr_item("御魂", 60, 200, 120, 235)]
+        if roi == TEAM_LIST_ROI:
+            return [_ocr_item("魂土20s", 80, 30, 180, 60)]
+        if roi == CONFIRM_DIALOG_ROI:
+            confirm_checks["n"] += 1
+            # 第 1 次检测到弹窗，第 2 次（首次点确定后）仍在弹窗中，第 3 次（重试后）已关闭
+            if confirm_checks["n"] <= 2:
+                return [
+                    _ocr_item("即将更换式神食灵的预设御魂", 120, 120, 560, 150),
+                    _ocr_item("取消", 158, 268, 236, 308),
+                    _ocr_item("确定", 441, 267, 523, 309),
+                ]
+            return []
+        return []
+
+    with patch("onmyoji.tasks.equip_souls._ocr_roi", side_effect=fake_ocr_roi):
+        runner = EquipSoulsRunner(bot, cfg, sleep_fn=lambda _: None)
+        stats = runner.run()
+
+    assert stats.equipped is True
+    assert stats.stop_reason is EquipSoulsStopReason.EQUIPPED
+    # 验证分组点击与确定按钮点击均符合 Size(height, width) 且高 < 宽
+    assert recorded_areas[0] == Size(48, 140)
+    confirm_areas = [a for a in recorded_areas if a == Size(40, 130)]
+    assert len(confirm_areas) == 2
+
+
+def test_equip_souls_early_stops_when_team_missing_in_short_or_empty_group() -> None:
+    # 1) 分组仅有 1 个阵容，目标不存在时触底/触顶立即结束（最多各滑 1 次，不再盲滑 14 次）
+    bot = FakeEquipBot(initial_scene=Scene.SHIKIGAMI_RECORDS)
+    cfg = EquipSoulsConfig(
+        group_name="御魂",
+        team_name="魂土",
+        max_team_scrolls=6,
+        return_after_equip=True,
+    )
+
+    def fake_ocr_short(screen, roi):
+        if roi == GROUP_COLUMN_ROI:
+            return [_ocr_item("御魂", 60, 200, 120, 235)]
+        if roi == TEAM_LIST_ROI:
+            return [_ocr_item("魂土20s", 80, 30, 180, 60)]
+        return []
+
+    with patch("onmyoji.tasks.equip_souls._ocr_roi", side_effect=fake_ocr_short):
+        runner = EquipSoulsRunner(bot, cfg, sleep_fn=lambda _: None)
+        stats = runner.run()
+
+    assert stats.equipped is False
+    assert stats.stop_reason is EquipSoulsStopReason.TEAM_NOT_FOUND
+    assert stats.seen_labels == ("魂土20s",)
+    assert len(bot.swipes) == 2
+    assert stats.stopped_scene == Scene.SHIKIGAMI_RECORDS
+
+    # 2) 分组为空（无任何预设阵容）时 0 次滑动直接智能结束
+    bot_empty = FakeEquipBot(initial_scene=Scene.SHIKIGAMI_PRESET)
+
+    def fake_ocr_empty(screen, roi):
+        if roi == GROUP_COLUMN_ROI:
+            return [_ocr_item("御魂", 60, 200, 120, 235)]
+        if roi == TEAM_LIST_ROI:
+            return []
+        return []
+
+    with patch("onmyoji.tasks.equip_souls._ocr_roi", side_effect=fake_ocr_empty):
+        runner_empty = EquipSoulsRunner(
+            bot_empty,
+            EquipSoulsConfig(group_name="御魂", team_name="魂土", return_after_equip=False),
+            sleep_fn=lambda _: None,
+        )
+        stats_empty = runner_empty.run()
+
+    assert stats_empty.stop_reason is EquipSoulsStopReason.TEAM_NOT_FOUND
+    assert stats_empty.seen_labels == ()
+    assert len(bot_empty.swipes) == 0
+

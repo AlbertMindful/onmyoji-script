@@ -798,7 +798,17 @@ class QueueExecutor:
                         else "completed"
                     )
                     snapshot.last_stop_reason = format_stop_reason(raw_reason)
-                    task.result_summary = format_stop_reason(raw_reason)
+                    if estats_soul.stop_reason is EquipSoulsStopReason.GROUP_NOT_FOUND:
+                        task.result_summary = f"无此分组「{task.config.group_name}」"
+                    elif estats_soul.stop_reason is EquipSoulsStopReason.TEAM_NOT_FOUND:
+                        target_desc = (
+                            f"{task.config.group_name}/{task.config.team_name}"
+                            if task.config.group_name
+                            else task.config.team_name
+                        )
+                        task.result_summary = f"无此阵容「{target_desc}」"
+                    else:
+                        task.result_summary = format_stop_reason(raw_reason)
                 else:
                     assert isinstance(task.config, CustomScriptConfig)
                     snapshot.current_task_name = (

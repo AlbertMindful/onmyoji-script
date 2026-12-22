@@ -87,6 +87,7 @@ class EquipSoulsStats:
     stop_reason: Optional[EquipSoulsStopReason] = None
     matched_group: str = ""
     matched_team: str = ""
+    seen_labels: tuple[str, ...] = ()
 
 
 _PUNCT_CHARS = "·•.,，。:：;；!！?？-_—()（）[]【】'\""
@@ -119,25 +120,21 @@ def _ocr_roi(
     return ocr.recognize(clip) or []
 
 
-def find_text_in_roi(
-    screen: np.ndarray,
-    roi: tuple[Point, Point],
+def _match_text_in_ocr_results(
+    results: Sequence[OcrResult],
+    roi_offset: Point,
     target_text: str,
     *,
     allow_partial: bool = True,
 ) -> Optional[tuple[Point, str]]:
-    """在指定 ROI 中通过 OCR 查找目标文本，优先精确匹配，其次严格近邻包含匹配。"""
     norm_target = _normalize_label(target_text)
-    if not norm_target:
-        return None
-    results = _ocr_roi(screen, roi)
-    if not results:
+    if not norm_target or not results:
         return None
 
     # 1. 精确匹配（忽略大小写、空白与常见标点）
     for item in results:
         if _normalize_label(item.text) == norm_target:
-            return _ocr_box_center(item.box, roi[0]), item.text
+            return _ocr_box_center(item.box, roi_offset), item.text
 
     if not allow_partial:
         return None
@@ -154,12 +151,28 @@ def find_text_in_roi(
         if norm_target in norm_text or (
             len(norm_text) >= 2 and norm_text in norm_target
         ):
-            pt = _ocr_box_center(item.box, roi[0])
+            pt = _ocr_box_center(item.box, roi_offset)
             if best_match is None or diff < best_match[0]:
                 best_match = (diff, pt, item.text)
     if best_match is not None:
         return best_match[1], best_match[2]
     return None
+
+
+def find_text_in_roi(
+    screen: np.ndarray,
+    roi: tuple[Point, Point],
+    target_text: str,
+    *,
+    allow_partial: bool = True,
+) -> Optional[tuple[Point, str]]:
+    """在指定 ROI 中通过 OCR 查找目标文本，优先精确匹配，其次严格近邻包含匹配。"""
+    if not _normalize_label(target_text):
+        return None
+    results = _ocr_roi(screen, roi)
+    return _match_text_in_ocr_results(
+        results, roi[0], target_text, allow_partial=allow_partial
+    )
 
 
 def find_equip_button_for_row(
@@ -271,7 +284,16 @@ class EquipSoulsRunner:
             # 2. 若指定了分组，先切换到对应分组
             if group_name:
                 if not self._select_group(group_name):
-                    logger.warning("未找到预设分组「%s」", group_name)
+                    seen_desc = (
+                        "、".join(self.stats.seen_labels)
+                        if self.stats.seen_labels
+                        else "空"
+                    )
+                    logger.warning(
+                        "预设列表中不存在分组「%s」（当前可见分组: %s），已智能结束装备御魂任务",
+                        group_name,
+                        seen_desc,
+                    )
                     self.stats.stop_reason = EquipSoulsStopReason.GROUP_NOT_FOUND
                     return self.stats
 
@@ -300,7 +322,22 @@ class EquipSoulsRunner:
                     self.stats.matched_team or team_name,
                 )
             elif reason is EquipSoulsStopReason.TEAM_NOT_FOUND:
-                logger.warning("未在预设列表中找到阵容「%s」", team_name)
+                group_prefix = (
+                    f"分组「{self.stats.matched_group or group_name}」中"
+                    if (self.stats.matched_group or group_name)
+                    else "当前预设列表中"
+                )
+                seen_desc = (
+                    "、".join(self.stats.seen_labels)
+                    if self.stats.seen_labels
+                    else "空"
+                )
+                logger.warning(
+                    "%s不存在预设阵容「%s」（当前可见阵容: %s），已智能结束装备御魂任务",
+                    group_prefix,
+                    team_name,
+                    seen_desc,
+                )
         finally:
             # 4. 按需关闭预设弹窗并退出式神录返回原场景
             if self.config.return_after_equip:
@@ -426,35 +463,61 @@ class EquipSoulsRunner:
         max_scrolls: int,
         swipe_duration: float,
         list_label: str,
-    ) -> Optional[tuple[np.ndarray, Point, str]]:
-        """双向滑动检索预设列表：先在当前页与下方查找，未果则反向滑回上方查找。"""
+    ) -> tuple[Optional[tuple[np.ndarray, Point, str]], tuple[str, ...]]:
+        """双向滑动检索预设列表：检测列表触底/无变化时立即停止无效滑动，并记录已见条目。"""
         scroll_limit = max(0, int(max_scrolls))
+        seen_ordered: list[str] = []
+        seen_norm: set[str] = set()
 
-        # 1. 先检查当前页，再向下滑动
-        for scroll_idx in range(scroll_limit + 1):
-            screen = self.bot.capturer.capture()
-            found = find_text_in_roi(screen, roi, target_text)
+        def _scan_frame() -> tuple[np.ndarray, Optional[tuple[Point, str]], tuple[str, ...]]:
+            frame = self.bot.capturer.capture()
+            results = _ocr_roi(frame, roi)
+            sig_items: list[str] = []
+            for item in results:
+                raw = item.text.strip()
+                norm = _normalize_label(raw)
+                if norm:
+                    sig_items.append(norm)
+                    if norm not in seen_norm:
+                        seen_norm.add(norm)
+                        seen_ordered.append(raw)
+            found = _match_text_in_ocr_results(results, roi[0], target_text)
+            return frame, found, tuple(sig_items)
+
+        # 1. 先检查当前页
+        screen, found, prev_sig = _scan_frame()
+        if found is not None:
+            return (screen, found[0], found[1]), tuple(seen_ordered)
+        # 列表为空（该分组没有任何条目）时无需滑动，立即智能结束
+        if not prev_sig or scroll_limit <= 0:
+            return None, tuple(seen_ordered)
+
+        # 2. 向下滑动，若列表内容不再变化（已触底或不足一页）立即终止下滑
+        down_moved = False
+        for scroll_idx in range(scroll_limit):
+            logger.debug(
+                "当前可见%s未匹配「%s」，下滑%s (%d/%d)",
+                list_label,
+                target_text,
+                list_label,
+                scroll_idx + 1,
+                scroll_limit,
+            )
+            self.bot.controller.swipe(
+                swipe_down_start, swipe_down_end, duration=swipe_duration
+            )
+            self._sleep(0.35)
+            screen, found, cur_sig = _scan_frame()
             if found is not None:
-                return screen, found[0], found[1]
-            if scroll_idx < scroll_limit:
-                logger.debug(
-                    "当前可见%s未匹配「%s」，下滑%s (%d/%d)",
-                    list_label,
-                    target_text,
-                    list_label,
-                    scroll_idx + 1,
-                    scroll_limit,
-                )
-                self.bot.controller.swipe(
-                    swipe_down_start, swipe_down_end, duration=swipe_duration
-                )
-                self._sleep(0.35)
+                return (screen, found[0], found[1]), tuple(seen_ordered)
+            if cur_sig == prev_sig:
+                logger.debug("%s已触底（可见项无变化），停止下滑", list_label)
+                break
+            down_moved = True
+            prev_sig = cur_sig
 
-        if scroll_limit <= 0:
-            return None
-
-        # 2. 反向向上滑回顶部区域查找（防止预设面板停留在上次滚动位置）
-        up_steps = scroll_limit + 2
+        # 3. 反向向上滑回顶部区域查找（若已到顶/列表不足一页同样立即停止）
+        up_steps = scroll_limit + 2 if down_moved else min(scroll_limit, 2)
         for scroll_idx in range(up_steps):
             logger.debug(
                 "向下未找到「%s」，反向回滑%s (%d/%d)",
@@ -467,14 +530,17 @@ class EquipSoulsRunner:
                 swipe_down_end, swipe_down_start, duration=swipe_duration
             )
             self._sleep(0.35)
-            screen = self.bot.capturer.capture()
-            found = find_text_in_roi(screen, roi, target_text)
+            screen, found, cur_sig = _scan_frame()
             if found is not None:
-                return screen, found[0], found[1]
-        return None
+                return (screen, found[0], found[1]), tuple(seen_ordered)
+            if cur_sig == prev_sig:
+                logger.debug("%s已到顶（可见项无变化），停止回滑", list_label)
+                break
+            prev_sig = cur_sig
+        return None, tuple(seen_ordered)
 
     def _select_group(self, group_name: str) -> bool:
-        hit = self._search_scrollable_list(
+        hit, seen = self._search_scrollable_list(
             roi=GROUP_COLUMN_ROI,
             target_text=group_name,
             swipe_down_start=GROUP_SWIPE_START,
@@ -483,17 +549,19 @@ class EquipSoulsRunner:
             swipe_duration=0.35,
             list_label="分组",
         )
+        self.stats.seen_labels = seen
         if hit is None:
             return False
         _, pt, matched_text = hit
         self.stats.matched_group = matched_text
         logger.info("点击预设分组「%s」@ (%d, %d)", matched_text, pt.x, pt.y)
-        self.bot.controller.click(pt, Size(140, 48))
+        # Size 参数顺序为 (height, width)
+        self.bot.controller.click(pt, Size(48, 140))
         self._sleep(0.35)
         return True
 
     def _equip_team(self, team_name: str) -> EquipSoulsStopReason:
-        hit = self._search_scrollable_list(
+        hit, seen = self._search_scrollable_list(
             roi=TEAM_LIST_ROI,
             target_text=team_name,
             swipe_down_start=TEAM_SWIPE_START,
@@ -502,6 +570,7 @@ class EquipSoulsRunner:
             swipe_duration=0.40,
             list_label="阵容",
         )
+        self.stats.seen_labels = seen
         if hit is None:
             return EquipSoulsStopReason.TEAM_NOT_FOUND
         screen, text_pt, matched_text = hit
@@ -515,6 +584,35 @@ class EquipSoulsRunner:
         )
         return self._click_equip_and_confirm(equip_pt)
 
+    def _confirm_equip_dialog(self, initial_pt: Point) -> bool:
+        """点击确认弹窗中的「确定」按钮并校验弹窗已关闭，防止动画吞点击或偏移漏点。"""
+        confirm_pt: Optional[Point] = initial_pt
+        retries = max(1, self.config.action_retries)
+        for attempt in range(retries):
+            assert confirm_pt is not None
+            logger.info(
+                "检测到预设御魂更换确认弹窗，点击「确定」@ (%d, %d) (%d/%d)",
+                confirm_pt.x,
+                confirm_pt.y,
+                attempt + 1,
+                retries,
+            )
+            # Size 参数顺序为 (height, width)，确定按钮高约 65px、宽约 215px
+            self.bot.controller.click(confirm_pt, Size(40, 130))
+            self._sleep(0.45)
+            after = self.bot.capturer.capture()
+            next_pt = inspect_confirm_dialog(after)
+            if next_pt is None:
+                return True
+            confirm_pt = next_pt
+            if attempt + 1 < retries:
+                logger.warning(
+                    "点击「确定」后确认弹窗仍存在，重试点击 (%d/%d)",
+                    attempt + 1,
+                    retries,
+                )
+        return False
+
     def _click_equip_and_confirm(self, equip_pt: Point) -> EquipSoulsStopReason:
         for attempt in range(max(1, self.config.action_retries)):
             self.bot.controller.click(equip_pt, Size(32, 32))
@@ -524,11 +622,7 @@ class EquipSoulsRunner:
                 screen = self.bot.capturer.capture()
                 confirm_pt = inspect_confirm_dialog(screen)
                 if confirm_pt is not None:
-                    logger.info(
-                        "检测到「即将为全队式神更换预设御魂」确认弹窗，点击「确定」"
-                    )
-                    self.bot.controller.click(confirm_pt, Size(130, 44))
-                    self._sleep(0.45)
+                    self._confirm_equip_dialog(confirm_pt)
                     return EquipSoulsStopReason.EQUIPPED
 
                 toast_reason = inspect_equip_toast(screen)
