@@ -244,9 +244,11 @@ def test_apply_battle_preset_missing_group_early_stops_and_dismisses() -> None:
 
 
 def test_apply_battle_preset_no_group_scans_visible_groups() -> None:
-    # EXPLORATION_STAGE: no bottom 「出战」 bar; scans visible groups, selects team directly, and dismisses popup
+    # EXPLORATION_STAGE: scans visible groups, clicks equip-souls icon on target row, handles ALREADY_EQUIPPED toast, dismisses popup
+    from onmyoji.tasks.equip_souls import EquipSoulsStopReason
+
     layout = BATTLE_PRESET_LAYOUTS[Scene.EXPLORATION_STAGE]
-    state = {"group": "默认", "closed": False}
+    state = {"group": "默认", "equipped_clicked": False, "closed": False}
 
     class _DynamicBot(_FakeBot):
         def _click(self, pt: Point, *args, **kwargs) -> None:
@@ -256,6 +258,8 @@ def test_apply_battle_preset_no_group_scans_visible_groups() -> None:
                 and pt.y > layout.group_roi[0].y + 100
             ):
                 state["group"] = "御魂"
+            elif pt.x == layout.equip_icon_x:
+                state["equipped_clicked"] = True
             elif pt == layout.dismiss_point:
                 state["closed"] = True
 
@@ -276,7 +280,17 @@ def test_apply_battle_preset_no_group_scans_visible_groups() -> None:
             return [_FakeOCRItem("其他队伍", _box(40, 80))]
         return []
 
-    with patch("onmyoji.tasks.battle_preset._ocr_roi", side_effect=fake_ocr):
+    with (
+        patch("onmyoji.tasks.battle_preset._ocr_roi", side_effect=fake_ocr),
+        patch(
+            "onmyoji.tasks.battle_preset.inspect_equip_toast",
+            side_effect=lambda _: (
+                EquipSoulsStopReason.ALREADY_EQUIPPED
+                if state["equipped_clicked"]
+                else None
+            ),
+        ),
+    ):
         res = apply_battle_preset(
             bot,
             Scene.EXPLORATION_STAGE,
@@ -286,14 +300,16 @@ def test_apply_battle_preset_no_group_scans_visible_groups() -> None:
         )
 
     assert res.applied is True
+    assert res.souls_equipped is False
     assert res.status is BattlePresetStatus.APPLIED
     assert res.matched_group == "御魂"
     assert res.matched_team == "困28狗粮"
+    assert state["equipped_clicked"] is True
     assert bot.clicks[-1] == layout.dismiss_point
 
 
-def test_apply_battle_preset_exploration_direct_confirm_dialog() -> None:
-    # EXPLORATION_STAGE: clicking team card directly pops up soul-mismatch confirm dialog
+def test_apply_battle_preset_exploration_equip_confirm_dialog() -> None:
+    # EXPLORATION_STAGE: clicks equip-souls icon at x=1051, confirms soul-equip dialog, and dismisses popup
     layout = BATTLE_PRESET_LAYOUTS[Scene.EXPLORATION_STAGE]
     state = {"phase": "closed"}
 
@@ -302,23 +318,25 @@ def test_apply_battle_preset_exploration_direct_confirm_dialog() -> None:
             super()._click(pt, *args, **kwargs)
             if pt == layout.entry_center:
                 state["phase"] = "open"
-            elif layout.team_roi[0].x <= pt.x <= layout.team_roi[1].x and state["phase"] == "open":
+            elif pt.x == layout.equip_icon_x and state["phase"] == "open":
                 state["phase"] = "confirm"
             elif state["phase"] == "confirm":
+                state["phase"] = "confirmed"
+            elif pt == layout.dismiss_point and state["phase"] == "confirmed":
                 state["phase"] = "done"
 
-    bot = _ExpConfirmBot([_dummy_screen(1)] * 12)
+    bot = _ExpConfirmBot([_dummy_screen(1)] * 16)
 
     def fake_ocr(screen: np.ndarray, roi: tuple[Point, Point]):
-        if state["phase"] == "open":
+        if state["phase"] in ("open", "confirmed"):
             if roi == layout.group_roi:
                 return [_FakeOCRItem("默认", _box(20, 40)), _FakeOCRItem("御魂", _box(20, 100))]
             if roi == layout.team_roi:
-                return [_FakeOCRItem("困28狗粮", _box(40, 80))]
+                return [_FakeOCRItem("探索", _box(40, 355))]
         elif state["phase"] == "confirm":
             if roi == BATTLE_PRESET_CONFIRM_ROI:
                 return [
-                    _FakeOCRItem("御魂不一致，是否自动装配御魂并出战？", _box(60, 60)),
+                    _FakeOCRItem("即将为全队式神更换预设御魂", _box(60, 60)),
                     _FakeOCRItem("取消", _box(120, 220)),
                     _FakeOCRItem("确定", _box(400, 220)),
                 ]
@@ -328,14 +346,16 @@ def test_apply_battle_preset_exploration_direct_confirm_dialog() -> None:
         res = apply_battle_preset(
             bot,
             Scene.EXPLORATION_STAGE,
-            "困28狗粮",
+            "探索",
             sleep_fn=lambda _: None,
         )
 
     assert res.applied is True
     assert res.souls_equipped is True
     assert res.status is BattlePresetStatus.APPLIED_WITH_SOULS
-    assert res.matched_team == "困28狗粮"
+    assert res.matched_team == "探索"
+    assert any(pt.x == layout.equip_icon_x for pt in bot.clicks)
+    assert bot.clicks[-1] == layout.dismiss_point
 
 
 # ---------------------------------------------------------------------------

@@ -18,10 +18,12 @@ import numpy as np
 from onmyoji.bot import Bot
 from onmyoji.logger import get_logger
 from onmyoji.tasks.equip_souls import (
+    EquipSoulsStopReason,
     _match_text_in_ocr_results,
     _normalize_label,
     _ocr_box_center,
     _ocr_roi,
+    inspect_equip_toast,
 )
 from onmyoji.types.scene import Scene
 from onmyoji.types.types import Point, Size
@@ -46,6 +48,7 @@ class BattlePresetLayout:
     team_swipe_end: Point
     dismiss_point: Point
     has_deploy_button: bool = True
+    equip_icon_x: Optional[int] = None
 
 
 # 各战斗场景实测弹窗布局（1600×900 基准坐标系）
@@ -65,6 +68,7 @@ BATTLE_PRESET_LAYOUTS: dict[Scene, BattlePresetLayout] = {
         team_swipe_end=Point(910, 250),
         dismiss_point=Point(300, 450),
         has_deploy_button=True,
+        equip_icon_x=1109,
     ),
     Scene.REALM_RAID: BattlePresetLayout(
         entry_center=Point(1538, 704),
@@ -80,13 +84,14 @@ BATTLE_PRESET_LAYOUTS: dict[Scene, BattlePresetLayout] = {
         team_swipe_end=Point(1160, 280),
         dismiss_point=Point(300, 450),
         has_deploy_button=True,
+        equip_icon_x=1390,
     ),
     Scene.EXPLORATION_STAGE: BattlePresetLayout(
         entry_center=Point(915, 830),
         entry_size=Size(54, 62),
         popup_roi=(Point(445, 280), Point(1110, 765)),
         group_roi=(Point(452, 285), Point(600, 752)),
-        team_roi=(Point(615, 285), Point(1030, 750)),
+        team_roi=(Point(615, 285), Point(940, 750)),
         deploy_roi=(Point(750, 680), Point(955, 760)),
         default_deploy_center=Point(851, 723),
         group_swipe_start=Point(525, 670),
@@ -95,6 +100,7 @@ BATTLE_PRESET_LAYOUTS: dict[Scene, BattlePresetLayout] = {
         team_swipe_end=Point(820, 350),
         dismiss_point=Point(250, 450),
         has_deploy_button=False,
+        equip_icon_x=1051,
     ),
 }
 
@@ -107,7 +113,7 @@ _DEFAULT_LAYOUT = BATTLE_PRESET_LAYOUTS[Scene.SOUL_ZONE_DETAIL]
 BATTLE_PRESET_GROUP_ROI: tuple[Point, Point] = _DEFAULT_LAYOUT.group_roi
 BATTLE_PRESET_TEAM_ROI: tuple[Point, Point] = _DEFAULT_LAYOUT.team_roi
 BATTLE_PRESET_DEPLOY_ROI: tuple[Point, Point] = _DEFAULT_LAYOUT.deploy_roi
-BATTLE_PRESET_CONFIRM_ROI: tuple[Point, Point] = (Point(490, 290), Point(1110, 600))
+BATTLE_PRESET_CONFIRM_ROI: tuple[Point, Point] = (Point(460, 260), Point(1140, 660))
 
 # 按钮中心兜底坐标
 DEFAULT_DEPLOY_BUTTON_CENTER = _DEFAULT_LAYOUT.default_deploy_center
@@ -235,7 +241,7 @@ def is_battle_preset_popup_open(
 
 
 def inspect_battle_preset_confirm(screen: np.ndarray) -> Optional[Point]:
-    """检测「御魂不一致，是否自动装配御魂并出战？」确认弹窗，存在时返回「确定」按钮中心。"""
+    """检测御魂不一致出战确认框或一键更换预设御魂确认框，存在时返回「确定」按钮中心。"""
     results = _ocr_roi(screen, BATTLE_PRESET_CONFIRM_ROI)
     if not results:
         return None
@@ -244,6 +250,8 @@ def inspect_battle_preset_confirm(screen: np.ndarray) -> Optional[Point]:
         "不一致" in full_text
         or "自动装配" in full_text
         or "装配御魂" in full_text
+        or "预设御魂" in full_text
+        or "更换" in full_text
         or "队伍预设" in full_text
         or ("取消" in full_text and "确定" in full_text)
     )
@@ -574,61 +582,109 @@ def apply_battle_preset(
 
         _, team_pt, matched_team = team_hit
         result.matched_team = matched_team
-        logger.info("选中预设阵容「%s」@ (%d, %d)", matched_team, team_pt.x, team_pt.y)
-        bot.controller.click(team_pt, Size(44, 240))
-        sleep_fn(0.28)
 
-        # 选中后先检查是否直接弹出御魂不一致确认弹窗（如探索场景直接选中即生效的情况）
-        after_select = bot.capturer.capture()
-        direct_confirm_pt = inspect_battle_preset_confirm(after_select)
-        if direct_confirm_pt is not None:
-            _confirm_soul_equip_dialog(
-                bot,
-                direct_confirm_pt,
-                action_retries=retries,
-                sleep_fn=sleep_fn,
-            )
+        # 探索副本等无底部「出战」栏的场景：直接在卡片右侧点击「一键装备御魂」图标切换御魂
+        if not layout.has_deploy_button and layout.equip_icon_x is not None:
+            equip_pt = Point(layout.equip_icon_x, int(team_pt.y))
+            for attempt in range(retries):
+                logger.info(
+                    "在 %s 点击预设「%s」一键切换御魂图标 @ (%d, %d) (%d/%d)",
+                    scene.name,
+                    matched_team,
+                    equip_pt.x,
+                    equip_pt.y,
+                    attempt + 1,
+                    retries,
+                )
+                bot.controller.click(equip_pt, Size(26, 26))
+                sleep_fn(0.25)
+
+                deadline = time_fn() + max(0.5, confirm_popup_timeout)
+                while True:
+                    after = bot.capturer.capture()
+                    confirm_pt = inspect_battle_preset_confirm(after)
+                    if confirm_pt is not None:
+                        _confirm_soul_equip_dialog(
+                            bot,
+                            confirm_pt,
+                            action_retries=retries,
+                            sleep_fn=sleep_fn,
+                        )
+                        _dismiss_popup_if_open(
+                            bot,
+                            scene=scene,
+                            target_group=group_name,
+                            sleep_fn=sleep_fn,
+                        )
+                        result.applied = True
+                        result.souls_equipped = True
+                        result.status = BattlePresetStatus.APPLIED_WITH_SOULS
+                        logger.info(
+                            "已为预设阵容「%s」切换对应御魂",
+                            matched_team,
+                        )
+                        return result
+
+                    toast = inspect_equip_toast(after)
+                    if toast is EquipSoulsStopReason.ALREADY_EQUIPPED:
+                        _dismiss_popup_if_open(
+                            bot,
+                            scene=scene,
+                            target_group=group_name,
+                            sleep_fn=sleep_fn,
+                        )
+                        result.applied = True
+                        result.souls_equipped = False
+                        result.status = BattlePresetStatus.APPLIED
+                        logger.info(
+                            "预设阵容「%s」正在使用预设御魂，无需重复切换",
+                            matched_team,
+                        )
+                        return result
+                    if toast is EquipSoulsStopReason.EQUIPPED:
+                        _dismiss_popup_if_open(
+                            bot,
+                            scene=scene,
+                            target_group=group_name,
+                            sleep_fn=sleep_fn,
+                        )
+                        result.applied = True
+                        result.souls_equipped = True
+                        result.status = BattlePresetStatus.APPLIED_WITH_SOULS
+                        logger.info("预设阵容「%s」御魂切换成功", matched_team)
+                        return result
+                    if toast is EquipSoulsStopReason.PRESET_INCOMPLETE:
+                        _dismiss_popup_if_open(
+                            bot,
+                            scene=scene,
+                            target_group=group_name,
+                            sleep_fn=sleep_fn,
+                        )
+                        logger.warning(
+                            "预设阵容「%s」未完成全队预设，无法一键切换御魂",
+                            matched_team,
+                        )
+                        result.applied = False
+                        result.status = BattlePresetStatus.APPLIED
+                        return result
+
+                    if time_fn() >= deadline:
+                        break
+                    sleep_fn(0.18)
+
             _dismiss_popup_if_open(
                 bot, scene=scene, target_group=group_name, sleep_fn=sleep_fn
             )
             result.applied = True
-            result.souls_equipped = True
-            result.status = BattlePresetStatus.APPLIED_WITH_SOULS
-            logger.info("已切换阵容「%s」并自动装配对应御魂", matched_team)
+            result.status = BattlePresetStatus.APPLIED
+            logger.info("已完成预设「%s」御魂切换点击（未检测到确认弹窗）", matched_team)
             return result
 
-        # 若当前场景无底部「出战」按钮且点击阵容后未出现「出战」按钮（如探索副本直接选中生效）
+        logger.info("选中预设阵容「%s」@ (%d, %d)", matched_team, team_pt.x, team_pt.y)
+        bot.controller.click(team_pt, Size(44, 240))
+        sleep_fn(0.28)
+        after_select = bot.capturer.capture()
         detected_deploy = inspect_battle_preset_deploy(after_select, scene)
-        if not layout.has_deploy_button and detected_deploy is None:
-            sleep_fn(0.20)
-            recheck = bot.capturer.capture()
-            confirm_pt = inspect_battle_preset_confirm(recheck)
-            if confirm_pt is not None:
-                _confirm_soul_equip_dialog(
-                    bot,
-                    confirm_pt,
-                    action_retries=retries,
-                    sleep_fn=sleep_fn,
-                )
-                _dismiss_popup_if_open(
-                    bot, scene=scene, target_group=group_name, sleep_fn=sleep_fn
-                )
-                result.applied = True
-                result.souls_equipped = True
-                result.status = BattlePresetStatus.APPLIED_WITH_SOULS
-                logger.info("已切换阵容「%s」并自动装配对应御魂", matched_team)
-                return result
-
-            detected_deploy = inspect_battle_preset_deploy(recheck, scene)
-            if detected_deploy is None:
-                _dismiss_popup_if_open(
-                    bot, scene=scene, target_group=group_name, sleep_fn=sleep_fn
-                )
-                result.applied = True
-                result.souls_equipped = False
-                result.status = BattlePresetStatus.APPLIED
-                logger.info("已切换阵容「%s」（直接选中生效，无出战按钮）", matched_team)
-                return result
 
         # 3. 点击「出战」，并处理可能出现的御魂不一致确认弹窗
         for attempt in range(retries):
