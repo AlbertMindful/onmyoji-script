@@ -851,6 +851,7 @@ def test_adaptive_battle_timer_shortens_lengthens_and_clamps() -> None:
         first_alpha=0.55,
         min_duration=2.0,
         max_duration=20.0,
+        lock_after_samples=0,
     )
 
     # 1) 实际战斗比预期快（4s 结束），预期应明显缩短
@@ -858,14 +859,14 @@ def test_adaptive_battle_timer_shortens_lengthens_and_clamps() -> None:
     assert d1 < 8.0
     assert d1 == pytest.approx(5.8, rel=1e-3)
 
-    # 2) 未检测到「自动」但到点后 2~3 下就结算完，即使总耗时为 prev+2.5s 也必须缩短，避免只增不减
+    # 2) 未检测到「自动」但到点后 2~4 下就结算完，仍应继续缩短逼近真实战斗结束瞬间
     d2 = timer.record(total_duration=d1 + 2.5, combat_end_elapsed=None, settlement_taps=2)
     assert d2 < d1
-    d2b = timer.record(total_duration=d2 + 2.5, combat_end_elapsed=None, settlement_taps=3)
+    d2b = timer.record(total_duration=d2 + 2.5, combat_end_elapsed=None, settlement_taps=4)
     assert d2b < d2
 
-    # 2c) 4 次点击处于平衡点，不向上漂移
-    d2c = timer.record(total_duration=d2b + 2.8, combat_end_elapsed=None, settlement_taps=4)
+    # 2c) 5 次点击处于最快无空等平衡点，不向上漂移
+    d2c = timer.record(total_duration=d2b + 2.8, combat_end_elapsed=None, settlement_taps=5)
     assert d2c == pytest.approx(d2b, rel=1e-6)
 
     # 3) 实际战斗变慢（需要很多次结算点击且总耗时拉长），预期应动态加长
@@ -1032,6 +1033,101 @@ def test_observe_monsters_updates_latest_coords_and_exits_early_on_empty_frame()
     res = move_runner.observe_monsters(initial_screen=orig_capture())
     assert len(res) == 1
     assert res[0].battle_icon_center == Point(540, 405)
+
+
+def test_battle_timer_locks_sleeps_through_combat_and_persists_cache(tmp_path) -> None:
+    """校准稳定后自动锁定、战斗中段直睡零截屏，并支持跨会话缓存与连续异常自动解锁。"""
+    # 1. 校准 -> 自动锁定 -> 单次波动保持锁定 -> 连续两次大幅偏移才自动解锁
+    timer = AdaptiveBattleTimer(
+        initial_duration=8.0,
+        lock_after_samples=3,
+        drift_unlock_streak=2,
+    )
+    assert not timer.is_locked
+    timer.record(total_duration=9.5, combat_end_elapsed=7.0, settlement_taps=4)
+    timer.record(total_duration=9.4, combat_end_elapsed=7.0, settlement_taps=4)
+    locked_val = timer.record(total_duration=9.4, combat_end_elapsed=7.0, settlement_taps=4)
+    assert timer.is_locked is True
+
+    # 锁定后常规战斗保持恒定，不抖动
+    assert timer.record(total_duration=9.8, combat_end_elapsed=None, settlement_taps=3) == pytest.approx(locked_val)
+    # 单次卡顿（10 次点击）不打破锁定
+    assert timer.record(total_duration=14.0, combat_end_elapsed=None, settlement_taps=10) == pytest.approx(locked_val)
+    assert timer.is_locked is True
+    # 连续第 2 次大幅偏移 -> 自动解锁并开始重新校准
+    updated_after_unlock = timer.record(total_duration=14.0, combat_end_elapsed=None, settlement_taps=10)
+    assert timer.is_locked is False
+    assert updated_after_unlock > locked_val
+
+    # 2. 锁定态直睡零截屏 + 本地缓存跨会话复用
+    cache_file = tmp_path / "battle_timings.json"
+
+    class _Clock:
+        def __init__(self) -> None:
+            self.now = 0.0
+
+        def time(self) -> float:
+            return self.now
+
+        def sleep(self, sec: float) -> None:
+            self.now += max(0.0, sec)
+
+    stage_img = cv2.imread(str(AssetsPath.EXPLORATION_STAGE))
+    assert stage_img is not None
+    battle_frame = np.zeros_like(stage_img)
+
+    class _CountingCapturer:
+        def __init__(self, clock: _Clock, exit_after: float) -> None:
+            self.clock = clock
+            self.exit_after = exit_after
+            self.calls = 0
+
+        def capture(self) -> np.ndarray:
+            self.calls += 1
+            if self.clock.now >= self.exit_after:
+                return stage_img
+            return battle_frame
+
+    clock = _Clock()
+    capturer = _CountingCapturer(clock, exit_after=7.2)
+    controller = FakeController()
+    bot = Bot(capturer, controller)  # type: ignore[arg-type]
+    bot.get_current_text_on_scene_element = lambda *a, **kw: None  # type: ignore[method-assign]
+
+    cfg = _fast_config(
+        battle_enter_timeout=20.0,
+        expected_battle_duration=7.0,
+        battle_duration_locked=True,
+        ensure_team_locked=True,
+        poll_interval=0.1,
+        settle_delay_range=(0.1, 0.1),
+        timing_cache_path=cache_file,
+        preset_team="默认/探索",
+    )
+    runner = ExplorationRunner(bot, cfg, sleep_fn=clock.sleep, time_fn=clock.time)
+    assert runner._battle_timer.is_locked is True
+
+    end_scene = runner._handle_battle()
+    assert end_scene == Scene.EXPLORATION_STAGE
+    # 前 6.0s 直睡未截屏，总共只需极少量截屏即可完成结算退出
+    assert capturer.calls <= 18
+
+    # 验证缓存写入与新 Runner 直接以锁定态加载
+    from onmyoji.tasks.exploration import save_cached_battle_duration
+
+    save_cached_battle_duration(cache_file, "explore:困难:默认/探索", 7.15)
+    fresh_runner = ExplorationRunner(
+        bot,
+        _fast_config(
+            timing_cache_path=cache_file,
+            preset_team="默认/探索",
+        ),
+        sleep_fn=clock.sleep,
+        time_fn=clock.time,
+    )
+    assert fresh_runner._battle_timer.is_locked is True
+    assert fresh_runner.expected_battle_duration == pytest.approx(7.15)
+
 
 
 

@@ -22,6 +22,7 @@ from onmyoji.humanizer import HumanBehaviorGuard
 from onmyoji.logger import DEFAULT_DATE_FORMAT, DEFAULT_FORMAT, get_logger
 import numpy as np
 
+from onmyoji.tasks.exploration import DEFAULT_BATTLE_TIMING_CACHE
 from onmyoji.tasks import (
     EquipSoulsConfig,
     EquipSoulsRunner,
@@ -729,8 +730,13 @@ class QueueExecutor:
                     )
                     snapshot.last_stop_reason = "—"
                     self._emit_snapshot(snapshot)
+                    effective_exp_cfg = (
+                        replace(exp_cfg, timing_cache_path=DEFAULT_BATTLE_TIMING_CACHE)
+                        if exp_cfg.timing_cache_path is None
+                        else exp_cfg
+                    )
                     runner = self._explore_factory(
-                        bot, exp_cfg, sleep_fn=_live_sleep
+                        bot, effective_exp_cfg, sleep_fn=_live_sleep
                     )
                     active_runner = runner
                     try:

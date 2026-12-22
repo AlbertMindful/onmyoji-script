@@ -27,3 +27,4 @@ logs/
 captures/
 *.log
 *.tmp
+configs/battle_timings.json

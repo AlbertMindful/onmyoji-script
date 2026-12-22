@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import enum
+import json
+from pathlib import Path
 import random
 import re
 import time
@@ -139,9 +141,11 @@ class ExplorationConfig:
     ensure_team_locked: bool = True
     preset_team: str = ""
     expected_battle_duration: float = 8.0
+    battle_duration_locked: bool = False
     battle_duration_alpha: float = 0.35
     min_expected_battle_duration: float = 2.0
     max_expected_battle_duration: float = 45.0
+    timing_cache_path: Optional[Path] = None
     steps_per_sweep: int = 3
     max_empty_sweeps: int = 2
     poll_interval: float = 0.10
@@ -150,11 +154,63 @@ class ExplorationConfig:
     settle_delay_range: tuple[float, float] = (0.06, 0.12)
 
 
-class AdaptiveBattleTimer:
-    """探索战斗时长自适应修正器。
+DEFAULT_BATTLE_TIMING_CACHE = Path("configs") / "battle_timings.json"
 
-    先基于默认预期时长决定何时进入快速结算点击，再根据每场战斗的
-    实际耗时与结算点击次数，通过指数移动平均（EMA）动态加长或缩短预期时间。
+
+def load_cached_battle_duration(
+    cache_path: Path, profile_key: str
+) -> Optional[float]:
+    """从本地缓存读取已校准锁定的阵容战斗时长（不存在或损坏时静默返回 None）。"""
+    try:
+        if not cache_path.exists():
+            return None
+        raw = json.loads(cache_path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return None
+        val = raw.get(profile_key)
+        if isinstance(val, (int, float)) and val > 0:
+            return float(val)
+    except Exception:
+        return None
+    return None
+
+
+def save_cached_battle_duration(
+    cache_path: Path, profile_key: str, duration: float
+) -> None:
+    """原子写入已校准锁定的阵容战斗时长，跨会话复用免重复测量。"""
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        data: dict[str, float] = {}
+        if cache_path.exists():
+            try:
+                loaded = json.loads(cache_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    data = {
+                        str(k): float(v)
+                        for k, v in loaded.items()
+                        if isinstance(v, (int, float)) and v > 0
+                    }
+            except Exception:
+                data = {}
+        data[profile_key] = round(float(duration), 2)
+        tmp_path = cache_path.with_suffix(".json.tmp")
+        tmp_path.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        tmp_path.replace(cache_path)
+    except Exception:
+        pass
+
+
+class AdaptiveBattleTimer:
+    """探索战斗时长校准与锁定器。
+
+    同一阵容与御魂下阴阳师战斗耗时高度恒定：
+    1. 校准期：前若干场通过实际耗时与结算点击数双向收敛到真实战斗结束点；
+    2. 锁定期：收敛稳定后自动锁定预期时长，后续战斗直接跳过中段截屏/OCR 轮询，不再每场重测；
+    3. 异常自解锁：仅当连续多场出现大幅偏差（如手动换御魂或持续卡顿）时才自动解锁重校准。
     """
 
     def __init__(
@@ -165,17 +221,40 @@ class AdaptiveBattleTimer:
         first_alpha: float = 0.55,
         min_duration: float = 2.0,
         max_duration: float = 45.0,
+        locked: bool = False,
+        lock_after_samples: int = 3,
+        drift_unlock_streak: int = 2,
     ) -> None:
         self.min_duration = max(0.5, float(min_duration))
         self.max_duration = max(self.min_duration, float(max_duration))
         self.alpha = min(1.0, max(0.05, float(alpha)))
         self.first_alpha = min(1.0, max(self.alpha, float(first_alpha)))
         self.expected_duration = self._clamp(float(initial_duration))
+        self.locked: bool = bool(locked)
+        self.lock_after_samples: int = max(0, int(lock_after_samples))
+        self.drift_unlock_streak: int = max(1, int(drift_unlock_streak))
+        self._drift_streak: int = 0
+        self._calibration_samples: int = 0
         self.sample_count: int = 0
         self.last_observed_duration: Optional[float] = None
 
+    @property
+    def is_locked(self) -> bool:
+        return self.locked
+
     def _clamp(self, value: float) -> float:
         return max(self.min_duration, min(self.max_duration, value))
+
+    def _is_severe_drift(
+        self,
+        *,
+        prev: float,
+        combat_end_elapsed: Optional[float],
+        settlement_taps: int,
+    ) -> bool:
+        if combat_end_elapsed is not None:
+            return abs(float(combat_end_elapsed) - prev) >= 2.0
+        return settlement_taps <= 2 or settlement_taps >= 9
 
     def record(
         self,
@@ -185,9 +264,28 @@ class AdaptiveBattleTimer:
         settlement_taps: int = 0,
         settlement_start_elapsed: Optional[float] = None,
     ) -> float:
-        """根据单场战斗观测结果更新预期战斗时长，返回修正后的预期值。"""
+        """根据单场战斗观测结果更新预期战斗时长；锁定后除非连续大幅偏差，否则保持恒定。"""
         prev = self.expected_duration
         total = max(0.0, float(total_duration))
+
+        if self.locked:
+            if self._is_severe_drift(
+                prev=prev,
+                combat_end_elapsed=combat_end_elapsed,
+                settlement_taps=settlement_taps,
+            ):
+                self._drift_streak += 1
+                if self._drift_streak < self.drift_unlock_streak:
+                    self.sample_count += 1
+                    return prev
+                # 连续多场大幅偏差（如换了阵容/御魂）-> 自动解锁并重新校准
+                self.locked = False
+                self._drift_streak = 0
+                self._calibration_samples = 0
+            else:
+                self._drift_streak = 0
+                self.sample_count += 1
+                return prev
 
         if combat_end_elapsed is not None:
             observed = max(self.min_duration, float(combat_end_elapsed))
@@ -195,23 +293,24 @@ class AdaptiveBattleTimer:
             # 尚未点击结算即已退出，说明预期明显偏长，主动缩短
             observed = max(self.min_duration, min(total, prev * 0.85))
         elif settlement_taps <= 2:
-            # 1~2 下即结算退出，说明进入结算时战斗早已结束，直接缩短
+            # 1~2 下即结算退出，说明进入结算时战斗早已结束，明显缩短
             observed = max(self.min_duration, min(total, prev * 0.82))
-        elif settlement_taps == 3:
-            # 3 下刚好清完胜利+达摩结算，略微偏保守，向更短试探避免只增不减
-            observed = max(self.min_duration, min(total, prev * 0.92))
-        elif settlement_taps == 4:
-            # 4 下处于理想平衡点（刚好踩在战斗结束瞬间），保持稳定不向上漂移
-            observed = max(self.min_duration, total - 2.4) if total < prev else prev
+        elif settlement_taps <= 4:
+            # 阴阳师正常结算（胜利+达摩+奖励+退场）本身需 ~4 下；<=4 下说明已落入结算期，小幅向更短试探以逼近真实出结算瞬间
+            factor = 0.90 if settlement_taps == 3 else 0.94
+            observed = max(self.min_duration, min(total, prev * factor))
+        elif settlement_taps == 5:
+            # 5 下（约 1 下提前迎击 + 4 下正常结算）为最快无空等平衡点，保持稳定不向上漂移
+            observed = max(self.min_duration, total - 2.8) if total < prev else prev
         else:
-            # >= 5 下说明过早切入结算连点，扣除正常结算耗时(~2.4s)并温和向上修正
+            # >= 6 下说明过早切入结算连点，扣除正常结算耗时(~2.8s)并温和向上修正
             base_start = (
                 float(settlement_start_elapsed)
                 if settlement_start_elapsed is not None
                 else prev
             )
-            extra_taps = settlement_taps - 4
-            estimated_combat = min(total - 2.4, base_start + extra_taps * 0.5)
+            extra_taps = settlement_taps - 5
+            estimated_combat = min(total - 2.8, base_start + extra_taps * 0.45)
             observed = max(self.min_duration, estimated_combat)
 
         weight = self.first_alpha if self.sample_count == 0 else self.alpha
@@ -219,6 +318,13 @@ class AdaptiveBattleTimer:
         self.expected_duration = updated
         self.last_observed_duration = observed
         self.sample_count += 1
+        self._calibration_samples += 1
+        if self.lock_after_samples > 0 and self._calibration_samples >= self.lock_after_samples and (
+            abs(updated - prev) <= 0.45
+            or self._calibration_samples >= self.lock_after_samples + 2
+        ):
+            self.locked = True
+            self._drift_streak = 0
         return updated
 
 
@@ -239,6 +345,7 @@ class ExplorationStats:
     stop_reason: Optional[StopReason] = None
     detail: str = ""
     final_expected_battle_duration: Optional[float] = None
+    battle_duration_locked: bool = False
 
 
 def parse_stamina(text: Optional[str]) -> Optional[int]:
@@ -527,11 +634,33 @@ class ExplorationRunner:
         self._reward_ticket_detector = reward_ticket_detector
         self._boss_detector = boss_detector
         self._chest_detector = chest_detector
+        self._timing_profile_key = (
+            f"explore:{self.config.difficulty}:{self.config.preset_team.strip() or 'default'}"
+        )
+        initial_dur = self.config.expected_battle_duration
+        initial_locked = bool(self.config.battle_duration_locked)
+        if (
+            not initial_locked
+            and self.config.timing_cache_path is not None
+            and abs(initial_dur - ExplorationConfig.expected_battle_duration) < 1e-6
+        ):
+            cached = load_cached_battle_duration(
+                self.config.timing_cache_path, self._timing_profile_key
+            )
+            if cached is not None:
+                initial_dur = cached
+                initial_locked = True
+                logger.info(
+                    "加载已校准的探索战斗时长: %.2fs（%s，已锁定免重复测量）",
+                    initial_dur,
+                    self._timing_profile_key,
+                )
         self._battle_timer = AdaptiveBattleTimer(
-            initial_duration=self.config.expected_battle_duration,
+            initial_duration=initial_dur,
             alpha=self.config.battle_duration_alpha,
             min_duration=self.config.min_expected_battle_duration,
             max_duration=self.config.max_expected_battle_duration,
+            locked=initial_locked,
         )
         self._stamina_drop_streak: int = 0
 
@@ -1121,6 +1250,7 @@ class ExplorationRunner:
         settlement_start_elapsed: Optional[float] = None,
         stats: Optional[ExplorationStats] = None,
     ) -> None:
+        was_locked = self._battle_timer.is_locked
         prev = self._battle_timer.expected_duration
         total = max(0.0, self._now() - start)
         updated = self._battle_timer.record(
@@ -1129,18 +1259,39 @@ class ExplorationRunner:
             settlement_taps=settlement_taps,
             settlement_start_elapsed=settlement_start_elapsed,
         )
+        now_locked = self._battle_timer.is_locked
         if stats is not None:
             stats.final_expected_battle_duration = updated
-        logger.info(
-            "探索战斗完成：总耗时 %.2fs（结算点击 %d 次），预期战斗时长 %.2fs -> %.2fs",
-            total,
-            settlement_taps,
-            prev,
-            updated,
-        )
+            stats.battle_duration_locked = now_locked
+        if now_locked and not was_locked:
+            if self.config.timing_cache_path is not None:
+                save_cached_battle_duration(
+                    self.config.timing_cache_path, self._timing_profile_key, updated
+                )
+            logger.info(
+                "探索战斗完成：总耗时 %.2fs（结算点击 %d 次），战斗时长已校准锁定 %.2fs（后续战斗免测量直睡）",
+                total,
+                settlement_taps,
+                updated,
+            )
+        elif was_locked and now_locked:
+            logger.info(
+                "探索战斗完成：总耗时 %.2fs（结算点击 %d 次，锁定预期 %.2fs）",
+                total,
+                settlement_taps,
+                updated,
+            )
+        else:
+            logger.info(
+                "探索战斗完成：总耗时 %.2fs（结算点击 %d 次），预期战斗时长 %.2fs -> %.2fs",
+                total,
+                settlement_taps,
+                prev,
+                updated,
+            )
 
     def _handle_battle(self, stats: Optional[ExplorationStats] = None) -> Scene:
-        """接管完整战斗周期：准备 -> 确认自动 -> 战斗等待 -> 快速自适应结算。"""
+        """接管完整战斗周期：已锁定时长时直睡跳过中段截屏/OCR，否则校准并自适应结算。"""
         start = self._now()
         battle_started = False
         auto_confirmed = False
@@ -1152,10 +1303,28 @@ class ExplorationRunner:
         settlement_taps = 0
         idle_ticks = 0
         min_idle = max(1, self.config.settlement_idle_ticks)
-        adaptive_threshold = min(
+        base_threshold = min(
             self.config.battle_enter_timeout,
             self._battle_timer.expected_duration,
         )
+        # 锁定态加入拟人化开点时刻抖动（[-0.35s, +0.45s]），避免每场战斗在同一毫秒开始点结算
+        if self._battle_timer.is_locked and self.config.settle_delay_range[1] > 0:
+            tap_jitter = self._rng.uniform(-0.35, 0.45)
+            adaptive_threshold = max(
+                0.5,
+                min(self.config.battle_enter_timeout, base_threshold + tap_jitter),
+            )
+            wake_margin = self._rng.uniform(0.85, 1.35)
+        else:
+            adaptive_threshold = base_threshold
+            wake_margin = 1.0
+
+        # 阵容战斗时长已校准锁定且已固定阵容：直接分片静默等待至临近结束，全程零截屏/零 OCR 开销
+        if self._battle_timer.is_locked and self.config.ensure_team_locked:
+            fast_wait = max(0.0, adaptive_threshold - wake_margin)
+            while fast_wait > 0.0 and (self._now() - start) < fast_wait:
+                rem = fast_wait - (self._now() - start)
+                self._sleep(min(0.4, rem))
 
         while self._now() - start < self.config.battle_timeout:
             scene, screen = self.bot.detect_current_scene()

@@ -168,6 +168,7 @@ class ScriptState:
     current_team: str = ""
     current_group: str = ""
     last_explore_battle_duration: Optional[float] = None
+    explore_battle_timings: dict[str, tuple[float, bool]] = field(default_factory=dict)
     started_at: Optional[float] = None
     _clock: Callable[[], float] = field(
         default=time.monotonic, repr=False, compare=False
@@ -436,6 +437,7 @@ class _ExploreTaskAPI:
         enter_timeout: float = 25.0,
         timeout: float = 25.0,
         expected_battle_duration: float = 8.0,
+        battle_duration_locked: bool = False,
         preset_team: str = "",
     ) -> ExplorationConfig:
         parsed_difficulty = _parse_difficulty(difficulty)
@@ -466,18 +468,23 @@ class _ExploreTaskAPI:
             enter_timeout=max(1.0, float(enter_timeout)),
             scene_wait_timeout=max(1.0, float(timeout)),
             expected_battle_duration=max(1.0, float(expected_battle_duration)),
+            battle_duration_locked=bool(battle_duration_locked),
             preset_team=str(preset_team or "").strip(),
         )
 
     def run(self, **kwargs: Any) -> TaskRunResult:
         opts = self._merge(kwargs)
-        # 若脚本内已继承学习到的探索战斗预期时长且本次未显式指定，则直接复用，避免每章重置回 8.0s
-        if (
-            "expected_battle_duration" not in opts
-            and self._state.last_explore_battle_duration is not None
-        ):
-            opts["expected_battle_duration"] = self._state.last_explore_battle_duration
         requested_team = str(opts.get("preset_team", "") or "").strip()
+        effective_team = requested_team or self._state.current_team or "default"
+        timing_key = f"{_parse_difficulty(opts.get('difficulty', 'hard'))}:{effective_team}"
+        # 按 (难度, 阵容) 复用已校准/锁定的战斗时长，同一阵容不再重复测量
+        if "expected_battle_duration" not in opts:
+            cached_timing = self._state.explore_battle_timings.get(timing_key)
+            if cached_timing is not None:
+                opts["expected_battle_duration"] = cached_timing[0]
+                opts["battle_duration_locked"] = cached_timing[1]
+            elif self._state.last_explore_battle_duration is not None and not requested_team:
+                opts["expected_battle_duration"] = self._state.last_explore_battle_duration
         skip_preset = bool(requested_team) and self._state.current_team == requested_team
         if skip_preset:
             opts["preset_team"] = ""
@@ -489,6 +496,10 @@ class _ExploreTaskAPI:
         self._state.last_stop_reason = reason
         if stats.final_expected_battle_duration is not None:
             self._state.last_explore_battle_duration = stats.final_expected_battle_duration
+            self._state.explore_battle_timings[timing_key] = (
+                stats.final_expected_battle_duration,
+                bool(stats.battle_duration_locked),
+            )
         if requested_team and not skip_preset and stats.stop_reason not in (
             StopReason.UNSUPPORTED_SCENE,
             StopReason.FAILED_TO_ENTER_CHAPTER,
