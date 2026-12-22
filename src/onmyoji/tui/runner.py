@@ -11,7 +11,12 @@ from typing import Any, Callable, Literal, Optional, Union
 import uuid
 
 from onmyoji.bot import Bot
-from onmyoji.dsl import ScriptInterpreter, ScriptState
+from onmyoji.dsl import (
+    ScriptInterpreter,
+    ScriptState,
+    config_to_dsl_call,
+    load_builtin_script,
+)
 from onmyoji.exceptions import TargetNotNavigatedError
 from onmyoji.humanizer import HumanBehaviorGuard
 from onmyoji.logger import DEFAULT_DATE_FORMAT, DEFAULT_FORMAT, get_logger
@@ -658,9 +663,40 @@ class QueueExecutor:
                     _navigate_with_control(bot, Scene.COURTYARD, self.controller)
                     scene = Scene.COURTYARD
 
-                if task.task_type is TaskType.EXPLORATION:
-                    assert isinstance(task.config, ExplorationConfig)
-                    if scene not in (
+                is_custom_script = isinstance(task.config, CustomScriptConfig)
+                if is_custom_script:
+                    assert isinstance(task.config, CustomScriptConfig)
+                    dsl_name = task.config.name
+                    dsl_code = task.config.code
+                    dsl_params: dict[str, Any] = {}
+                    snapshot.current_task_name = (
+                        f"[{idx + 1}/{len(tasks)}] {dsl_name}"
+                    )
+                    snapshot.progress_text = f"执行脚本：{dsl_name}"
+                else:
+                    dsl_name, dsl_params = config_to_dsl_call(task.config)
+                    dsl_code = load_builtin_script(dsl_name).code
+                    snapshot.progress_text = (
+                        f"{task.task_type.label}：{task.config_summary()}"
+                    )
+                self._emit_snapshot(snapshot)
+
+                last_explore_stats: Optional[ExplorationStats] = None
+                last_realm_stats: Optional[RealmRaidStats] = None
+                last_soul_stats: Optional[SoulZoneStats] = None
+                last_equip_stats: Optional[EquipSoulsStats] = None
+
+                def _script_run_explore(
+                    exp_cfg: ExplorationConfig,
+                ) -> ExplorationStats:
+                    nonlocal active_runner, base_battles, base_stamina, last_explore_stats
+                    cur_scene, _ = bot.detect_current_scene()
+                    if cur_scene == Scene.TITLE_SCREEN:
+                        _navigate_with_control(
+                            bot, Scene.COURTYARD, self.controller
+                        )
+                        cur_scene = Scene.COURTYARD
+                    if cur_scene not in (
                         Scene.EXPLORATION_MAP,
                         Scene.EXPLORATION_CHAPTER,
                         Scene.EXPLORATION_STAGE,
@@ -668,145 +704,229 @@ class QueueExecutor:
                         _navigate_with_control(
                             bot, Scene.EXPLORATION_MAP, self.controller
                         )
-                    snapshot.progress_text = f"探索中：{task.config_summary()}"
+                    snapshot.progress_text = (
+                        f"[{dsl_name}] 探索({exp_cfg.difficulty})"
+                        if is_custom_script
+                        else f"探索中：{task.config_summary()}"
+                    )
                     self._emit_snapshot(snapshot)
-
                     runner = self._explore_factory(
-                        bot,
-                        task.config,
-                        sleep_fn=_live_sleep,
+                        bot, exp_cfg, sleep_fn=_live_sleep
                     )
                     active_runner = runner
                     try:
-                        stats: ExplorationStats = runner.run()
+                        estats: ExplorationStats = runner.run()
                     finally:
                         active_runner = None
-
-                    base_battles += stats.battles_completed
-                    base_stamina += stats.stamina_consumed
+                    last_explore_stats = estats
+                    base_battles += estats.battles_completed
+                    base_stamina += estats.stamina_consumed
                     snapshot.total_battles = base_battles
                     snapshot.stamina_consumed = base_stamina
-                    if stats.last_stamina is not None:
-                        snapshot.current_stamina = stats.last_stamina
-                    if stats.last_realm_tickets is not None:
+                    if estats.last_stamina is not None:
+                        snapshot.current_stamina = estats.last_stamina
+                    if estats.last_realm_tickets is not None:
                         snapshot.realm_tickets = (
-                            f"{stats.last_realm_tickets[0]}/{stats.last_realm_tickets[1]}"
+                            f"{estats.last_realm_tickets[0]}/"
+                            f"{estats.last_realm_tickets[1]}"
                         )
-                    snapshot.current_scene = format_scene_name(stats.stopped_scene)
-                    raw_reason = (
-                        stats.stop_reason.value if stats.stop_reason else "completed"
-                    )
-                    snapshot.last_stop_reason = format_stop_reason(raw_reason)
-                    task.result_summary = (
-                        f"{stats.chapters_completed}轮/{stats.battles_completed}战/"
-                        f"体力-{stats.stamina_consumed}"
-                    )
-                elif task.task_type is TaskType.REALM_RAID:
-                    assert isinstance(task.config, RealmRaidConfig)
-                    if scene != Scene.REALM_RAID:
-                        _navigate_with_control(
-                            bot, Scene.REALM_RAID, self.controller
-                        )
-                    snapshot.progress_text = f"结界突破中：{task.config_summary()}"
-                    self._emit_snapshot(snapshot)
-
-                    runner = self._realm_factory(
-                        bot,
-                        task.config,
-                        sleep_fn=_live_sleep,
-                    )
-                    active_runner = runner
-                    try:
-                        rstats: RealmRaidStats = runner.run()
-                    finally:
-                        active_runner = None
-
-                    base_battles += rstats.battles_attempted
-                    base_wins += rstats.battles_won
-                    base_losses += rstats.battles_lost
-                    snapshot.total_battles = base_battles
-                    snapshot.total_wins = base_wins
-                    snapshot.total_losses = base_losses
-                    if rstats.last_tickets is not None:
-                        snapshot.realm_tickets = (
-                            f"{rstats.last_tickets[0]}/{rstats.last_tickets[1]}"
-                        )
-                    snapshot.current_scene = format_scene_name(rstats.stopped_scene)
-                    raw_reason = (
-                        rstats.stop_reason.value if rstats.stop_reason else "completed"
-                    )
-                    snapshot.last_stop_reason = format_stop_reason(raw_reason)
-                    task.result_summary = (
-                        f"胜{rstats.battles_won}/负{rstats.battles_lost}/"
-                        f"刷新{rstats.refreshes}"
-                    )
-                elif task.task_type is TaskType.SOUL_ZONE:
-                    assert isinstance(task.config, SoulZoneConfig)
-                    if scene not in (Scene.SOUL_ZONE, Scene.SOUL_ZONE_DETAIL):
-                        _navigate_with_control(
-                            bot, Scene.SOUL_ZONE, self.controller
-                        )
-                    snapshot.progress_text = f"御魂中：{task.config_summary()}"
-                    self._emit_snapshot(snapshot)
-
-                    runner = self._soul_zone_factory(
-                        bot,
-                        task.config,
-                        sleep_fn=_live_sleep,
-                    )
-                    active_runner = runner
-                    try:
-                        sstats: SoulZoneStats = runner.run()
-                    finally:
-                        active_runner = None
-
-                    base_battles += sstats.battles_completed
-                    base_losses += sstats.battles_lost
-                    base_stamina += sstats.stamina_consumed
-                    snapshot.total_battles = base_battles
-                    snapshot.total_losses = base_losses
-                    snapshot.stamina_consumed = base_stamina
-                    if sstats.last_stamina is not None:
-                        snapshot.current_stamina = sstats.last_stamina
-                    snapshot.current_scene = format_scene_name(sstats.stopped_scene)
-                    raw_reason = (
-                        sstats.stop_reason.value if sstats.stop_reason else "completed"
-                    )
-                    snapshot.last_stop_reason = format_stop_reason(raw_reason)
-                    if sstats.dungeon is SoulDungeon.SOUGENBI:
-                        task.result_summary = f"{sstats.battles_completed}战"
-                    else:
-                        task.result_summary = (
-                            f"{sstats.battles_completed}战/体力-{sstats.stamina_consumed}"
-                        )
-                elif task.task_type is TaskType.EQUIP_SOULS:
-                    assert isinstance(task.config, EquipSoulsConfig)
-                    snapshot.progress_text = f"装备御魂：{task.config_summary()}"
-                    self._emit_snapshot(snapshot)
-
-                    runner = self._equip_souls_factory(
-                        bot,
-                        task.config,
-                        sleep_fn=_live_sleep,
-                    )
-                    active_runner = runner
-                    try:
-                        estats_soul: EquipSoulsStats = runner.run()
-                    finally:
-                        active_runner = None
-
                     snapshot.current_scene = format_scene_name(
-                        estats_soul.stopped_scene
+                        estats.stopped_scene
                     )
                     raw_reason = (
-                        estats_soul.stop_reason.value
-                        if estats_soul.stop_reason
+                        estats.stop_reason.value
+                        if estats.stop_reason is not None
                         else "completed"
                     )
                     snapshot.last_stop_reason = format_stop_reason(raw_reason)
-                    if estats_soul.stop_reason is EquipSoulsStopReason.GROUP_NOT_FOUND:
+                    self._emit_snapshot(snapshot)
+                    return estats
+
+                def _script_run_realm(
+                    realm_cfg: RealmRaidConfig,
+                ) -> RealmRaidStats:
+                    nonlocal active_runner, base_battles, base_wins, base_losses, last_realm_stats
+                    cur_scene, _ = bot.detect_current_scene()
+                    if cur_scene == Scene.TITLE_SCREEN:
+                        _navigate_with_control(
+                            bot, Scene.COURTYARD, self.controller
+                        )
+                        cur_scene = Scene.COURTYARD
+                    if cur_scene != Scene.REALM_RAID:
+                        _navigate_with_control(
+                            bot, Scene.REALM_RAID, self.controller
+                        )
+                    snapshot.progress_text = (
+                        f"[{dsl_name}] 结界突破"
+                        if is_custom_script
+                        else f"结界突破中：{task.config_summary()}"
+                    )
+                    self._emit_snapshot(snapshot)
+                    runner = self._realm_factory(
+                        bot, realm_cfg, sleep_fn=_live_sleep
+                    )
+                    active_runner = runner
+                    try:
+                        rstats_local: RealmRaidStats = runner.run()
+                    finally:
+                        active_runner = None
+                    last_realm_stats = rstats_local
+                    base_battles += rstats_local.battles_attempted
+                    base_wins += rstats_local.battles_won
+                    base_losses += rstats_local.battles_lost
+                    snapshot.total_battles = base_battles
+                    snapshot.total_wins = base_wins
+                    snapshot.total_losses = base_losses
+                    if rstats_local.last_tickets is not None:
+                        snapshot.realm_tickets = (
+                            f"{rstats_local.last_tickets[0]}/"
+                            f"{rstats_local.last_tickets[1]}"
+                        )
+                    snapshot.current_scene = format_scene_name(
+                        rstats_local.stopped_scene
+                    )
+                    raw_reason = (
+                        rstats_local.stop_reason.value
+                        if rstats_local.stop_reason is not None
+                        else "completed"
+                    )
+                    snapshot.last_stop_reason = format_stop_reason(raw_reason)
+                    self._emit_snapshot(snapshot)
+                    return rstats_local
+
+                def _script_run_equip_souls(
+                    equip_cfg: EquipSoulsConfig,
+                ) -> EquipSoulsStats:
+                    nonlocal active_runner, last_equip_stats
+                    target_label = (
+                        f"{equip_cfg.group_name}/{equip_cfg.team_name}"
+                        if equip_cfg.group_name.strip()
+                        else equip_cfg.team_name
+                    )
+                    snapshot.progress_text = (
+                        f"[{dsl_name}] 装备御魂({target_label})"
+                        if is_custom_script
+                        else f"装备御魂：{task.config_summary()}"
+                    )
+                    self._emit_snapshot(snapshot)
+                    runner = self._equip_souls_factory(
+                        bot, equip_cfg, sleep_fn=_live_sleep
+                    )
+                    active_runner = runner
+                    try:
+                        estats_local: EquipSoulsStats = runner.run()
+                    finally:
+                        active_runner = None
+                    last_equip_stats = estats_local
+                    snapshot.current_scene = format_scene_name(
+                        estats_local.stopped_scene
+                    )
+                    raw_reason = (
+                        estats_local.stop_reason.value
+                        if estats_local.stop_reason is not None
+                        else "completed"
+                    )
+                    snapshot.last_stop_reason = format_stop_reason(raw_reason)
+                    self._emit_snapshot(snapshot)
+                    return estats_local
+
+                def _script_run_soul_zone(
+                    soul_cfg: SoulZoneConfig,
+                ) -> SoulZoneStats:
+                    nonlocal active_runner, base_battles, base_losses, base_stamina, last_soul_stats
+                    cur_scene, _ = bot.detect_current_scene()
+                    if cur_scene == Scene.TITLE_SCREEN:
+                        _navigate_with_control(
+                            bot, Scene.COURTYARD, self.controller
+                        )
+                        cur_scene = Scene.COURTYARD
+                    if cur_scene not in (Scene.SOUL_ZONE, Scene.SOUL_ZONE_DETAIL):
+                        _navigate_with_control(
+                            bot, Scene.SOUL_ZONE, self.controller
+                        )
+                    snapshot.progress_text = (
+                        f"[{dsl_name}] 御魂({soul_cfg.dungeon.label}·{soul_cfg.resolved_stage})"
+                        if is_custom_script
+                        else f"御魂中：{task.config_summary()}"
+                    )
+                    self._emit_snapshot(snapshot)
+                    runner = self._soul_zone_factory(
+                        bot, soul_cfg, sleep_fn=_live_sleep
+                    )
+                    active_runner = runner
+                    try:
+                        sstats_local: SoulZoneStats = runner.run()
+                    finally:
+                        active_runner = None
+                    last_soul_stats = sstats_local
+                    base_battles += sstats_local.battles_completed
+                    base_losses += sstats_local.battles_lost
+                    base_stamina += sstats_local.stamina_consumed
+                    snapshot.total_battles = base_battles
+                    snapshot.total_losses = base_losses
+                    snapshot.stamina_consumed = base_stamina
+                    if sstats_local.last_stamina is not None:
+                        snapshot.current_stamina = sstats_local.last_stamina
+                    snapshot.current_scene = format_scene_name(
+                        sstats_local.stopped_scene
+                    )
+                    raw_reason = (
+                        sstats_local.stop_reason.value
+                        if sstats_local.stop_reason is not None
+                        else "completed"
+                    )
+                    snapshot.last_stop_reason = format_stop_reason(raw_reason)
+                    self._emit_snapshot(snapshot)
+                    return sstats_local
+
+                def _script_return_courtyard() -> None:
+                    _navigate_with_control(
+                        bot, Scene.COURTYARD, self.controller
+                    )
+
+                interp = ScriptInterpreter(
+                    run_exploration=_script_run_explore,
+                    run_realm_raid=_script_run_realm,
+                    run_soul_zone=_script_run_soul_zone,
+                    run_equip_souls=_script_run_equip_souls,
+                    return_courtyard=_script_return_courtyard,
+                    sleep_fn=_live_sleep,
+                    checkpoint_fn=self.controller.checkpoint,
+                )
+                script_state: ScriptState = interp.execute(
+                    dsl_code, params=dsl_params
+                )
+
+                if task.task_type is TaskType.EXPLORATION and last_explore_stats is not None:
+                    task.result_summary = (
+                        f"{last_explore_stats.chapters_completed}轮/"
+                        f"{last_explore_stats.battles_completed}战/"
+                        f"体力-{last_explore_stats.stamina_consumed}"
+                    )
+                elif task.task_type is TaskType.REALM_RAID and last_realm_stats is not None:
+                    task.result_summary = (
+                        f"胜{last_realm_stats.battles_won}/"
+                        f"负{last_realm_stats.battles_lost}/"
+                        f"刷新{last_realm_stats.refreshes}"
+                    )
+                elif task.task_type is TaskType.SOUL_ZONE and last_soul_stats is not None:
+                    if last_soul_stats.dungeon is SoulDungeon.SOUGENBI:
+                        task.result_summary = f"{last_soul_stats.battles_completed}战"
+                    else:
+                        task.result_summary = (
+                            f"{last_soul_stats.battles_completed}战/"
+                            f"体力-{last_soul_stats.stamina_consumed}"
+                        )
+                elif task.task_type is TaskType.EQUIP_SOULS and last_equip_stats is not None:
+                    assert isinstance(task.config, EquipSoulsConfig)
+                    raw_reason = (
+                        last_equip_stats.stop_reason.value
+                        if last_equip_stats.stop_reason
+                        else "completed"
+                    )
+                    if last_equip_stats.stop_reason is EquipSoulsStopReason.GROUP_NOT_FOUND:
                         task.result_summary = f"无此分组「{task.config.group_name}」"
-                    elif estats_soul.stop_reason is EquipSoulsStopReason.TEAM_NOT_FOUND:
+                    elif last_equip_stats.stop_reason is EquipSoulsStopReason.TEAM_NOT_FOUND:
                         target_desc = (
                             f"{task.config.group_name}/{task.config.team_name}"
                             if task.config.group_name
@@ -816,199 +936,6 @@ class QueueExecutor:
                     else:
                         task.result_summary = format_stop_reason(raw_reason)
                 else:
-                    assert isinstance(task.config, CustomScriptConfig)
-                    snapshot.current_task_name = (
-                        f"[{idx + 1}/{len(tasks)}] {task.config.name}"
-                    )
-                    snapshot.progress_text = f"执行脚本：{task.config.name}"
-                    self._emit_snapshot(snapshot)
-
-                    def _script_run_explore(
-                        exp_cfg: ExplorationConfig,
-                    ) -> ExplorationStats:
-                        nonlocal active_runner, base_battles, base_stamina
-                        cur_scene, _ = bot.detect_current_scene()
-                        if cur_scene == Scene.TITLE_SCREEN:
-                            _navigate_with_control(
-                                bot, Scene.COURTYARD, self.controller
-                            )
-                            cur_scene = Scene.COURTYARD
-                        if cur_scene not in (
-                            Scene.EXPLORATION_MAP,
-                            Scene.EXPLORATION_CHAPTER,
-                            Scene.EXPLORATION_STAGE,
-                        ):
-                            _navigate_with_control(
-                                bot, Scene.EXPLORATION_MAP, self.controller
-                            )
-                        snapshot.progress_text = (
-                            f"[{task.config.name}] 探索({exp_cfg.difficulty})"
-                        )
-                        self._emit_snapshot(snapshot)
-                        runner = self._explore_factory(
-                            bot, exp_cfg, sleep_fn=_live_sleep
-                        )
-                        active_runner = runner
-                        try:
-                            estats: ExplorationStats = runner.run()
-                        finally:
-                            active_runner = None
-                        base_battles += estats.battles_completed
-                        base_stamina += estats.stamina_consumed
-                        snapshot.total_battles = base_battles
-                        snapshot.stamina_consumed = base_stamina
-                        if estats.last_stamina is not None:
-                            snapshot.current_stamina = estats.last_stamina
-                        if estats.last_realm_tickets is not None:
-                            snapshot.realm_tickets = (
-                                f"{estats.last_realm_tickets[0]}/"
-                                f"{estats.last_realm_tickets[1]}"
-                            )
-                        snapshot.current_scene = format_scene_name(
-                            estats.stopped_scene
-                        )
-                        if estats.stop_reason is not None:
-                            snapshot.last_stop_reason = format_stop_reason(
-                                estats.stop_reason.value
-                            )
-                        self._emit_snapshot(snapshot)
-                        return estats
-
-                    def _script_run_realm(
-                        realm_cfg: RealmRaidConfig,
-                    ) -> RealmRaidStats:
-                        nonlocal active_runner, base_battles, base_wins, base_losses
-                        cur_scene, _ = bot.detect_current_scene()
-                        if cur_scene == Scene.TITLE_SCREEN:
-                            _navigate_with_control(
-                                bot, Scene.COURTYARD, self.controller
-                            )
-                            cur_scene = Scene.COURTYARD
-                        if cur_scene != Scene.REALM_RAID:
-                            _navigate_with_control(
-                                bot, Scene.REALM_RAID, self.controller
-                            )
-                        snapshot.progress_text = f"[{task.config.name}] 结界突破"
-                        self._emit_snapshot(snapshot)
-                        runner = self._realm_factory(
-                            bot, realm_cfg, sleep_fn=_live_sleep
-                        )
-                        active_runner = runner
-                        try:
-                            rstats_local: RealmRaidStats = runner.run()
-                        finally:
-                            active_runner = None
-                        base_battles += rstats_local.battles_attempted
-                        base_wins += rstats_local.battles_won
-                        base_losses += rstats_local.battles_lost
-                        snapshot.total_battles = base_battles
-                        snapshot.total_wins = base_wins
-                        snapshot.total_losses = base_losses
-                        if rstats_local.last_tickets is not None:
-                            snapshot.realm_tickets = (
-                                f"{rstats_local.last_tickets[0]}/"
-                                f"{rstats_local.last_tickets[1]}"
-                            )
-                        snapshot.current_scene = format_scene_name(
-                            rstats_local.stopped_scene
-                        )
-                        if rstats_local.stop_reason is not None:
-                            snapshot.last_stop_reason = format_stop_reason(
-                                rstats_local.stop_reason.value
-                            )
-                        self._emit_snapshot(snapshot)
-                        return rstats_local
-
-                    def _script_run_equip_souls(
-                        equip_cfg: EquipSoulsConfig,
-                    ) -> EquipSoulsStats:
-                        nonlocal active_runner
-                        target_label = (
-                            f"{equip_cfg.group_name}/{equip_cfg.team_name}"
-                            if equip_cfg.group_name.strip()
-                            else equip_cfg.team_name
-                        )
-                        snapshot.progress_text = (
-                            f"[{task.config.name}] 装备御魂({target_label})"
-                        )
-                        self._emit_snapshot(snapshot)
-                        runner = self._equip_souls_factory(
-                            bot, equip_cfg, sleep_fn=_live_sleep
-                        )
-                        active_runner = runner
-                        try:
-                            estats_local: EquipSoulsStats = runner.run()
-                        finally:
-                            active_runner = None
-                        snapshot.current_scene = format_scene_name(
-                            estats_local.stopped_scene
-                        )
-                        if estats_local.stop_reason is not None:
-                            snapshot.last_stop_reason = format_stop_reason(
-                                estats_local.stop_reason.value
-                            )
-                        self._emit_snapshot(snapshot)
-                        return estats_local
-
-                    def _script_run_soul_zone(
-                        soul_cfg: SoulZoneConfig,
-                    ) -> SoulZoneStats:
-                        nonlocal active_runner, base_battles, base_losses, base_stamina
-                        cur_scene, _ = bot.detect_current_scene()
-                        if cur_scene == Scene.TITLE_SCREEN:
-                            _navigate_with_control(
-                                bot, Scene.COURTYARD, self.controller
-                            )
-                            cur_scene = Scene.COURTYARD
-                        if cur_scene not in (Scene.SOUL_ZONE, Scene.SOUL_ZONE_DETAIL):
-                            _navigate_with_control(
-                                bot, Scene.SOUL_ZONE, self.controller
-                            )
-                        snapshot.progress_text = (
-                            f"[{task.config.name}] 御魂({soul_cfg.dungeon.label}·{soul_cfg.resolved_stage})"
-                        )
-                        self._emit_snapshot(snapshot)
-                        runner = self._soul_zone_factory(
-                            bot, soul_cfg, sleep_fn=_live_sleep
-                        )
-                        active_runner = runner
-                        try:
-                            sstats_local: SoulZoneStats = runner.run()
-                        finally:
-                            active_runner = None
-                        base_battles += sstats_local.battles_completed
-                        base_losses += sstats_local.battles_lost
-                        base_stamina += sstats_local.stamina_consumed
-                        snapshot.total_battles = base_battles
-                        snapshot.total_losses = base_losses
-                        snapshot.stamina_consumed = base_stamina
-                        if sstats_local.last_stamina is not None:
-                            snapshot.current_stamina = sstats_local.last_stamina
-                        snapshot.current_scene = format_scene_name(
-                            sstats_local.stopped_scene
-                        )
-                        if sstats_local.stop_reason is not None:
-                            snapshot.last_stop_reason = format_stop_reason(
-                                sstats_local.stop_reason.value
-                            )
-                        self._emit_snapshot(snapshot)
-                        return sstats_local
-
-                    def _script_return_courtyard() -> None:
-                        _navigate_with_control(
-                            bot, Scene.COURTYARD, self.controller
-                        )
-
-                    interp = ScriptInterpreter(
-                        run_exploration=_script_run_explore,
-                        run_realm_raid=_script_run_realm,
-                        run_soul_zone=_script_run_soul_zone,
-                        run_equip_souls=_script_run_equip_souls,
-                        return_courtyard=_script_return_courtyard,
-                        sleep_fn=_live_sleep,
-                        checkpoint_fn=self.controller.checkpoint,
-                    )
-                    script_state: ScriptState = interp.execute(task.config.code)
                     task.result_summary = (
                         f"战{script_state.total_battles}/"
                         f"胜{script_state.total_wins}/"

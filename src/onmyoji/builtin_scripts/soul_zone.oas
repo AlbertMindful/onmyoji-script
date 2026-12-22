@@ -1,0 +1,30 @@
+# 内置配置：御魂副本（Soul Zone）
+# 系统内部（TUI 表单/队列）与外部脚本统一通过本 DSL 源码执行。
+
+dungeon = param("dungeon", "orochi")
+stage = param("stage", "")
+max_battles = param("max_battles", 20)
+max_stamina = param("max_stamina", None)
+min_stamina = param("min_stamina", 12)
+stop_on_storage_full = param("stop_on_storage_full", True)
+lock_team = param("lock_team", True)
+auto_battle = param("auto_battle", True)
+max_stage_scrolls = param("max_stage_scrolls", 5)
+retries = param("retries", 3)
+timeout = param("timeout", 25.0)
+preset_team = param("preset_team", "")
+
+soul_zone.run(
+    dungeon=dungeon,
+    stage=stage,
+    max_battles=max_battles,
+    max_stamina=max_stamina,
+    min_stamina=min_stamina,
+    stop_on_storage_full=stop_on_storage_full,
+    lock_team=lock_team,
+    auto_battle=auto_battle,
+    max_stage_scrolls=max_stage_scrolls,
+    retries=retries,
+    timeout=timeout,
+    preset_team=preset_team,
+)

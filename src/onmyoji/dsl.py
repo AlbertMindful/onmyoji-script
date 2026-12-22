@@ -44,6 +44,7 @@ logger = get_logger("dsl")
 
 DEFAULT_SCRIPTS_FILE = Path("configs") / "custom_scripts.json"
 DEFAULT_SCRIPTS_DIR = Path("configs") / "scripts"
+DEFAULT_BUILTIN_SCRIPTS_DIR = Path(__file__).resolve().parent / "builtin_scripts"
 SCRIPT_FILE_SUFFIXES: tuple[str, ...] = (".oas", ".dsl")
 
 DEFAULT_SCRIPT_TEMPLATE = """\
@@ -294,6 +295,11 @@ _EXPLORE_OPTION_KEYS = frozenset(
         "buffs",
         "buff_mode",
         "entry",
+        "exit_no_target",
+        "retries",
+        "enter_timeout",
+        "timeout",
+        "expected_battle_duration",
         "preset_team",
     }
 )
@@ -305,7 +311,11 @@ _REALM_OPTION_KEYS = frozenset(
         "max_attempts",
         "refresh_on_fail",
         "auto_refresh",
+        "skip_failed",
         "min_tickets",
+        "retries",
+        "popup_timeout",
+        "timeout",
         "preset_team",
     }
 )
@@ -321,6 +331,8 @@ _SOUL_ZONE_OPTION_KEYS = frozenset(
         "lock_team",
         "auto_battle",
         "max_stage_scrolls",
+        "retries",
+        "timeout",
         "preset_team",
     }
 )
@@ -332,6 +344,8 @@ _EQUIP_SOULS_OPTION_KEYS = frozenset(
         "return_after",
         "max_group_scrolls",
         "max_team_scrolls",
+        "retries",
+        "timeout",
         "skip_if_same",
     }
 )
@@ -410,6 +424,11 @@ class _ExploreTaskAPI:
         buffs: Any = None,
         buff_mode: str = "any",
         entry: Optional[tuple[int, int]] = (1450, 680),
+        exit_no_target: bool = True,
+        retries: int = 3,
+        enter_timeout: float = 25.0,
+        timeout: float = 25.0,
+        expected_battle_duration: float = 8.0,
         preset_team: str = "",
     ) -> ExplorationConfig:
         parsed_difficulty = _parse_difficulty(difficulty)
@@ -435,6 +454,11 @@ class _ExploreTaskAPI:
             stop_on_realm_tickets_full=bool(stop_on_full),
             target_buffs=parsed_buffs,
             buff_match_mode="all" if parsed_buff_mode == "all" else "any",
+            exit_when_no_target_monsters=bool(exit_no_target),
+            action_retries=max(1, int(retries)),
+            enter_timeout=max(1.0, float(enter_timeout)),
+            scene_wait_timeout=max(1.0, float(timeout)),
+            expected_battle_duration=max(1.0, float(expected_battle_duration)),
             preset_team=str(preset_team or "").strip(),
         )
 
@@ -563,7 +587,11 @@ class _RealmRaidTaskAPI:
         max_attempts: int = 2,
         refresh_on_fail: bool = True,
         auto_refresh: bool = True,
+        skip_failed: bool = True,
         min_tickets: int = 1,
+        retries: int = 3,
+        popup_timeout: float = 15.0,
+        timeout: float = 25.0,
         preset_team: str = "",
     ) -> RealmRaidConfig:
         return RealmRaidConfig(
@@ -572,7 +600,11 @@ class _RealmRaidTaskAPI:
             max_attempts_per_target=max(1, int(max_attempts)),
             refresh_on_target_failed=bool(refresh_on_fail),
             auto_refresh=bool(auto_refresh),
+            skip_failed_targets=bool(skip_failed),
             min_tickets=max(0, int(min_tickets)),
+            action_retries=max(1, int(retries)),
+            attack_popup_timeout=max(1.0, float(popup_timeout)),
+            scene_wait_timeout=max(1.0, float(timeout)),
             preset_team=str(preset_team or "").strip(),
         )
 
@@ -703,6 +735,8 @@ class _SoulZoneTaskAPI:
         lock_team: bool = True,
         auto_battle: bool = True,
         max_stage_scrolls: int = 5,
+        retries: int = 3,
+        timeout: float = 25.0,
         preset_team: str = "",
     ) -> SoulZoneConfig:
         try:
@@ -721,6 +755,8 @@ class _SoulZoneTaskAPI:
             ensure_team_locked=bool(lock_team),
             ensure_auto_battle=bool(auto_battle),
             max_stage_scrolls=max(0, int(max_stage_scrolls)),
+            action_retries=max(1, int(retries)),
+            scene_wait_timeout=max(1.0, float(timeout)),
             preset_team=str(preset_team or "").strip(),
         )
 
@@ -883,6 +919,8 @@ class _EquipSoulsTaskAPI:
             return_after_equip=return_after,
             max_group_scrolls=max_group_scrolls,
             max_team_scrolls=max_team_scrolls,
+            action_retries=max(1, int(opts.get("retries", 3))),
+            scene_wait_timeout=max(1.0, float(opts.get("timeout", 15.0))),
         )
         stats = self._executor(cfg)
         reason = stats.stop_reason.value if stats.stop_reason else "completed"
@@ -1014,6 +1052,10 @@ _ALLOWED_AST_NODES = (
     ast.Tuple,
     ast.Dict,
     ast.Set,
+    ast.ListComp,
+    ast.SetComp,
+    ast.DictComp,
+    ast.comprehension,
     ast.BinOp,
     ast.UnaryOp,
     ast.BoolOp,
@@ -1046,6 +1088,8 @@ _ALLOWED_AST_NODES = (
     ast.GtE,
     ast.In,
     ast.NotIn,
+    ast.Is,
+    ast.IsNot,
 )
 
 
@@ -1065,6 +1109,7 @@ class _StaticPresetBinding:
 _BUILTIN_CALL_SPECS: dict[
     str, tuple[int, Optional[int], frozenset[str], tuple[str, ...]]
 ] = {
+    "param": (1, 2, frozenset({"name", "default"}), ("name", "default")),
     "return_courtyard": (0, 0, frozenset(), ()),
     "wait": (0, 1, frozenset({"seconds"}), ("seconds",)),
     "stop": (0, 1, frozenset({"reason"}), ("reason",)),
@@ -1263,6 +1308,21 @@ def _check_builtin_call(
         if unknown:
             raise ScriptSyntaxError(
                 f"{prefix}farm_cycle() got unexpected keyword argument(s): {', '.join(unknown)}"
+            )
+        return
+
+    if name == "run_script":
+        if n_pos > 1:
+            raise ScriptSyntaxError(
+                f"{prefix}run_script() takes at most 1 positional argument (name)"
+            )
+        if n_pos == 0 and "name" not in kw_map:
+            raise ScriptSyntaxError(
+                f"{prefix}run_script() missing required argument: 'name'"
+            )
+        if n_pos == 1 and "name" in kw_map:
+            raise ScriptSyntaxError(
+                f"{prefix}run_script() got multiple values for argument: 'name'"
             )
         return
 
@@ -1469,6 +1529,7 @@ class ScriptInterpreter:
         run_soul_zone: Optional[Callable[[SoulZoneConfig], SoulZoneStats]] = None,
         run_equip_souls: Optional[Callable[[EquipSoulsConfig], EquipSoulsStats]] = None,
         return_courtyard: Optional[Callable[[], None]] = None,
+        script_resolver: Optional[Callable[[str], Optional[str]]] = None,
         sleep_fn: Callable[[float], None] = lambda _: None,
         checkpoint_fn: Callable[[], None] = lambda: None,
         clock_fn: Callable[[], float] = time.monotonic,
@@ -1485,6 +1546,9 @@ class ScriptInterpreter:
         self._max_steps = max_steps
         self._max_call_depth = max_call_depth
         self._steps = 0
+        self._script_depth = 0
+        self._params_stack: list[dict[str, Any]] = [{}]
+        self._script_resolver = script_resolver or _default_script_resolver
         self._frame_stack: list[dict[str, Any]] = []
         self._cond_stack: list[dict[str, ast.expr]] = []
 
@@ -1525,6 +1589,53 @@ class ScriptInterpreter:
         def _stop_script(reason: str = "") -> None:
             raise _StopSignal(str(reason))
 
+        def _get_param(name: str, default: Any = None) -> Any:
+            key = str(name).strip()
+            if not key:
+                raise ScriptRuntimeError("param() requires a non-empty parameter name")
+            cur_params = self._params_stack[-1] if self._params_stack else {}
+            if key in cur_params and cur_params[key] is not None:
+                return cur_params[key]
+            if key in cur_params:
+                return cur_params[key]
+            return default
+
+        def _run_named_script(name: str, **script_params: Any) -> ScriptState:
+            script_name = str(name).strip()
+            if not script_name:
+                raise ScriptRuntimeError("run_script() requires a non-empty script name")
+            if self._script_depth >= self._max_call_depth:
+                raise ScriptRuntimeError(
+                    f"Maximum script call depth ({self._max_call_depth}) exceeded"
+                )
+            code = self._script_resolver(script_name)
+            if code is None:
+                raise ScriptRuntimeError(f"Script not found: {script_name!r}")
+            sub_tree = validate_script(code)
+            self._script_depth += 1
+            saved_frames = self._frame_stack
+            saved_cond_stack = self._cond_stack
+            saved_cond_defs = self._condition_defs
+            saved_env = dict(self.env)
+            self._params_stack.append(dict(script_params))
+            self._frame_stack = []
+            self._cond_stack = []
+            self._condition_defs = {}
+            self.env["params"] = dict(script_params)
+            try:
+                self._exec_block(sub_tree.body)
+            except _ReturnSignal as exc:
+                raise ScriptRuntimeError("'return' outside function") from exc
+            finally:
+                self._params_stack.pop()
+                self._frame_stack = saved_frames
+                self._cond_stack = saved_cond_stack
+                self._condition_defs = saved_cond_defs
+                self.env.clear()
+                self.env.update(saved_env)
+                self._script_depth -= 1
+            return self.state
+
         self._live_getters: dict[str, Callable[[], Any]] = {
             "tickets": lambda: self.state.tickets,
             "ticket_cap": lambda: self.state.ticket_cap,
@@ -1562,6 +1673,9 @@ class ScriptInterpreter:
             "state": self.state,
             # High-level workflow & helper actions
             "farm_cycle": self._farm_cycle,
+            "param": _get_param,
+            "params": {},
+            "run_script": _run_named_script,
             "return_courtyard": _go_courtyard,
             "wait": _wait_seconds,
             "log": _log_msg,
@@ -1782,12 +1896,21 @@ class ScriptInterpreter:
             return
         raise ScriptRuntimeError("Assignment target must be a variable name or tuple")
 
-    def execute(self, code: str) -> ScriptState:
+    def execute(
+        self,
+        code: str,
+        *,
+        params: Optional[dict[str, Any]] = None,
+    ) -> ScriptState:
         tree = validate_script(code)
         self._steps = 0
+        self._script_depth = 0
         self._condition_defs.clear()
         self._frame_stack.clear()
         self._cond_stack.clear()
+        bound_params = dict(params) if params is not None else {}
+        self._params_stack = [bound_params]
+        self.env["params"] = dict(bound_params)
         if self.state.started_at is None:
             self.state.started_at = self._clock()
         try:
@@ -1989,6 +2112,10 @@ class ScriptInterpreter:
                 for k, v in zip(expr.keys, expr.values)
                 if k is not None
             }
+        if isinstance(expr, (ast.ListComp, ast.SetComp, ast.DictComp)):
+            return self._eval_comprehension(
+                expr, expand_conditions=expand_conditions, _seen=_seen
+            )
         if isinstance(expr, ast.UnaryOp):
             val = self._eval_expr(
                 expr.operand, expand_conditions=expand_conditions, _seen=_seen
@@ -2190,12 +2317,94 @@ class ScriptInterpreter:
             return left % right
         raise ScriptRuntimeError(f"Unsupported operator: {type(op).__name__}")
 
+    def _eval_comprehension(
+        self,
+        expr: ast.ListComp | ast.SetComp | ast.DictComp,
+        *,
+        expand_conditions: bool,
+        _seen: frozenset[str],
+    ) -> Any:
+        comp_env: dict[str, Any] = {}
+        self._frame_stack.append(comp_env)
+        self._cond_stack.append({})
+        try:
+            if isinstance(expr, ast.ListComp):
+                result_list: list[Any] = []
+                self._run_comp_generators(
+                    expr.generators,
+                    0,
+                    lambda: result_list.append(
+                        self._eval_expr(
+                            expr.elt,
+                            expand_conditions=expand_conditions,
+                            _seen=_seen,
+                        )
+                    ),
+                )
+                return result_list
+            if isinstance(expr, ast.SetComp):
+                result_set: set[Any] = set()
+                self._run_comp_generators(
+                    expr.generators,
+                    0,
+                    lambda: result_set.add(
+                        self._eval_expr(
+                            expr.elt,
+                            expand_conditions=expand_conditions,
+                            _seen=_seen,
+                        )
+                    ),
+                )
+                return result_set
+            result_dict: dict[Any, Any] = {}
+            self._run_comp_generators(
+                expr.generators,
+                0,
+                lambda: result_dict.__setitem__(
+                    self._eval_expr(
+                        expr.key,
+                        expand_conditions=expand_conditions,
+                        _seen=_seen,
+                    ),
+                    self._eval_expr(
+                        expr.value,
+                        expand_conditions=expand_conditions,
+                        _seen=_seen,
+                    ),
+                ),
+            )
+            return result_dict
+        finally:
+            self._frame_stack.pop()
+            self._cond_stack.pop()
+
+    def _run_comp_generators(
+        self,
+        generators: list[ast.comprehension],
+        idx: int,
+        emit_fn: Callable[[], None],
+    ) -> None:
+        if idx >= len(generators):
+            emit_fn()
+            return
+        gen = generators[idx]
+        iterable = self._eval_expr(gen.iter)
+        for item in iterable:
+            self._tick()
+            self._assign_target(gen.target, item)
+            if all(bool(self._eval_expr(cond, expand_conditions=True)) for cond in gen.ifs):
+                self._run_comp_generators(generators, idx + 1, emit_fn)
+
     @staticmethod
     def _apply_compare(op: ast.cmpop, left: Any, right: Any) -> bool:
         if isinstance(op, ast.Eq):
             return bool(left == right)
         if isinstance(op, ast.NotEq):
             return bool(left != right)
+        if isinstance(op, ast.Is):
+            return left is right
+        if isinstance(op, ast.IsNot):
+            return left is not right
         if isinstance(op, ast.In):
             return bool(left in right)
         if isinstance(op, ast.NotIn):
@@ -2216,11 +2425,152 @@ class ScriptInterpreter:
 
 @dataclass
 class CustomScript:
-    """Persisted custom automation script."""
+    """Persisted or built-in automation script."""
 
     name: str
     code: str
     source_path: Optional[Path] = None
+    is_builtin: bool = False
+
+
+def list_builtin_scripts(
+    builtin_dir: Path = DEFAULT_BUILTIN_SCRIPTS_DIR,
+) -> list[CustomScript]:
+    """Load all built-in DSL source files from `src/onmyoji/builtin_scripts/`."""
+    if not builtin_dir.exists():
+        return []
+    scripts: list[CustomScript] = []
+    for fp in sorted(builtin_dir.rglob("*")):
+        if not fp.is_file() or fp.suffix.lower() not in SCRIPT_FILE_SUFFIXES:
+            continue
+        code = fp.read_text(encoding="utf-8")
+        if not code.strip():
+            continue
+        name = fp.relative_to(builtin_dir).with_suffix("").as_posix().strip()
+        if not name:
+            continue
+        scripts.append(
+            CustomScript(name=name, code=code, source_path=fp, is_builtin=True)
+        )
+    return scripts
+
+
+def load_builtin_script(
+    name: str,
+    builtin_dir: Path = DEFAULT_BUILTIN_SCRIPTS_DIR,
+) -> CustomScript:
+    """Load a specific built-in DSL script by name (e.g. 'explore', 'realm_raid')."""
+    clean = name.strip()
+    for suffix in SCRIPT_FILE_SUFFIXES:
+        candidate = builtin_dir / f"{clean}{suffix}"
+        if candidate.is_file():
+            return CustomScript(
+                name=clean,
+                code=candidate.read_text(encoding="utf-8"),
+                source_path=candidate,
+                is_builtin=True,
+            )
+    raise FileNotFoundError(
+        f"Built-in DSL script {clean!r} not found in {builtin_dir}"
+    )
+
+
+def _default_script_resolver(name: str) -> Optional[str]:
+    """Resolve a script name from user `configs/scripts/` first, then built-in DSL dir."""
+    clean = name.strip()
+    if not clean:
+        return None
+    for base_dir in (DEFAULT_SCRIPTS_DIR, DEFAULT_BUILTIN_SCRIPTS_DIR):
+        for suffix in SCRIPT_FILE_SUFFIXES:
+            candidate = base_dir / f"{clean}{suffix}"
+            if candidate.is_file():
+                try:
+                    return candidate.read_text(encoding="utf-8")
+                except OSError:
+                    continue
+    return None
+
+
+def config_to_dsl_call(
+    config: ExplorationConfig | RealmRaidConfig | SoulZoneConfig | EquipSoulsConfig,
+) -> tuple[str, dict[str, Any]]:
+    """Convert any built-in task config dataclass into `(builtin_script_name, params)`."""
+    if isinstance(config, ExplorationConfig):
+        return (
+            "explore",
+            {
+                "difficulty": "normal" if config.difficulty == "普通" else "hard",
+                "chapters": config.max_chapters,
+                "max_battles": config.max_battles,
+                "max_stamina": config.max_stamina_consume,
+                "min_stamina": config.min_stamina,
+                "stop_on_full": config.stop_on_realm_tickets_full,
+                "repeat": config.repeat_chapter,
+                "buffs": (
+                    [b.value for b in config.target_buffs]
+                    if config.target_buffs
+                    else None
+                ),
+                "buff_mode": config.buff_match_mode,
+                "entry": (
+                    (config.chapter_entry_point.x, config.chapter_entry_point.y)
+                    if config.chapter_entry_point is not None
+                    else None
+                ),
+                "exit_no_target": config.exit_when_no_target_monsters,
+                "retries": config.action_retries,
+                "enter_timeout": config.enter_timeout,
+                "timeout": config.scene_wait_timeout,
+                "preset_team": config.preset_team,
+            },
+        )
+    if isinstance(config, RealmRaidConfig):
+        return (
+            "realm_raid",
+            {
+                "rounds": config.max_rounds,
+                "max_battles": config.max_battles,
+                "max_attempts": config.max_attempts_per_target,
+                "refresh_on_fail": config.refresh_on_target_failed,
+                "auto_refresh": config.auto_refresh,
+                "skip_failed": config.skip_failed_targets,
+                "min_tickets": config.min_tickets,
+                "retries": config.action_retries,
+                "popup_timeout": config.attack_popup_timeout,
+                "timeout": config.scene_wait_timeout,
+                "preset_team": config.preset_team,
+            },
+        )
+    if isinstance(config, SoulZoneConfig):
+        return (
+            "soul_zone",
+            {
+                "dungeon": config.dungeon.value,
+                "stage": config.stage,
+                "max_battles": config.max_battles,
+                "max_stamina": config.max_stamina_consume,
+                "min_stamina": config.min_stamina,
+                "stop_on_storage_full": config.stop_on_storage_full,
+                "lock_team": config.ensure_team_locked,
+                "auto_battle": config.ensure_auto_battle,
+                "max_stage_scrolls": config.max_stage_scrolls,
+                "retries": config.action_retries,
+                "timeout": config.scene_wait_timeout,
+                "preset_team": config.preset_team,
+            },
+        )
+    return (
+        "equip_souls",
+        {
+            "team": config.team_name,
+            "group": config.group_name,
+            "return_after": config.return_after_equip,
+            "max_group_scrolls": config.max_group_scrolls,
+            "max_team_scrolls": config.max_team_scrolls,
+            "retries": config.action_retries,
+            "timeout": config.scene_wait_timeout,
+        },
+    )
 
 
 class ScriptStore:
@@ -2532,6 +2882,9 @@ _TOP_LEVEL_COMPLETIONS: tuple[CompletionItem, ...] = (
     CompletionItem("soul_zone", "soul_zone", "task", "task", "Soul Zone task (.run / .run_when / .run_until / .run_while / .preset)"),
     CompletionItem("equip_souls", "equip_souls", "task", "task", "Equip preset souls (.run / .use / .ensure / .run_when / .preset)"),
     CompletionItem("farm_cycle", "farm_cycle(", "func", "(until, target_stamina=..., explore_team=..., raid_team=...)", "Explore <-> Realm Raid loop with auto soul switching"),
+    CompletionItem("param", "param(", "func", "(name, default=None)", "Read an input parameter with a default value"),
+    CompletionItem("params", "params", "state", "dict", "Dictionary of input parameters passed to the script"),
+    CompletionItem("run_script", "run_script(", "func", "(name, **params)", "Run a built-in or user DSL script with optional params"),
     *_STATE_COMPLETIONS,
     CompletionItem("state", "state", "state", "object", "Live state object"),
     CompletionItem("return_courtyard", "return_courtyard()", "func", "()", "Navigate back to Courtyard"),
@@ -2580,6 +2933,8 @@ _CALL_SIGNATURES: dict[str, str] = {
     "equip_souls.run_when": "equip_souls.run_when(cond, team, group='', return_after=True)",
     "equip_souls.preset": "equip_souls.preset(team=..., group='', return_after=True) -> reusable equip_souls preset",
     "farm_cycle": "farm_cycle(until, target_stamina=None, max_minutes=None, max_cycles=0, explore_team=None, raid_team=None, buffs=None)",
+    "param": "param(name, default=None) -> value of input parameter or default",
+    "run_script": "run_script(name, **params) -> run another built-in or user .oas script",
     "wait": "wait(seconds=1.0) — Pause execution for N seconds",
     "log": "log(*args) — Log custom text, or current status summary when empty",
     "stop": "stop(reason='') — Cleanly stop script execution early",

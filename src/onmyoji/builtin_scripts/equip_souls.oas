@@ -1,0 +1,22 @@
+# 内置配置：装备御魂预设（Equip Souls）
+# 系统内部（TUI 表单/队列）与外部脚本统一通过本 DSL 源码执行。
+
+team = param("team", "")
+group = param("group", "")
+return_after = param("return_after", True)
+max_group_scrolls = param("max_group_scrolls", 4)
+max_team_scrolls = param("max_team_scrolls", 6)
+skip_if_same = param("skip_if_same", False)
+retries = param("retries", 3)
+timeout = param("timeout", 15.0)
+
+equip_souls.run(
+    team=team,
+    group=group,
+    return_after=return_after,
+    max_group_scrolls=max_group_scrolls,
+    max_team_scrolls=max_team_scrolls,
+    skip_if_same=skip_if_same,
+    retries=retries,
+    timeout=timeout,
+)

@@ -5,12 +5,16 @@ from pathlib import Path
 import pytest
 
 from onmyoji.dsl import (
+    DEFAULT_BUILTIN_SCRIPTS_DIR,
     DEFAULT_SCRIPT_TEMPLATE,
     ScriptInterpreter,
     ScriptRuntimeError,
     ScriptState,
     ScriptStore,
     ScriptSyntaxError,
+    config_to_dsl_call,
+    list_builtin_scripts,
+    load_builtin_script,
     validate_script,
 )
 from onmyoji.tasks import (
@@ -593,4 +597,130 @@ def test_dsl_static_validation_catches_missing_and_invalid_arguments() -> None:
         "    return a + b + c\n"
         "outer()\n"
     )
+
+
+def test_builtin_dsl_scripts_all_valid_and_loadable() -> None:
+    """所有内置配置都以 .oas DSL 源码存放在 builtin_scripts 目录并通过静态校验。"""
+    scripts = list_builtin_scripts(DEFAULT_BUILTIN_SCRIPTS_DIR)
+    names = {s.name for s in scripts}
+    assert {"explore", "realm_raid", "soul_zone", "equip_souls"}.issubset(names)
+    assert "explore_and_raid" in names
+    assert "orochi_farm" in names
+    for script in scripts:
+        assert script.is_builtin is True
+        assert script.source_path is not None and script.source_path.is_file()
+        validate_script(script.code)
+
+
+def test_dsl_param_run_script_comprehensions_and_is_operator() -> None:
+    """验证 param()、run_script()、推导式与 is/is not 运算符协同工作。"""
+    explore_cfgs: list[ExplorationConfig] = []
+    realm_cfgs: list[RealmRaidConfig] = []
+    logs: list[str] = []
+
+    def fake_explore(cfg: ExplorationConfig) -> ExplorationStats:
+        explore_cfgs.append(cfg)
+        return ExplorationStats(
+            chapters_completed=1,
+            battles_completed=3,
+            stamina_consumed=9,
+            last_stamina=100,
+            last_realm_tickets=(5, 30),
+            stop_reason=StopReason.MAX_CHAPTERS_REACHED,
+        )
+
+    def fake_realm(cfg: RealmRaidConfig) -> RealmRaidStats:
+        realm_cfgs.append(cfg)
+        return RealmRaidStats(
+            battles_attempted=2,
+            battles_won=2,
+            battles_lost=0,
+            last_tickets=(3, 30),
+            stop_reason=RealmRaidStopReason.MAX_BATTLES_REACHED,
+        )
+
+    interp = ScriptInterpreter(
+        run_exploration=fake_explore,
+        run_realm_raid=fake_realm,
+        log_fn=logs.append,
+    )
+
+    code = """
+raw_buffs = param("buffs", ["exp", "coin", "drop"])
+filtered = [b for b in raw_buffs if b != "coin"]
+unique_set = {b for b in filtered}
+mapping = {b: len(b) for b in filtered}
+team_opt = param("team", None)
+
+if team_opt is None:
+    team_opt = "默认/探索"
+if team_opt is not None:
+    run_script("explore", difficulty="hard", chapters=1, buffs=filtered, preset_team=team_opt)
+    run_script("realm_raid", max_battles=2, preset_team="默认/突破")
+
+log(f"filtered={len(filtered)}, set={len(unique_set)}, exp_len={mapping['exp']}")
+"""
+    state = interp.execute(code, params={"buffs": ["exp", "coin", "drop"]})
+    assert state.total_battles == 5
+    assert len(explore_cfgs) == 1
+    assert explore_cfgs[0].target_buffs == (MonsterBuff.EXP, MonsterBuff.DROP)
+    assert explore_cfgs[0].preset_team == "默认/探索"
+    assert len(realm_cfgs) == 1
+    assert realm_cfgs[0].max_battles == 2
+    assert realm_cfgs[0].preset_team == "默认/突破"
+    assert logs == ["filtered=2, set=2, exp_len=3"]
+
+
+def test_builtin_explore_script_executes_config_params_identically() -> None:
+    """验证内部配置通过 config_to_dsl_call + 内置 explore.oas 执行时参数完全一致。"""
+    captured: list[ExplorationConfig] = []
+
+    def fake_explore(cfg: ExplorationConfig) -> ExplorationStats:
+        captured.append(cfg)
+        return ExplorationStats(
+            chapters_completed=1,
+            battles_completed=2,
+            stamina_consumed=6,
+            stop_reason=StopReason.MAX_CHAPTERS_REACHED,
+        )
+
+    orig = ExplorationConfig(
+        difficulty="普通",
+        max_chapters=3,
+        max_battles=10,
+        max_stamina_consume=120,
+        min_stamina=6,
+        stop_on_realm_tickets_full=False,
+        target_buffs=(MonsterBuff.EXP, MonsterBuff.DROP),
+        buff_match_mode="all",
+        exit_when_no_target_monsters=False,
+        action_retries=5,
+        enter_timeout=18.0,
+        scene_wait_timeout=22.0,
+        preset_team="默认/探索",
+    )
+    script_name, params = config_to_dsl_call(orig)
+    assert script_name == "explore"
+    builtin = load_builtin_script(script_name)
+
+    interp = ScriptInterpreter(
+        run_exploration=fake_explore,
+        run_realm_raid=lambda _: RealmRaidStats(),
+    )
+    interp.execute(builtin.code, params=params)
+    assert len(captured) == 1
+    got = captured[0]
+    assert got.difficulty == "普通"
+    assert got.max_chapters == 3
+    assert got.max_battles == 10
+    assert got.max_stamina_consume == 120
+    assert got.min_stamina == 6
+    assert got.stop_on_realm_tickets_full is False
+    assert got.target_buffs == (MonsterBuff.EXP, MonsterBuff.DROP)
+    assert got.buff_match_mode == "all"
+    assert got.exit_when_no_target_monsters is False
+    assert got.action_retries == 5
+    assert got.enter_timeout == 18.0
+    assert got.scene_wait_timeout == 22.0
+    assert got.preset_team == "默认/探索"
 

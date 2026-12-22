@@ -32,7 +32,7 @@ dofile("/Users/will/Code/onmyoji-auto-script_/editor/nvim/onmyoji_dsl.lua")
 
 如果开启了 `vim.o.exrc = true`，在项目根目录直接打开 `nvim configs/scripts/xxx.oas` 也会通过 `.nvim.lua` 自动加载。
 
-## 2. 核心任务对象
+## 2. 核心内置对象
 
 内置 4 个任务对象，每个都支持 `.run(...)` 直接运行，以及 `.preset(...)` 封装常用参数。
 
@@ -156,19 +156,20 @@ farm_cycle(elapsed_hours >= 2 or stamina_spent >= 1000, buffs=["exp"])
 - 支持基础 Python 语法：变量、`if / elif / else`、`while`、`for`、`break`、`continue`、`def / return`、f-string、列表与比较运算。
 - **使用英文逻辑运算符**：请用 `and` / `or` / `not`，不要用 `&` / `|` / `~`。
 - **用 `.preset()` 复用参数**：
+  
   ```python
   exp_hard = explore.preset(difficulty="hard", buffs=["exp", "drop"], preset_team="默认/探索")
   raid_fast = realm_raid.preset(max_attempts=2, refresh_on_fail=True, preset_team="结界突破/速攻")
-
+  
   def one_round(chapters=1):
       exp_hard.run(chapters=chapters)
       if tickets_full:
           raid_fast.run(rounds=0)
-
+  
   while stamina_spent < 500 and elapsed_minutes < 60:
       one_round(chapters=2)
       log(f"已消耗体力 {stamina_spent}，当前突破券 {tickets}/{ticket_cap}")
-
+  
   return_courtyard()
   ```
 - **安全限制**：禁止 `import`、文件/网络操作、装饰器、私有属性（`_` 开头）与 `*args` / `**kwargs`，脚本保存和 LSP 诊断时都会自动检查。
@@ -202,4 +203,26 @@ soul_zone.run(
     auto_battle=True,
 )
 log(f"御魂完成，共 {battles} 场，胜率 {win_rate:.1f}%")
+```
+
+---
+
+## 9. 内置 DSL 目录与脚本复用（`param` / `run_script`）
+
+系统所有内置任务配置都以标准 `.oas` 源码存放在独立目录 `src/onmyoji/builtin_scripts/` 中，系统内部（TUI 表单与队列）和外部用户脚本统一走同一套 DSL 解释器：
+
+- `explore.oas` / `realm_raid.oas` / `soul_zone.oas` / `equip_souls.oas`：四大核心内置任务
+- `explore_and_raid.oas` / `orochi_farm.oas`：内置组合工作流
+
+你可以在自己的脚本中直接复用任意内置或自定义脚本，并支持参数声明、列表/字典/集合推导式与 `is` / `is not`：
+
+```python
+# 声明可覆盖的脚本参数
+target = param("target_stamina", 600)
+buffs = [b for b in ["exp", "coin", "drop"] if b != "coin"]
+
+# 调用内置或自定义脚本（configs/scripts/ 优先于 builtin_scripts/）
+run_script("explore", difficulty="hard", chapters=2, buffs=buffs, preset_team="默认/探索")
+if tickets is not None and tickets >= 10:
+    run_script("realm_raid", rounds=0, preset_team="默认/突破")
 ```

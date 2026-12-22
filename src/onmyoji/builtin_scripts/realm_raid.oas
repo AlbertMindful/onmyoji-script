@@ -1,0 +1,28 @@
+# 内置配置：结界突破（Realm Raid）
+# 系统内部（TUI 表单/队列）与外部脚本统一通过本 DSL 源码执行。
+
+rounds = param("rounds", 0)
+max_battles = param("max_battles", 0)
+max_attempts = param("max_attempts", 2)
+refresh_on_fail = param("refresh_on_fail", True)
+auto_refresh = param("auto_refresh", True)
+skip_failed = param("skip_failed", True)
+min_tickets = param("min_tickets", 1)
+retries = param("retries", 3)
+popup_timeout = param("popup_timeout", 15.0)
+timeout = param("timeout", 25.0)
+preset_team = param("preset_team", "")
+
+realm_raid.run(
+    rounds=rounds,
+    max_battles=max_battles,
+    max_attempts=max_attempts,
+    refresh_on_fail=refresh_on_fail,
+    auto_refresh=auto_refresh,
+    skip_failed=skip_failed,
+    min_tickets=min_tickets,
+    retries=retries,
+    popup_timeout=popup_timeout,
+    timeout=timeout,
+    preset_team=preset_team,
+)

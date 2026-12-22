@@ -1,0 +1,27 @@
+# 内置组合工作流：探索 ↔ 结界突破自动循环
+# 可直接运行，或在自定义脚本中通过 run_script("explore_and_raid", target_stamina=500) 复用。
+
+target_stamina = param("target_stamina", None)
+max_minutes = param("max_minutes", None)
+difficulty = param("difficulty", "hard")
+buffs = param("buffs", ["exp", "drop"])
+explore_team = param("explore_team", None)
+explore_group = param("explore_group", "")
+raid_team = param("raid_team", None)
+raid_group = param("raid_group", "")
+leave_tickets = param("leave_tickets", 0)
+
+farm_cycle(
+    target_stamina=target_stamina,
+    max_minutes=max_minutes,
+    difficulty=difficulty,
+    buffs=buffs,
+    explore_team=explore_team,
+    explore_group=explore_group,
+    raid_team=raid_team,
+    raid_group=raid_group,
+    leave_tickets=leave_tickets,
+)
+
+log(f"循环结束：战斗 {battles} 场，消耗体力 {stamina_spent}，用时 {elapsed_minutes:.1f}m")
+return_courtyard()
