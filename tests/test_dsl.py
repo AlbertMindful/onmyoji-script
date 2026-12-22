@@ -290,8 +290,11 @@ def test_dsl_keyword_condition_and_unknown_argument_error() -> None:
 def test_dsl_code_completion_and_live_hints() -> None:
     from onmyoji.dsl import SCRIPT_API_DOCS, get_code_hint, get_completions
 
-    assert "explore.run_until" in SCRIPT_API_DOCS
-    assert "realm_raid.run_until" in SCRIPT_API_DOCS
+    assert "stop when" in SCRIPT_API_DOCS
+    assert "whenever tickets full" in SCRIPT_API_DOCS
+    assert "explore hard" in SCRIPT_API_DOCS
+    assert "explore.run_until" not in SCRIPT_API_DOCS
+    assert "realm_raid.run_until" not in SCRIPT_API_DOCS
 
     # 1. Member completion after `explore.`
     start, items = get_completions("explore.", 0, 8)
@@ -723,4 +726,54 @@ def test_builtin_explore_script_executes_config_params_identically() -> None:
     assert got.enter_timeout == 18.0
     assert got.scene_wait_timeout == 22.0
     assert got.preset_team == "默认/探索"
+
+
+def test_high_level_dsl_completions_and_live_hints() -> None:
+    from onmyoji.dsl import get_code_hint, get_completions
+
+    # 1. High-level explore modifiers
+    _, items = get_completions("explore ", 0, len("explore "), explicit=True)
+    labels = [it.label for it in items]
+    assert "hard" in labels
+    assert "normal" in labels
+
+    # 2. High-level raid modifiers
+    _, items = get_completions("raid ", 0, len("raid "), explicit=True)
+    labels = [it.label for it in items]
+    assert "all" in labels or "until" in labels
+
+    # 3. High-level orochi stage completions
+    _, items = get_completions("orochi ", 0, len("orochi "), explicit=True)
+    labels = [it.label for it in items]
+    assert '"悲鸣"' in labels
+    assert '"神罚"' in labels
+
+    # 4. Unit completions after `explore hard for 15 `
+    _, items = get_completions("explore hard for 15 ", 0, len("explore hard for 15 "), explicit=True)
+    labels = [it.label for it in items]
+    assert "chapters" in labels
+    assert "battles" in labels
+
+    # 5. Event completions after `on `
+    _, items = get_completions("on ", 0, len("on "), explicit=True)
+    labels = [it.label for it in items]
+    assert "storage_full" in labels
+
+    # 6. Condition completions after `stop when `
+    _, items = get_completions("stop when ", 0, len("stop when "), explicit=True)
+    labels = [it.label for it in items]
+    assert any("stamina" in lbl or "tickets" in lbl for lbl in labels)
+
+    # 7. Task name completion after `run `
+    code = "task clear_tickets:\n    raid\nrun "
+    _, items = get_completions(code, 2, len("run "), explicit=True)
+    labels = [it.label for it in items]
+    assert "clear_tickets" in labels
+
+    # 8. Live hints on high-level clauses
+    assert "explore" in get_code_hint("explore hard (exp, drop)", 0, 10)
+    assert "stop when" in get_code_hint("stop when stamina < 30", 0, 10)
+    assert "whenever" in get_code_hint("whenever tickets full:", 0, 10)
+    assert "orochi" in get_code_hint("orochi 11 solo", 0, 8)
+
 

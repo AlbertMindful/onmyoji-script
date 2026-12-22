@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections import deque
 import logging
 from pathlib import Path
+import re
 import threading
 import time
 from typing import Callable, Literal, Optional
@@ -60,6 +61,7 @@ from onmyoji.dsl import (
     get_completions,
     validate_script,
 )
+from onmyoji.dsl_frontend import is_high_level_dsl
 from onmyoji.logger import DEFAULT_LOG_FILE, ROOT_LOGGER_NAME, get_logger, setup_logging
 from onmyoji.tasks import MonsterBuff, SoulDungeon, stamina_cost_for_stage
 from onmyoji.tui.queue_store import DEFAULT_QUEUE_FILE, QueueStore
@@ -179,19 +181,6 @@ class TaskQueueItem(ListItem):
         yield Static(line)
 
 
-try:
-    from pygments.lexers import PythonLexer as _PygmentsPythonLexer
-    from pygments.token import Token as _PygmentsToken
-except Exception:  # pragma: no cover - rich 依赖 pygments，此处仅为兜底
-    _PygmentsPythonLexer = None  # type: ignore[assignment]
-    _PygmentsToken = None  # type: ignore[assignment]
-
-_PYTHON_LEXER = (
-    _PygmentsPythonLexer(stripnl=False, ensurenl=False)
-    if _PygmentsPythonLexer is not None
-    else None
-)
-
 _DSL_TASK_NAMES = frozenset({"explore", "realm_raid", "soul_zone", "equip_souls", "state"})
 _DSL_STATE_NAMES = frozenset(
     {
@@ -214,73 +203,162 @@ _DSL_STATE_NAMES = frozenset(
         "current_team",
         "current_group",
         "last_stop_reason",
+        "rounds",
+        "spent",
+        "elapsed",
+        "storage_full",
+        "battle_loss",
+        "disconnect",
+        "error",
+        "stamina_low",
     }
 )
-_DSL_CALL_NAMES = frozenset(
+_DSL_ACTION_NAMES = frozenset(
     {
+        "explore",
+        "raid",
+        "orochi",
+        "soul",
+        "souls",
+        "yuhun",
+        "equip",
+        "use",
         "run",
         "run_when",
         "run_until",
         "run_while",
         "preset",
-        "use",
         "ensure",
         "farm_cycle",
         "wait",
+        "sleep",
         "log",
-        "stop",
         "return_courtyard",
     }
 )
-_CONDITIONAL_KEYWORDS = frozenset({"if", "elif", "else"})
-_REPEAT_KEYWORDS = frozenset({"while", "for", "break", "continue"})
+_DSL_MODIFIER_NAMES = frozenset(
+    {
+        "hard",
+        "normal",
+        "solo",
+        "leader",
+        "member",
+        "auto",
+        "manual",
+        "team",
+        "group",
+        "exp",
+        "drop",
+        "gold",
+        "boss",
+        "all",
+        "clear",
+        "once",
+        "fast",
+    }
+)
+_CONDITIONAL_KEYWORDS = frozenset({"if", "elif", "else", "when", "whenever", "on", "unless"})
+_REPEAT_KEYWORDS = frozenset({"repeat", "while", "for", "until", "break", "continue", "stop"})
+_DSL_KEYWORDS = frozenset(
+    {
+        "params",
+        "keep",
+        "task",
+        "finally",
+        "try",
+        "def",
+        "return",
+        "as",
+        "pass",
+        "with",
+        "from",
+        "to",
+    }
+)
+_DSL_WORD_OPS = frozenset({"and", "or", "not", "in", "is"})
+
+_OAS_TOKEN_RE = re.compile(
+    r"(?P<comment>#[^\n]*)"
+    r"|(?P<string>f?(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'))"
+    r"|(?P<phrase>\b(?:stop\s+when|return\s+courtyard|tickets\s+full|tickets\s+empty)\b)"
+    r"|(?P<unit>\b\d+(?:\.\d+)?(?:ms|min|s|m|h|x)\b)"
+    r"|(?P<float>\b\d+\.\d+\b)"
+    r"|(?P<number>\b\d+\b)"
+    r"|(?P<op>->|>=|<=|==|!=|[+\-*/%<>=])"
+    r"|(?P<bracket>[()\[\]{}])"
+    r"|(?P<delim>[:,.])"
+    r"|(?P<ident>[A-Za-z_][A-Za-z0-9_]*)"
+)
 
 
-def _map_pygments_highlight(token_type, value: str) -> Optional[str]:
-    """将 Pygments Python Token 映射到 TextArea 主题的 syntax_styles 键名。"""
-    if _PygmentsToken is None:
-        return None
-    T = _PygmentsToken
-    if token_type in T.Comment:
-        return "comment"
-    if token_type in T.Literal.String:
-        return "string"
-    if token_type in T.Literal.Number.Float:
-        return "float"
-    if token_type in T.Literal.Number:
-        return "number"
-    if token_type in T.Keyword.Constant:
-        return "constant.builtin" if value == "None" else "boolean"
-    if token_type in T.Keyword:
-        if value in _CONDITIONAL_KEYWORDS:
-            return "conditional"
-        if value in _REPEAT_KEYWORDS:
-            return "repeat"
-        return "keyword"
-    if token_type in T.Operator.Word:
-        return "keyword.operator"
-    if token_type in T.Operator:
-        return "operator"
-    if token_type in T.Punctuation:
-        return "punctuation.bracket" if value in "()[]{}" else "punctuation.delimiter"
-    if token_type in T.Name.Builtin:
-        return "type.builtin"
-    if token_type in T.Name.Function:
-        return "function"
-    if token_type in T.Name.Class:
-        return "class"
-    if token_type in T.Name:
-        if value in _DSL_TASK_NAMES:
-            return "class"
-        if value in _DSL_STATE_NAMES:
-            return "constant.builtin"
-        if value in _DSL_CALL_NAMES:
-            return "function.call"
-    return None
+def _highlight_oas_line(line: str) -> list[tuple[int, int, str]]:
+    """单趟正则高亮单行 .oas 代码（同时兼容高层语法与底层 IR），返回 UTF-8 字节区间列表。"""
+    if not line:
+        return []
+    spans: list[tuple[int, int, str]] = []
+    char_pos = 0
+    byte_pos = 0
+    line_len = len(line)
+    for match in _OAS_TOKEN_RE.finditer(line):
+        start, end = match.span()
+        if start > char_pos:
+            byte_pos += len(line[char_pos:start].encode("utf-8"))
+        token_text = match.group(0)
+        token_bytes = len(token_text.encode("utf-8"))
+        byte_start = byte_pos
+        byte_end = byte_pos + token_bytes
+        char_pos = end
+        byte_pos = byte_end
+
+        kind = match.lastgroup
+        style: Optional[str] = None
+        if kind == "comment":
+            style = "comment"
+        elif kind == "string":
+            style = "string"
+        elif kind == "phrase":
+            norm = " ".join(token_text.split())
+            style = "constant.builtin" if norm.startswith("tickets") else "keyword"
+        elif kind in ("unit", "number"):
+            style = "number"
+        elif kind == "float":
+            style = "float"
+        elif kind == "op":
+            style = "operator"
+        elif kind == "bracket":
+            style = "punctuation.bracket"
+        elif kind == "delim":
+            style = "punctuation.delimiter"
+        elif kind == "ident":
+            if token_text in ("True", "False", "true", "false"):
+                style = "boolean"
+            elif token_text == "None":
+                style = "constant.builtin"
+            elif token_text in _CONDITIONAL_KEYWORDS:
+                style = "conditional"
+            elif token_text in _REPEAT_KEYWORDS:
+                style = "repeat"
+            elif token_text in _DSL_WORD_OPS:
+                style = "keyword.operator"
+            elif token_text in _DSL_KEYWORDS:
+                style = "keyword"
+            elif token_text in _DSL_TASK_NAMES and end < line_len and line[end] == ".":
+                style = "class"
+            elif token_text in _DSL_ACTION_NAMES:
+                style = "function.call"
+            elif token_text in _DSL_STATE_NAMES:
+                style = "constant.builtin"
+            elif token_text in _DSL_MODIFIER_NAMES:
+                style = "type.builtin"
+            elif end < line_len and line[end] == "(":
+                style = "function"
+        if style is not None:
+            spans.append((byte_start, byte_end, style))
+    return spans
 
 
 class CodeEditorArea(TextArea):
-    """支持 Python 语法高亮、Vim 模式（含 jj/jk 映射）、代码补全按键拦截与自动滚屏的代码编辑框。"""
+    """支持 .oas 高层/底层双语法高亮、智能缩进、Vim 模式（含 jj/jk 映射）与代码补全的编辑框。"""
 
     _VIM_INSERT_MAP_TIMEOUT: float = 0.45
     _VIM_INDENT_WIDTH: int = 4
@@ -288,7 +366,7 @@ class CodeEditorArea(TextArea):
     def __init__(self, text: str = "", *, vim_enabled: bool = True, **kwargs) -> None:
         super().__init__(
             text,
-            language="python",
+            language=None,
             theme="vscode_dark",
             show_line_numbers=True,
             **kwargs,
@@ -309,26 +387,21 @@ class CodeEditorArea(TextArea):
 
     def _build_highlight_map(self) -> None:
         super()._build_highlight_map()
-        if self._highlights or _PYTHON_LEXER is None or not self.text:
+        if not self.text:
             return
         highlights = self._highlights
-        row = 0
-        byte_col = 0
-        for token_type, value in _PYTHON_LEXER.get_tokens(self.text):
-            if not value:
-                continue
-            style_name = _map_pygments_highlight(token_type, value)
-            parts = value.split("\n")
-            for idx, part in enumerate(parts):
-                if idx > 0:
-                    row += 1
-                    byte_col = 0
-                if not part:
-                    continue
-                part_bytes = len(part.encode("utf-8"))
-                if style_name is not None:
-                    highlights[row].append((byte_col, byte_col + part_bytes, style_name))
-                byte_col += part_bytes
+        highlights.clear()
+        for row, line in enumerate(self.text.split("\n")):
+            spans = _highlight_oas_line(line)
+            if spans:
+                highlights[row] = spans
+
+    def _indent_after_line(self, line: str) -> str:
+        base = line[: len(line) - len(line.lstrip())]
+        code_part = line.split("#", 1)[0].rstrip()
+        if code_part.endswith(":"):
+            return base + (" " * self._VIM_INDENT_WIDTH)
+        return base
 
     def _ensure_cursor_visible(self) -> None:
         self.scroll_cursor_visible(animate=False)
@@ -1381,7 +1454,7 @@ class CodeEditorArea(TextArea):
             self.move_cursor((row, len(line)))
             return True
         if char == "o":
-            indent = line[: len(line) - len(line.lstrip())]
+            indent = self._indent_after_line(line)
             self.replace(f"\n{indent}", start=(row, len(line)), end=(row, len(line)))
             self._set_vim_mode("INSERT")
             self.move_cursor((row + 1, len(indent)))
@@ -1688,6 +1761,19 @@ class CodeEditorArea(TextArea):
                         self._ensure_cursor_visible()
                         return
 
+            if event.key == "enter" and (not self.vim_enabled or self.vim_mode == "INSERT"):
+                event.prevent_default()
+                event.stop()
+                self._clear_insert_j()
+                start, end = sorted((self.selection.start, self.selection.end))
+                lines = self._lines()
+                cur_line = lines[start[0]] if start[0] < len(lines) else ""
+                indent = self._indent_after_line(cur_line[: start[1]])
+                self.replace(f"\n{indent}", start=start, end=end)
+                self.move_cursor((start[0] + 1, len(indent)))
+                self._ensure_cursor_visible()
+                return
+
         await super()._on_key(event)
         self._ensure_cursor_visible()
 
@@ -1953,6 +2039,8 @@ class ScriptEditorModal(ModalScreen[Optional[tuple[str, str, str]]]):
             "func": "#d2a8ff",
             "keyword": "#ff7b72",
             "value": "#a5d6ff",
+            "unit": "#7ee787",
+            "event": "#f0883e",
             "var": "#c9d1d9",
         }
         for item in self._completion_items:
@@ -2088,7 +2176,8 @@ class ScriptEditorModal(ModalScreen[Optional[tuple[str, str, str]]]):
         try:
             validate_script(code)
             self._last_check_ok = True
-            self._set_status("✓ 语法正常", "#3fb950")
+            mode_label = "高层 .oas" if is_high_level_dsl(code) else "底层 IR"
+            self._set_status(f"✓ {mode_label} 语法正常", "#3fb950")
             return True
         except ScriptSyntaxError as exc:
             self._last_check_ok = False

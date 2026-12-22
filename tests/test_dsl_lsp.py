@@ -223,3 +223,35 @@ def test_lsp_stdio_roundtrip() -> None:
     # hover returned explore.run docs
     hover_resp = next(r for r in responses if r.get("id") == 3)
     assert "explore.run" in hover_resp["result"]["contents"]["value"]
+
+
+def test_lsp_high_level_hover_phrases_and_keywords() -> None:
+    from onmyoji.dsl_lsp import compute_hover
+
+    code = (
+        "stop when stamina < 30\n"
+        "whenever tickets full:\n"
+        "    orochi 11\n"
+        "on storage_full:\n"
+        "    return courtyard\n"
+    )
+    h_stop = compute_hover(code, 0, 2)
+    assert h_stop is not None
+    assert "stop when" in h_stop["contents"]["value"]
+
+    h_tickets = compute_hover(code, 1, 12)
+    assert h_tickets is not None
+    assert "tickets" in h_tickets["contents"]["value"]
+
+    h_orochi = compute_hover(code, 2, 6)
+    assert h_orochi is not None
+    assert "orochi" in h_orochi["contents"]["value"]
+
+    h_event = compute_hover(code, 3, 5)
+    assert h_event is not None
+    assert "storage_full" in h_event["contents"]["value"]
+
+    h_return = compute_hover(code, 4, 6)
+    assert h_return is not None
+    assert "return courtyard" in h_return["contents"]["value"]
+

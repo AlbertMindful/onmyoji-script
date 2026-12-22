@@ -53,23 +53,24 @@ DEFAULT_BUILTIN_SCRIPTS_DIR = Path(__file__).resolve().parent / "builtin_scripts
 SCRIPT_FILE_SUFFIXES: tuple[str, ...] = (".oas", ".dsl")
 
 DEFAULT_SCRIPT_TEMPLATE = """\
-# Custom workflow — supports def/return, f-strings, task presets & farm_cycle()
-# Tasks:   explore / realm_raid / soul_zone / equip_souls (.run / .run_when / .run_until / .run_while / .preset)
-# High-level: farm_cycle(until, target_stamina=None, max_minutes=None, explore_team=None, raid_team=None, ...)
-# Helpers: return_courtyard(), wait(seconds=1.0), log(*args), stop(reason="")
-# State:   tickets, ticket_cap, tickets_full, tickets_empty, has_tickets,
-#          stamina, stamina_spent, has_stamina, battles, wins, losses, win_rate,
-#          elapsed_seconds, elapsed_minutes, elapsed_hours, stamina_per_hour,
-#          current_team, current_group
+# 高层 .oas 脚本模板（按 F1 查看语法手册，Ctrl+Space 触发补全）
+params:
+    budget   = 1200 stamina
+    reserve  = 300 stamina
+    duration = 2h
 
-exp_farm = explore.preset(difficulty="hard", buffs=["exp", "drop"])
+stop when elapsed >= duration or spent >= budget
+keep reserve
 
-while has_stamina or has_tickets:
-    exp_farm.run_until(tickets_full or not has_stamina)
-    realm_raid.run_until(tickets_empty)
+whenever tickets full:
+    raid with "默认/结界突破" until tickets == 0
 
-log(f"Done: battles={battles}, stamina_spent={stamina_spent}, elapsed={elapsed_minutes:.1f}m")
-return_courtyard()
+repeat:
+    explore hard (exp, drop) with "默认/探索" for 2 chapters
+
+finally:
+    log f"完成: 战斗 {battles} 场, 耗体 {stamina_spent}, 耗时 {elapsed_minutes:.1f}m"
+    return courtyard
 """
 
 
@@ -2886,50 +2887,169 @@ _STATE_COMPLETIONS: tuple[CompletionItem, ...] = (
     CompletionItem("last_stop_reason", "last_stop_reason", "state", "str", "Last stop reason"),
 )
 
-_TOP_LEVEL_COMPLETIONS: tuple[CompletionItem, ...] = (
-    CompletionItem("explore", "explore", "task", "task", "Exploration task (.run / .run_when / .run_until / .run_while / .preset)"),
-    CompletionItem("realm_raid", "realm_raid", "task", "task", "Realm Raid task (.run / .run_when / .run_until / .run_while / .preset)"),
-    CompletionItem("soul_zone", "soul_zone", "task", "task", "Soul Zone task (.run / .run_when / .run_until / .run_while / .preset)"),
-    CompletionItem("equip_souls", "equip_souls", "task", "task", "Equip preset souls (.run / .use / .ensure / .run_when / .preset)"),
-    CompletionItem("farm_cycle", "farm_cycle(", "func", "(until, target_stamina=..., explore_team=..., raid_team=...)", "Explore <-> Realm Raid loop with auto soul switching"),
-    CompletionItem("param", "param(", "func", "(name, default=None)", "Read an input parameter with a default value"),
-    CompletionItem("params", "params", "state", "dict", "Dictionary of input parameters passed to the script"),
-    CompletionItem("run_script", "run_script(", "func", "(name, **params)", "Run a built-in or user DSL script with optional params"),
-    CompletionItem("stop when", "stop when ", "keyword", "guard", "High-level global stop condition (e.g. stop when elapsed >= 2h)"),
-    CompletionItem("keep", "keep ", "keyword", "guard", "High-level global stamina reserve (e.g. keep 300 stamina)"),
-    CompletionItem("whenever", "whenever ", "keyword", "guard", "High-level reactive guard (e.g. whenever tickets full:)"),
-    CompletionItem("repeat", "repeat:", "keyword", "loop", "High-level repeat loop block"),
-    CompletionItem("raid", "raid ", "task", "action", "High-level realm raid action (raid with '...' until tickets == 0)"),
-    CompletionItem("orochi", "orochi ", "task", "action", "High-level Orochi soul zone (orochi '悲鸣' for 15 battles)"),
-    CompletionItem("himiko", "himiko ", "task", "action", "High-level Himiko soul zone (himiko '三层' for 15 battles)"),
-    CompletionItem("sea", "sea ", "task", "action", "High-level Sea of Eternity (sea '四层' for 15 battles)"),
-    CompletionItem("sougenbi", "sougenbi ", "task", "action", "High-level Sougenbi (sougenbi '痴' for 10 battles)"),
-    CompletionItem("finally", "finally:", "keyword", "block", "High-level cleanup block executed at script end"),
-    *_STATE_COMPLETIONS,
-    CompletionItem("state", "state", "state", "object", "Live state object"),
-    CompletionItem("return_courtyard", "return_courtyard()", "func", "()", "Navigate back to Courtyard"),
-    CompletionItem("wait", "wait(", "func", "(seconds=1.0)", "Sleep for N seconds (default 1.0)"),
-    CompletionItem("log", "log(", "func", "(*args)", "Write message or status summary to logs"),
-    CompletionItem("stop", "stop(", "func", "(reason='')", "Cleanly stop script execution early"),
-    CompletionItem("def", "def ", "keyword", "func", "Define reusable workflow function"),
-    CompletionItem("return", "return ", "keyword", "control", "Return value from function"),
-    CompletionItem("while", "while ", "keyword", "loop", "Loop while condition is True"),
-    CompletionItem("for", "for ", "keyword", "loop", "Iterate over sequence or range(...)"),
-    CompletionItem("range", "range(", "func", "(n)", "Generate integer sequence"),
-    CompletionItem("enumerate", "enumerate(", "func", "(seq)", "Iterate with (index, item) pairs"),
-    CompletionItem("zip", "zip(", "func", "(a, b)", "Iterate paired sequences"),
-    CompletionItem("round", "round(", "func", "(x, n)", "Round numeric value"),
-    CompletionItem("if", "if ", "keyword", "branch", "Conditional branch"),
-    CompletionItem("elif", "elif ", "keyword", "branch", "Else-if branch"),
-    CompletionItem("else", "else:", "keyword", "branch", "Fallback branch"),
-    CompletionItem("and", "and ", "keyword", "logic", "Logical AND"),
-    CompletionItem("or", "or ", "keyword", "logic", "Logical OR"),
-    CompletionItem("not", "not ", "keyword", "logic", "Logical NOT"),
-    CompletionItem("break", "break", "keyword", "control", "Exit current loop"),
-    CompletionItem("continue", "continue", "keyword", "control", "Next loop iteration"),
-    CompletionItem("True", "True", "value", "bool", "Boolean True"),
-    CompletionItem("False", "False", "value", "bool", "Boolean False"),
+_HIGH_LEVEL_TOP_COMPLETIONS: tuple[CompletionItem, ...] = (
+    CompletionItem("params:", "params:", "keyword", "block", "声明脚本可配置参数（支持单位如 1200 stamina / 2h / orochi '悲鸣'）"),
+    CompletionItem("stop when", "stop when ", "keyword", "guard", "全局停止条件，如 stop when elapsed >= 2h or spent >= budget"),
+    CompletionItem("keep", "keep ", "keyword", "guard", "全局保底体力，如 keep 300 stamina 或 keep reserve"),
+    CompletionItem("whenever", "whenever ", "keyword", "guard", "响应式守护规则，如 whenever tickets full:"),
+    CompletionItem("repeat:", "repeat:", "keyword", "loop", "循环块（repeat: / repeat N: / repeat until 条件: / repeat while 条件:）"),
+    CompletionItem("task", "task ", "keyword", "block", "定义可复用高层子任务，如 task farm_souls:"),
+    CompletionItem("on", "on ", "keyword", "event", "事件处理块或行内兜底（on stamina_low: / on storage_full -> ...）"),
+    CompletionItem("finally:", "finally:", "keyword", "block", "脚本结束前始终执行的收尾块（如 return courtyard）"),
+    CompletionItem("explore", "explore ", "task", "action", "探索副本：explore [hard|normal] [(exp, drop)] [with '阵容'] [for N chapters|battles | until ...]"),
+    CompletionItem("raid", "raid ", "task", "action", "结界突破：raid [with '阵容'] [attempts N] [leave N tickets] [for N rounds|battles | until ...]"),
+    CompletionItem("orochi", "orochi ", "task", "action", "八岐大蛇：orochi '悲鸣' [with '阵容'] [for N battles | until ...]"),
+    CompletionItem("himiko", "himiko ", "task", "action", "日轮之陨：himiko '日蚀' [with '阵容'] [for N battles | until ...]"),
+    CompletionItem("sea", "sea ", "task", "action", "永生之海：sea '肆层' [with '阵容'] [for N battles | until ...]"),
+    CompletionItem("sougenbi", "sougenbi ", "task", "action", "业原火：sougenbi '痴之阵' [with '阵容'] [for N battles | until ...]"),
+    CompletionItem("equip", "equip ", "task", "action", "切换御魂预设：equip '分组/阵容'"),
+    CompletionItem("run", "run ", "task", "action", "执行已定义 task、soul 参数或外部 .oas 脚本"),
+    CompletionItem("return courtyard", "return courtyard", "func", "action", "返回庭院"),
+    CompletionItem("wait", "wait ", "func", "action", "等待时长，如 wait 3s 或 wait 500ms"),
+    CompletionItem("log", "log ", "func", "action", "输出日志，如 log f'已耗体力 {stamina_spent}'"),
+    CompletionItem("stop", "stop", "keyword", "control", "提前安全结束脚本（可选附带原因文本）"),
 )
+
+_TOP_LEVEL_COMPLETIONS: tuple[CompletionItem, ...] = (
+    *_HIGH_LEVEL_TOP_COMPLETIONS,
+    CompletionItem("if", "if ", "keyword", "branch", "条件分支"),
+    CompletionItem("elif", "elif ", "keyword", "branch", "否则如果分支"),
+    CompletionItem("else:", "else:", "keyword", "branch", "否则分支"),
+    CompletionItem("and", "and ", "keyword", "logic", "逻辑与"),
+    CompletionItem("or", "or ", "keyword", "logic", "逻辑或"),
+    CompletionItem("not", "not ", "keyword", "logic", "逻辑非"),
+    *_STATE_COMPLETIONS,
+    CompletionItem("elapsed", "elapsed", "state", "seconds", "高层别名：已运行秒数（可与 2h / 90m / 30s 比较）"),
+    CompletionItem("spent", "spent", "state", "int", "高层别名：累计消耗体力（等同 stamina_spent）"),
+    CompletionItem("stamina_low", "stamina_low", "state", "bool", "体力触及 keep 保底线或不足"),
+    CompletionItem("realm_raid", "realm_raid", "task", "task", "底层结界突破对象"),
+    CompletionItem("soul_zone", "soul_zone", "task", "task", "底层御魂副本对象"),
+    CompletionItem("equip_souls", "equip_souls", "task", "task", "底层御魂切换对象"),
+    CompletionItem("farm_cycle", "farm_cycle(", "func", "(until, ...)", "底层探索↔突破循环函数"),
+    CompletionItem("param", "param(", "func", "(name, default=None)", "读取输入参数"),
+    CompletionItem("run_script", "run_script(", "func", "(name, **params)", "调用其他 .oas 脚本"),
+    CompletionItem("state", "state", "state", "object", "实时状态对象"),
+    CompletionItem("return_courtyard", "return_courtyard()", "func", "()", "返回庭院"),
+    CompletionItem("def", "def ", "keyword", "func", "定义函数"),
+    CompletionItem("return", "return ", "keyword", "control", "函数返回值"),
+    CompletionItem("while", "while ", "keyword", "loop", "条件循环"),
+    CompletionItem("for", "for ", "keyword", "loop", "遍历循环"),
+    CompletionItem("range", "range(", "func", "(n)", "整数序列"),
+    CompletionItem("break", "break", "keyword", "control", "跳出循环"),
+    CompletionItem("continue", "continue", "keyword", "control", "继续下一轮循环"),
+    CompletionItem("True", "True", "value", "bool", "布尔真"),
+    CompletionItem("False", "False", "value", "bool", "布尔假"),
+)
+
+_HL_EXPLORE_MODIFIERS: tuple[CompletionItem, ...] = (
+    CompletionItem("hard", "hard ", "value", "difficulty", "困难难度（默认）"),
+    CompletionItem("normal", "normal ", "value", "difficulty", "普通难度"),
+    CompletionItem("(exp, drop)", "(exp, drop) ", "value", "buffs", "优先打经验 + 掉落怪"),
+    CompletionItem("(exp)", "(exp) ", "value", "buffs", "只打经验怪"),
+    CompletionItem("(drop)", "(drop) ", "value", "buffs", "只打掉落怪"),
+    CompletionItem("(coin)", "(coin) ", "value", "buffs", "只打金币怪"),
+    CompletionItem("with", "with ", "keyword", "team", "指定 preset_team，如 with \"默认/探索\""),
+    CompletionItem("for", "for ", "keyword", "limit", "指定刷取数量，如 for 2 chapters 或 for 10 battles"),
+    CompletionItem("until", "until ", "keyword", "cond", "循环直到条件满足，如 until tickets full"),
+    CompletionItem("while", "while ", "keyword", "cond", "条件为真时持续刷，如 while has_stamina"),
+)
+
+_HL_RAID_MODIFIERS: tuple[CompletionItem, ...] = (
+    CompletionItem("with", "with ", "keyword", "team", "指定 preset_team，如 with \"默认/结界突破\""),
+    CompletionItem("attempts", "attempts ", "keyword", "retry", "同目标最大尝试次数，如 attempts 2"),
+    CompletionItem("leave", "leave ", "keyword", "keep", "保留突破券数量，如 leave 5 tickets"),
+    CompletionItem("for", "for ", "keyword", "limit", "指定轮数或场数，如 for 2 rounds / for 9 battles"),
+    CompletionItem("until", "until ", "keyword", "cond", "循环直到条件满足，如 until tickets == 0"),
+    CompletionItem("while", "while ", "keyword", "cond", "条件为真时持续突破，如 while has_tickets"),
+)
+
+_HL_SOUL_MODIFIERS: tuple[CompletionItem, ...] = (
+    CompletionItem("with", "with ", "keyword", "team", "指定 preset_team，如 with \"御魂/魂土\""),
+    CompletionItem("for", "for ", "keyword", "limit", "指定刷取场数，如 for 15 battles"),
+    CompletionItem("until", "until ", "keyword", "cond", "循环直到条件满足，如 until stamina_low"),
+    CompletionItem("while", "while ", "keyword", "cond", "条件为真时持续刷，如 while has_stamina"),
+)
+
+_HL_SOUL_STAGE_COMPLETIONS: dict[str, tuple[CompletionItem, ...]] = {
+    "orochi": (
+        CompletionItem('"悲鸣"', '"悲鸣" ', "value", "魂土", "八岐大蛇·悲鸣（魂土）"),
+        CompletionItem('"神罚"', '"神罚" ', "value", "魂王", "八岐大蛇·神罚（魂王）"),
+        CompletionItem('"拾层"', '"拾层" ', "value", "魂十", "八岐大蛇·拾层（魂十）"),
+    ),
+    "himiko": (
+        CompletionItem('"日蚀"', '"日蚀" ', "value", "日轮", "日轮之陨·日蚀"),
+        CompletionItem('"叁层"', '"叁层" ', "value", "日轮", "日轮之陨·叁层"),
+    ),
+    "sea": (
+        CompletionItem('"肆层"', '"肆层" ', "value", "永生之海", "永生之海·肆层"),
+        CompletionItem('"叁层"', '"叁层" ', "value", "永生之海", "永生之海·叁层"),
+    ),
+    "sougenbi": (
+        CompletionItem('"痴之阵"', '"痴之阵" ', "value", "业原火", "业原火·痴之阵"),
+        CompletionItem('"嗔之阵"', '"嗔之阵" ', "value", "业原火", "业原火·嗔之阵"),
+        CompletionItem('"贪之阵"', '"贪之阵" ', "value", "业原火", "业原火·贪之阵"),
+    ),
+}
+
+_HL_CONDITION_COMPLETIONS: tuple[CompletionItem, ...] = (
+    CompletionItem("elapsed", "elapsed ", "state", "seconds", "已运行时长（如 elapsed >= 2h / 90m）"),
+    CompletionItem("spent", "spent ", "state", "stamina", "累计消耗体力（如 spent >= 1200 stamina）"),
+    CompletionItem("tickets full", "tickets full", "state", "bool", "突破券已满（30/30）"),
+    CompletionItem("tickets empty", "tickets empty", "state", "bool", "突破券已清空（== 0）"),
+    CompletionItem("stamina_low", "stamina_low", "state", "bool", "体力触及 keep 保底线或不足"),
+    CompletionItem("tickets", "tickets ", "state", "int", "当前突破券数量"),
+    CompletionItem("stamina", "stamina ", "state", "int", "当前剩余体力"),
+    CompletionItem("has_stamina", "has_stamina", "state", "bool", "仍有足够体力"),
+    CompletionItem("has_tickets", "has_tickets", "state", "bool", "仍有突破券"),
+    CompletionItem("battles", "battles ", "state", "int", "累计战斗场数"),
+    CompletionItem("wins", "wins ", "state", "int", "累计胜场"),
+    CompletionItem("win_rate", "win_rate ", "state", "float", "突破胜率百分比"),
+    CompletionItem("and", "and ", "keyword", "logic", "逻辑与"),
+    CompletionItem("or", "or ", "keyword", "logic", "逻辑或"),
+    CompletionItem("not", "not ", "keyword", "logic", "逻辑非"),
+)
+
+_HL_EVENT_COMPLETIONS: tuple[CompletionItem, ...] = (
+    CompletionItem("storage_full", "storage_full", "event", "御魂满仓", "御魂上限已满时触发（常用于行内 on storage_full -> ...）"),
+    CompletionItem("stamina_low", "stamina_low", "event", "体力触底", "体力触及 keep 保底线或耗尽时触发（常用于顶层 on stamina_low:）"),
+    CompletionItem("realm_tickets_full", "realm_tickets_full", "event", "满突破券", "探索时突破券已满停止"),
+    CompletionItem("no_tickets", "no_tickets", "event", "无突破券", "突破券不足时触发"),
+    CompletionItem("insufficient_stamina", "insufficient_stamina", "event", "体力不足", "体力不足时触发"),
+)
+
+_HL_PARAM_VALUE_COMPLETIONS: tuple[CompletionItem, ...] = (
+    CompletionItem("1200 stamina", "1200 stamina", "value", "体力", "体力预算单位（自动编译为 1200）"),
+    CompletionItem("300 stamina", "300 stamina", "value", "体力", "保底体力单位（自动编译为 300）"),
+    CompletionItem("2h", "2h", "value", "时长", "小时时长字面量（自动编译为秒）"),
+    CompletionItem("90m", "90m", "value", "时长", "分钟时长字面量（自动编译为秒）"),
+    CompletionItem('orochi "悲鸣"', 'orochi "悲鸣"', "value", "御魂", "八岐大蛇·悲鸣（魂土）副本规格"),
+    CompletionItem('orochi "神罚"', 'orochi "神罚"', "value", "御魂", "八岐大蛇·神罚（魂王）副本规格"),
+    CompletionItem('himiko "日蚀"', 'himiko "日蚀"', "value", "御魂", "日轮之陨·日蚀副本规格"),
+    CompletionItem('sea "肆层"', 'sea "肆层"', "value", "御魂", "永生之海·肆层副本规格"),
+    CompletionItem('sougenbi "痴之阵"', 'sougenbi "痴之阵"', "value", "御魂", "业原火·痴之阵副本规格"),
+)
+
+_HL_CLAUSE_HINTS: dict[str, str] = {
+    "params": "语法: params: 下方缩进写 `名称 = 默认值`（支持 1200 stamina / 2h / orochi \"悲鸣\"）",
+    "stop when": "语法: stop when <条件>  例: stop when elapsed >= 2h or spent >= budget",
+    "keep": "语法: keep <体力值>  例: keep 300 stamina 或 keep reserve",
+    "whenever": "语法: whenever <条件>:  例: whenever tickets full:（满足时自动插队执行）",
+    "repeat": "语法: repeat: / repeat N: / repeat until <条件>: / repeat while <条件>:",
+    "task": "语法: task <名称>:  定义可复用高层子任务，之后用 `run <名称>` 或直接 `<名称>` 调用",
+    "on": "语法: 顶层 `on stamina_low:` 或动作缩进下 `on storage_full -> <兜底动作>`",
+    "finally": "语法: finally:  脚本结束前始终执行（常放 log / return courtyard）",
+    "explore": "语法: explore [hard|normal] [(exp, drop)] [with \"分组/阵容\"] [for N chapters|battles | until/while 条件]",
+    "raid": "语法: raid [with \"分组/阵容\"] [attempts N] [leave N tickets] [for N rounds|battles | until/while 条件]",
+    "orochi": "语法: orochi \"悲鸣\" [with \"分组/阵容\"] [for N battles | until/while 条件]",
+    "himiko": "语法: himiko \"日蚀\" [with \"分组/阵容\"] [for N battles | until/while 条件]",
+    "sea": "语法: sea \"肆层\" [with \"分组/阵容\"] [for N battles | until/while 条件]",
+    "sougenbi": "语法: sougenbi \"痴之阵\" [with \"分组/阵容\"] [for N battles | until/while 条件]",
+    "equip": "语法: equip \"分组/阵容\"  切换御魂预设（当前已是该阵容时自动跳过）",
+    "run": "语法: run <soul参数|task名|脚本名> [with \"分组/阵容\"] [for N battles|chapters|rounds]",
+    "return courtyard": "语法: return courtyard  导航返回庭院",
+    "wait": "语法: wait <时长>  例: wait 3s 或 wait 500ms",
+    "log": "语法: log <消息>  例: log f\"完成 {battles} 场, 耗体 {stamina_spent}\"",
+}
 
 _CALL_SIGNATURES: dict[str, str] = {
     "explore.run": "explore.run(difficulty='hard', chapters=1, buffs=None, preset_team='', stop_on_full=True, max_stamina=None)",
@@ -3050,6 +3170,7 @@ _PARAM_VALUE_COMPLETIONS: dict[str, tuple[CompletionItem, ...]] = {
 _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ASSIGN_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=", re.MULTILINE)
 _DEF_RE = re.compile(r"^\s*def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", re.MULTILINE)
+_TASK_DEF_RE = re.compile(r"^\s*task\s+([A-Za-z_][A-Za-z0-9_]*)\s*:", re.MULTILINE)
 _PRESET_RE = re.compile(
     r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(explore|realm_raid|soul_zone|equip_souls)\.preset\s*\(",
     re.MULTILINE,
@@ -3137,9 +3258,13 @@ def _filter_items(items: list[CompletionItem], prefix: str) -> list[CompletionIt
 
 
 def _collect_user_symbols(code: str) -> list[CompletionItem]:
-    known = {it.label for it in _TOP_LEVEL_COMPLETIONS}
+    known = {it.label.rstrip(":") for it in _TOP_LEVEL_COMPLETIONS}
     items: list[CompletionItem] = []
     seen: set[str] = set()
+    for task_name in dict.fromkeys(_TASK_DEF_RE.findall(code)):
+        if task_name not in known and task_name not in seen:
+            seen.add(task_name)
+            items.append(CompletionItem(task_name, task_name, "task", "task", "脚本内定义的高层子任务"))
     for fn_name in dict.fromkeys(_DEF_RE.findall(code)):
         if fn_name not in known and fn_name not in seen:
             seen.add(fn_name)
@@ -3147,8 +3272,154 @@ def _collect_user_symbols(code: str) -> list[CompletionItem]:
     for var_name in dict.fromkeys(_ASSIGN_RE.findall(code)):
         if var_name not in known and var_name not in seen:
             seen.add(var_name)
-            items.append(CompletionItem(var_name, var_name, "var", "local", "Script variable / named condition"))
+            items.append(CompletionItem(var_name, var_name, "var", "param/var", "脚本参数或变量"))
     return items
+
+
+def _is_inside_params_block(lines: list[str], row: int) -> bool:
+    """Check whether 0-indexed `row` is indented inside a top-level `params:` block."""
+    if row <= 0 or row >= len(lines):
+        return False
+    cur_line = lines[row]
+    if cur_line and cur_line[0] not in (" ", "\t"):
+        return False
+    for r in range(row - 1, -1, -1):
+        raw = lines[r]
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if raw[0] not in (" ", "\t"):
+            return stripped == "params:"
+    return False
+
+
+def _get_high_level_completions(
+    code: str, lines: list[str], row: int, line_before: str, col: int, *, explicit: bool
+) -> Optional[tuple[int, list[CompletionItem]]]:
+    """Context-aware completions for high-level `.oas` clauses and blocks."""
+    stripped = line_before.lstrip()
+    if not stripped:
+        return None
+
+    # Inside `params:` block after `=`
+    if _is_inside_params_block(lines, row):
+        eq_match = re.search(r"=\s*([A-Za-z0-9_\"']*)$", line_before)
+        if eq_match:
+            prefix = eq_match.group(1)
+            if prefix or explicit:
+                return col - len(prefix), _filter_items(list(_HL_PARAM_VALUE_COMPLETIONS), prefix)
+        return None
+
+    user_syms = _collect_user_symbols(code)
+
+    # Active clause after `->` in inline `on <event> -> ...`
+    arrow_idx = stripped.find("->")
+    if stripped.startswith("on ") and arrow_idx >= 0:
+        after_arrow = stripped[arrow_idx + 2 :].lstrip()
+        if not after_arrow:
+            if explicit or line_before.endswith("-> "):
+                actions = [it for it in _HIGH_LEVEL_TOP_COMPLETIONS if it.kind in ("task", "func")]
+                return col, actions
+            return col, []
+        # Delegate the part after `->` to normal high-level action completion
+        sub_offset = len(line_before) - len(after_arrow)
+        sub_res = _get_high_level_completions(
+            code, lines, row, after_arrow, len(after_arrow), explicit=explicit
+        )
+        if sub_res is not None:
+            return sub_offset + sub_res[0], sub_res[1]
+        return None
+
+    # `on <event>` completion
+    on_match = re.match(r"^on\s+([A-Za-z0-9_]*)$", stripped)
+    if on_match:
+        prefix = on_match.group(1)
+        return col - len(prefix), _filter_items(list(_HL_EVENT_COMPLETIONS), prefix)
+
+    # Condition contexts: `stop when ...`, `whenever ...`, `repeat until/while ...`, `... until/while ...`
+    cond_match = re.search(
+        r"(?:^stop\s+when|^whenever|^repeat\s+(?:until|while)|\b(?:until|while))\s+(?:.*\s+)?([A-Za-z0-9_]*)$",
+        stripped,
+    )
+    if cond_match:
+        prefix = cond_match.group(1)
+        if not prefix and not explicit and not line_before.endswith(" "):
+            return None
+        pool = list(_HL_CONDITION_COMPLETIONS) + [s for s in user_syms if s.kind == "var"]
+        return col - len(prefix), _filter_items(pool, prefix)
+
+    # `keep <value>` completion
+    keep_match = re.match(r"^keep\s+([A-Za-z0-9_]*)$", stripped)
+    if keep_match:
+        prefix = keep_match.group(1)
+        keep_pool = [
+            CompletionItem("300 stamina", "300 stamina", "value", "保底", "保留 300 体力"),
+            CompletionItem("500 stamina", "500 stamina", "value", "保底", "保留 500 体力"),
+            *[s for s in user_syms if s.kind == "var"],
+        ]
+        return col - len(prefix), _filter_items(keep_pool, prefix)
+
+    # Extract head action word when there is at least one space after it
+    head_match = re.match(r"^(explore|raid|orochi|himiko|sea|sougenbi|run)\s+(.*)$", stripped)
+    if not head_match:
+        return None
+    head, rest = head_match.group(1), head_match.group(2)
+
+    # Unit completion right after `for <N> `
+    for_unit_match = re.search(r"\bfor\s+\S+\s+([A-Za-z]*)$", rest)
+    if for_unit_match:
+        prefix = for_unit_match.group(1)
+        if head == "explore":
+            units = [
+                CompletionItem("chapters", "chapters", "unit", "章数", "探索章节轮数"),
+                CompletionItem("battles", "battles", "unit", "场数", "探索战斗场数"),
+            ]
+        elif head == "raid":
+            units = [
+                CompletionItem("rounds", "rounds", "unit", "轮数", "结界突破页数（每页 9 人）"),
+                CompletionItem("battles", "battles", "unit", "场数", "结界突破战斗场数"),
+            ]
+        else:
+            units = [
+                CompletionItem("battles", "battles", "unit", "场数", "御魂副本战斗场数"),
+            ]
+        return col - len(prefix), _filter_items(units, prefix)
+
+    # Unit completion right after `leave <N> `
+    if head == "raid":
+        leave_unit = re.search(r"\bleave\s+\S+\s+([A-Za-z]*)$", rest)
+        if leave_unit:
+            prefix = leave_unit.group(1)
+            return col - len(prefix), _filter_items(
+                [CompletionItem("tickets", "tickets", "unit", "突破券", "保留的突破券数量")], prefix
+            )
+
+    # Inside `with "..."` or right after `with ` -> don't pop unrelated keywords
+    if re.search(r"\bwith\s+(?:\"[^\"]*|'[^']*)$", rest) or re.search(r"\bwith\s+$", rest):
+        return col, []
+
+    # Token prefix being typed at the end of the action clause
+    tok_match = re.search(r"([A-Za-z0-9_(\"']*)$", rest)
+    prefix = tok_match.group(1) if tok_match else ""
+    if not prefix and not explicit and not line_before.endswith(" "):
+        return None
+
+    if head == "explore":
+        pool = list(_HL_EXPLORE_MODIFIERS)
+    elif head == "raid":
+        pool = list(_HL_RAID_MODIFIERS)
+    elif head in _HL_SOUL_STAGE_COMPLETIONS:
+        has_stage = bool(re.search(r'["\']', rest))
+        pool = list(_HL_SOUL_MODIFIERS) if has_stage else list(_HL_SOUL_STAGE_COMPLETIONS[head]) + list(_HL_SOUL_MODIFIERS)
+    elif head == "run":
+        if not rest.strip() or (" " not in rest.strip() and not rest.endswith(" ")):
+            pool = [s for s in user_syms if s.kind in ("task", "var")] + list(_HL_SOUL_MODIFIERS)
+        else:
+            pool = list(_HL_SOUL_MODIFIERS)
+    else:
+        return None
+
+    return col - len(prefix), _filter_items(pool, prefix)
 
 
 def get_completions(
@@ -3219,6 +3490,11 @@ def get_completions(
             pool = call_params + list(_STATE_COMPLETIONS) + user_syms + logic_items
         return col - len(prefix), _filter_items(pool, prefix)
 
+    # 3.5. High-level `.oas` clause context completions
+    hl_res = _get_high_level_completions(code, lines, row, line_before, col, explicit=explicit)
+    if hl_res is not None:
+        return hl_res
+
     # 4. General / top-level identifier completion
     ident_match = re.search(r"([A-Za-z_][A-Za-z0-9_]*)$", line_before)
     prefix = ident_match.group(1) if ident_match else ""
@@ -3256,7 +3532,19 @@ def get_code_hint(code: str, row: int, col: int) -> str:
         if resolved in _CALL_SIGNATURES:
             return f"签名: {_CALL_SIGNATURES[resolved]}"
 
-    # Find word under cursor
+    # 3. High-level `.oas` clause hint for current line
+    stripped = line.lstrip()
+    if stripped.startswith("stop when"):
+        return _HL_CLAUSE_HINTS["stop when"]
+    if stripped.startswith("return courtyard"):
+        return _HL_CLAUSE_HINTS["return courtyard"]
+    first_word_m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)", stripped)
+    if first_word_m:
+        fw = first_word_m.group(1)
+        if fw in _HL_CLAUSE_HINTS and not stripped.startswith(f"{fw}."): 
+            return _HL_CLAUSE_HINTS[fw]
+
+    # 4. Find word under cursor
     left = col
     while left > 0 and (line[left - 1].isalnum() or line[left - 1] == "_"):
         left -= 1
@@ -3273,92 +3561,94 @@ def get_code_hint(code: str, row: int, col: int) -> str:
 
 
 SCRIPT_API_DOCS = """\
-# Custom Script API Reference
+# 高层 .oas 脚本语法手册
 
-## 1. 任务对象与可复用预设 (`.preset()`)
+## 1. 参数与全局护栏（写在脚本顶部）
 
-所有任务对象都支持 `.preset(**defaults)`，把常用参数封装成可复用配置：
-```python
-exp_farm = explore.preset(difficulty="hard", buffs=["exp", "drop"])
-raid_fast = realm_raid.preset(max_attempts=2, refresh_on_fail=True)
+```text
+params:
+    budget   = 1200 stamina    # 体力预算（支持 stamina / battles / chapters / rounds / tickets）
+    reserve  = 300 stamina     # 保底体力
+    duration = 2h              # 时长字面量（支持 2h / 90m / 30s / 500ms）
+    soul     = orochi "悲鸣"   # 御魂副本规格（orochi / himiko / sea / sougenbi）
+
+stop when elapsed >= duration or spent >= budget
+keep reserve
 ```
 
-### `explore`（探索副本）
-- `explore.run(difficulty="hard", chapters=1, buffs=None, buff_mode="any", preset_team="", stop_on_full=True, max_battles=0, max_stamina=None, min_stamina=3, repeat=True, entry=(1450, 680))`
-  - `preset_team` 可选，格式为 `"分组/阵容"` 或 `"阵容"`（留空则不切换）
-- `explore.run_when(cond, ...)`：条件为真时执行（默认 `not tickets_full and has_stamina`）
-- `explore.run_until(cond, ..., max_iterations=200)`：循环直到条件为真（默认 `tickets_full or not has_stamina`）
-- `explore.run_while(cond, ..., max_iterations=200)`：条件为真时持续循环（默认 `has_stamina and not tickets_full`）
-- `explore.preset(...)`：返回绑定默认参数的探索对象
+- `stop when <条件>`：全局停止护栏，条件满足时在每个动作检查点自动收尾。
+- `keep <体力值>`：自动为所有耗体任务注入保底体力，并维护 `stamina_low` 状态。
 
-### `realm_raid`（结界突破）
-- `realm_raid.run(rounds=0, max_battles=0, max_attempts=2, refresh_on_fail=True, auto_refresh=True, min_tickets=1, preset_team="")`
-- `realm_raid.run_when(cond, ...)`：默认 `has_tickets`
-- `realm_raid.run_until(cond, rounds=1/step, ..., max_iterations=200)`：默认 `tickets_empty`
-- `realm_raid.run_while(cond, rounds=1/step, ..., max_iterations=200)`：默认 `has_tickets`
-- `realm_raid.preset(...)`：返回绑定默认参数的结界突破对象
+## 2. 响应式守护（`whenever`）与循环（`repeat`）
 
-### `soul_zone`（御魂副本）
-- `soul_zone.run(dungeon="orochi", stage="悲鸣", max_battles=1, max_stamina=None, min_stamina=12, preset_team="", stop_on_storage_full=True, lock_team=True, auto_battle=True)`
-  - `dungeon` 支持 `"orochi"`(八岐大蛇) / `"sougenbi"`(业原火) / `"himiko"`(日轮之陨) / `"sea"`(永生之海)
-- `soul_zone.run_when(cond, ...)`：默认 `has_stamina`
-- `soul_zone.run_until(cond, ..., max_iterations=200)`：默认 `not has_stamina`
-- `soul_zone.run_while(cond, ..., max_iterations=200)`：默认 `has_stamina`
-- `soul_zone.preset(...)`：返回绑定默认参数的御魂副本对象
+```text
+whenever tickets full:
+    raid with "默认/结界突破" until tickets == 0
 
-### `equip_souls`（装备御魂预设）
-- `equip_souls.run(team, group="", return_after=True, skip_if_same=False)`
-- `equip_souls.use(team, group="")`：`.run()` 的简写别名
-- `equip_souls.ensure(team, group="")`：仅在当前阵容不同时切换（适合放在循环中）
-- `equip_souls.run_when(cond, team, group="")`：条件为真时切换御魂
-- `equip_souls.preset(team=..., group=...)`：返回绑定默认阵容的对象
-
-## 2. 高层抽象：`farm_cycle(...)`（探索 ↔ 结界突破自动循环）
-一句话表达最常见的「满券突破 + 自动换御魂 + 定时/定体力停止」循环：
-```python
-farm_cycle(
-    target_stamina=1000,
-    max_minutes=120,
-    buffs=["exp", "drop"],
-    explore_team="困28狗粮",
-    raid_team="结界突破",
-)
+repeat:
+    explore hard (exp, drop) with "默认/探索" for 2 chapters
+    run soul with "御魂/魂土" for 15 battles
+        on storage_full -> explore hard (exp, drop) with "默认/探索" until tickets full
 ```
-也支持传入动态停止条件：`farm_cycle(elapsed_hours >= 2 or stamina_spent >= 1000, buffs=["exp"])`
 
-## 3. 实时状态变量与命名条件（自动动态求值）
-- 突破券：`tickets` / `ticket_cap` / `tickets_full` / `tickets_empty` / `has_tickets`
-- 体力：`stamina` / `stamina_spent` / `has_stamina`
-- 战绩：`battles` / `wins` / `losses` / `win_rate`（胜率百分比）
-- 时长与效率：`elapsed_seconds` / `elapsed_minutes` / `elapsed_hours` / `stamina_per_hour`
-- 当前预设御魂：`current_team` / `current_group` / `last_stop_reason`
-- 命名条件每轮自动重新求值：
-  `stop_explore = tickets_full or stamina_spent >= 300`
+- `whenever <条件>:`：每步动作前自动检查，条件满足即刻插队执行（如满 30 突破券自动清券）。
+- `repeat:` / `repeat 5:` / `repeat until <条件>:` / `repeat while <条件>:`：循环执行，并在触发 `stop when` 或 `on stamina_low:` 时自动退出。
 
-## 4. 语言表达能力与辅助函数
-- **自定义函数**：`def run_phase(team, chapters=2): ...` 与 `return`
-- **f-string 格式化**：`log(f"耗时 {elapsed_minutes:.1f}m，已耗体力 {stamina_spent}")`
-- **切片与解包**：`a, b = pair`、`for idx, team in enumerate(teams):`、`items[:3]`
-- **辅助函数**：`return_courtyard()`、`wait(seconds=1.0)`、`log(*args)`、`stop(reason="")`
-- **内置函数**：`range`、`len`、`min`、`max`、`abs`、`round`、`sum`、`any`、`all`、`enumerate`、`zip`、`sorted`
-- **控制流与运算符**：`while`、`for`、`if/elif/else`、`break`、`continue`、`and/or/not`、`+ - * / // %`
+## 3. 核心玩法动作（自然短语）
 
-## 5. 示例：自定义函数 + 预设 + 定时日志
-```python
-exp_farm = explore.preset(difficulty="hard", buffs=["exp", "drop"])
+- **探索副本**：`explore [hard|normal] [(exp, drop)] [with "分组/阵容"] [for N chapters|battles | until/while 条件]`
+  - Buff 支持 `(exp)`、`(coin)`、`(drop)` 或组合 `(exp, drop)`。
+- **结界突破**：`raid [with "分组/阵容"] [attempts N] [leave N tickets] [for N rounds|battles | until/while 条件]`
+  - `attempts N`：同一目标最多重试 N 次；`leave N tickets`：保留 N 张突破券。
+- **御魂副本**：
+  - `orochi "悲鸣"` / `orochi "神罚"` / `orochi "拾层"`（八岐大蛇）
+  - `himiko "日蚀"` / `himiko "叁层"`（日轮之陨）
+  - `sea "肆层"`（永生之海）
+  - `sougenbi "痴之阵"`（业原火，不耗体力）
+  - 均支持追加 `with "分组/阵容"`、`for N battles`、`until <条件>`、`while <条件>`。
+- **切换御魂**：`equip "分组/阵容"`（已是该阵容时自动跳过）。
+- **调用子任务/脚本**：`run <soul参数 | task名 | 脚本名> [with "分组/阵容"] [for N battles]`。
 
-def switch_and_raid(team="结界突破"):
-    if not has_tickets:
-        return
-    equip_souls.ensure(team)
-    realm_raid.run_until(tickets_empty)
+## 4. 事件处理、子任务与收尾
 
-while has_stamina and elapsed_minutes < 90:
-    equip_souls.ensure("困28狗粮")
-    exp_farm.run_while(has_stamina and not tickets_full)
-    switch_and_raid()
-    log(f"进度: 体力-{stamina_spent}, 速率 {stamina_per_hour:.0f}/h")
+- **行内兜底**：在动作下方缩进一行 `on <事件> -> <动作>`（如 `on storage_full -> explore ...`）。
+- **顶层事件**：`on stamina_low:` 体力触及 `keep` 保底线后自动转入低耗/零耗体收尾（如突破、业原火）。
+- **复用子任务**：`task clear_tickets:` 定义子任务，正文中直接写 `clear_tickets` 或 `run clear_tickets`。
+- **收尾块**：`finally:` 脚本结束前始终执行，常用 `log ...` 与 `return courtyard`。
+- **辅助指令**：`wait 3s`、`log f"耗体 {stamina_spent}"`、`stop "原因"`、`return courtyard`。
 
-return_courtyard()
+## 5. 常用实时状态与条件
+
+- 突破券：`tickets`、`tickets full`、`tickets empty`、`has_tickets`
+- 体力与时长：`stamina`、`spent`（累计耗体）、`stamina_low`、`elapsed`（已运行秒数，可直接与 `2h`/`90m` 比较）
+- 战绩与日志：`battles`、`wins`、`losses`、`win_rate`、`elapsed_minutes`、`stamina_spent`
+
+## 6. 完整示例
+
+```text
+params:
+    budget   = 1200 stamina
+    reserve  = 300 stamina
+    duration = 2h
+    soul     = orochi "悲鸣"
+
+stop when elapsed >= duration or spent >= budget
+keep reserve
+
+whenever tickets full:
+    raid with "默认/结界突破" attempts 2 until tickets == 0
+
+repeat:
+    explore hard (exp, drop) with "默认/探索" for 2 chapters
+    run soul with "御魂/魂土" for 15 battles
+        on storage_full -> explore hard (exp, drop) with "默认/探索" until tickets full
+
+on stamina_low:
+    raid with "默认/结界突破" until tickets == 0
+    sougenbi "痴之阵" with "御魂/业原火" for 10 battles
+
+finally:
+    log f"完成: {battles} 场, 耗体 {stamina_spent}, 耗时 {elapsed_minutes:.1f}m"
+    return courtyard
 ```
 """

@@ -36,6 +36,9 @@ _LSP_KIND_MAP: dict[str, int] = {
     "attr": 10,      # Property
     "value": 12,     # Value
     "preset": 6,     # Variable
+    "state": 21,     # Constant
+    "unit": 11,      # Unit
+    "event": 23,     # Event
 }
 
 _LINE_NUM_RE = re.compile(r"(?:Line\s+|第\s*)(\d+)", re.IGNORECASE)
@@ -230,8 +233,49 @@ def _extract_symbol_at(line: str, col: int) -> str:
     return line[left:right].strip(".")
 
 
+_HL_EXTRA_HOVER: dict[str, str] = {
+    "with": "**`with`** — 指定任务使用的预设御魂阵容，例如 `with \"默认/探索\"`。",
+    "until": "**`until`** — 循环执行当前动作直到条件成立，例如 `until tickets == 0` 或 `until tickets full`。",
+    "attempts": "**`attempts`** — 结界突破单个目标最多重试次数，例如 `raid attempts 2`。",
+    "leave": "**`leave`** — 结界突破保留指定数量的突破券不打，例如 `raid leave 5 tickets`。",
+    "stamina": "**`stamina`** — 当前剩余体力，也可作数值单位（如 `1200 stamina`）。",
+    "battles": "**`battles`** — 累计战斗场数，也可作 `for N battles` 数量单位。",
+    "chapters": "**`chapters`** — 探索章节轮数单位，用于 `explore ... for N chapters`。",
+    "rounds": "**`rounds`** — 结界突破页数单位（每页 9 人），用于 `raid ... for N rounds`。",
+    "hard": "**`hard`** — 探索困难难度（默认）。",
+    "normal": "**`normal`** — 探索普通难度。",
+}
+
+_MULTIWORD_PHRASES: tuple[str, ...] = (
+    "stop when",
+    "tickets full",
+    "tickets empty",
+    "return courtyard",
+)
+
+
+def _extract_phrase_at(line: str, col: int) -> str:
+    """若光标落在高层多词短语（如 `stop when` / `tickets full`）上则返回该短语。"""
+    if not line:
+        return ""
+    idx = min(max(0, col), len(line) - 1)
+    for phrase in _MULTIWORD_PHRASES:
+        start = 0
+        while True:
+            pos = line.find(phrase, start)
+            if pos < 0:
+                break
+            end = pos + len(phrase)
+            left_ok = pos == 0 or not (line[pos - 1].isalnum() or line[pos - 1] == "_")
+            right_ok = end == len(line) or not (line[end].isalnum() or line[end] == "_")
+            if left_ok and right_ok and pos <= idx < end:
+                return phrase
+            start = pos + 1
+    return ""
+
+
 def _build_hover_index() -> dict[str, str]:
-    """从 onmyoji.dsl 动态汇总所有内置符号、方法、属性与参数的 Markdown 文档。"""
+    """从 onmyoji.dsl 动态汇总高层与底层所有内置符号、方法、属性与参数的 Markdown 文档。"""
     docs: dict[str, str] = {}
 
     call_sigs: dict[str, str] = getattr(dsl, "_CALL_SIGNATURES", {})
@@ -250,39 +294,41 @@ def _build_hover_index() -> dict[str, str]:
             parts.append(item.doc)
         docs[key] = "\n\n".join(parts)
 
-    for item in getattr(dsl, "_ROOT_ITEMS", ()):
-        _merge_item(item.label.rstrip("()"), item)
+    for item in getattr(dsl, "_TOP_LEVEL_COMPLETIONS", ()):
+        _merge_item(item.label.rstrip("():"), item)
 
-    for attr_group_name in ("_STATE_ATTRS", "_RESULT_ATTRS"):
-        for item in getattr(dsl, attr_group_name, ()):
-            _merge_item(item.label, item)
+    for item in getattr(dsl, "_STATE_COMPLETIONS", ()):
+        _merge_item(item.label, item)
 
-    for method_map_name, prefix in (
-        ("_TASK_METHODS", None),
-        ("_EQUIP_METHODS", "equip_souls"),
-    ):
-        items = getattr(dsl, method_map_name, ())
-        if prefix is None:
-            for task in ("explore", "realm_raid", "soul_zone"):
-                for item in items:
-                    mname = item.label.rstrip("()")
-                    _merge_item(f"{task}.{mname}", item)
-        else:
-            for item in items:
-                mname = item.label.rstrip("()")
-                _merge_item(f"{prefix}.{mname}", item)
+    for item in getattr(dsl, "_HL_CONDITION_COMPLETIONS", ()):
+        _merge_item(item.label, item)
+
+    for item in getattr(dsl, "_HL_EVENT_COMPLETIONS", ()):
+        _merge_item(item.label, item)
+
+    for obj_name, members in getattr(dsl, "_MEMBER_COMPLETIONS", {}).items():
+        for item in members:
+            mname = item.label.rstrip("()")
+            _merge_item(f"{obj_name}.{mname}", item)
 
     for param_group_name in (
         "_EXPLORE_PARAMS",
         "_REALM_PARAMS",
         "_SOUL_ZONE_PARAMS",
-        "_EQUIP_PARAMS",
+        "_EQUIP_SOULS_PARAMS",
         "_FARM_CYCLE_PARAMS",
     ):
         for item in getattr(dsl, param_group_name, ()):
             pname = item.label.rstrip("=")
             if pname not in docs:
                 _merge_item(pname, item)
+
+    # 高层子句详细语法提示覆盖/补充
+    for key, hint in getattr(dsl, "_HL_CLAUSE_HINTS", {}).items():
+        docs[key] = f"**`{key}`**（高层 `.oas`）\n\n{hint}"
+
+    for key, md in _HL_EXTRA_HOVER.items():
+        docs.setdefault(key, md)
 
     return docs
 
@@ -291,11 +337,17 @@ _HOVER_INDEX: dict[str, str] = _build_hover_index()
 
 
 def compute_hover(code: str, row: int, col: int) -> Optional[dict[str, Any]]:
-    """返回光标位置符号的 LSP Hover 文档。"""
+    """返回光标位置符号或高层短语的 LSP Hover 文档。"""
     lines = code.splitlines()
     if row < 0 or row >= len(lines):
         return None
-    symbol = _extract_symbol_at(lines[row], col)
+    line = lines[row]
+
+    phrase = _extract_phrase_at(line, col)
+    if phrase and phrase in _HOVER_INDEX:
+        return {"contents": {"kind": "markdown", "value": _HOVER_INDEX[phrase]}}
+
+    symbol = _extract_symbol_at(line, col)
     if not symbol:
         return None
 
@@ -384,7 +436,7 @@ class DSLLanguageServer:
                         "capabilities": {
                             "textDocumentSync": 1,
                             "completionProvider": {
-                                "triggerCharacters": [".", "(", ",", "=", "'", '"'],
+                                "triggerCharacters": [".", "(", ",", "=", "'", '"', " ", ">"],
                                 "resolveProvider": False,
                             },
                             "signatureHelpProvider": {

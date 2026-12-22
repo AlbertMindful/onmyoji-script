@@ -397,8 +397,8 @@ def test_tui_script_editor_syntax_highlighting_completion_docs_and_vim_mode(tmp_
             modal = app.screen
             editor = modal.query_one("#script-code-editor", CodeEditorArea)
 
-            # 1. Python 语法高亮与默认 Vim NORMAL 模式（验证真实高亮映射非空）
-            assert editor.language == "python"
+            # 1. .oas 专用语法高亮与默认 Vim NORMAL 模式（验证真实高亮映射非空）
+            assert editor.language is None
             assert editor.theme == "vscode_dark"
             assert editor.vim_enabled is True
             assert editor.vim_mode == "NORMAL"
@@ -896,6 +896,33 @@ def test_tui_vim_operators_and_text_objects(tmp_path) -> None:
             assert editor.text == ""
 
     asyncio.run(_run())
+
+
+def test_tui_oas_line_highlighter_and_smart_indent() -> None:
+    from onmyoji.tui.app import _highlight_oas_line
+
+    line = "whenever tickets full:  # 满券自动清理"
+    spans = _highlight_oas_line(line)
+    styles = {s for _, _, s in spans}
+    assert "conditional" in styles
+    assert "constant.builtin" in styles
+    assert "comment" in styles
+    # 验证多字节中文注释的 UTF-8 字节偏移准确
+    comment_span = next((a, b) for a, b, s in spans if s == "comment")
+    assert line.encode("utf-8")[comment_span[0]:comment_span[1]].decode("utf-8") == "# 满券自动清理"
+
+    hl_action = _highlight_oas_line("explore hard (exp, drop) -> 30m")
+    action_styles = {s for _, _, s in hl_action}
+    assert "function.call" in action_styles
+    assert "type.builtin" in action_styles
+    assert "operator" in action_styles
+    assert "number" in action_styles
+
+    ir_line = _highlight_oas_line("explore.run_until(difficulty='hard')")
+    ir_styles = {s for _, _, s in ir_line}
+    assert "class" in ir_styles
+    assert "function.call" in ir_styles
+    assert "string" in ir_styles
 
 
 
