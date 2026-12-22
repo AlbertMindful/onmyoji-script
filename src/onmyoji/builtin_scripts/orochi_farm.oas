@@ -1,21 +1,14 @@
-# 内置组合工作流：魂土（八岐大蛇·悲鸣）速刷
+# 内置组合工作流：魂土（八岐大蛇·悲鸣）速刷（高层声明式 DSL）
 # 可直接运行，或在自定义脚本中通过 run_script("orochi_farm", max_battles=50, preset_team="默认/魂土") 复用。
 
-stage = param("stage", "悲鸣")
-max_battles = param("max_battles", 30)
-max_stamina = param("max_stamina", None)
-preset_team = param("preset_team", "")
+params:
+    stage       = "悲鸣"
+    max_battles = 30 battles
+    preset_team = ""
 
-run_script(
-    "soul_zone",
-    dungeon="orochi",
-    stage=stage,
-    max_battles=max_battles,
-    max_stamina=max_stamina,
-    preset_team=preset_team,
-    stop_on_storage_full=True,
-    lock_team=True,
-)
+orochi stage with preset_team for max_battles battles
+    on storage_full -> log("御魂满仓，提前结束魂土")
 
-log(f"魂土结束：战斗 {battles} 场，消耗体力 {stamina_spent}，用时 {elapsed_minutes:.1f}m")
-return_courtyard()
+finally:
+    log(f"魂土结束：战斗 {battles} 场，消耗体力 {stamina_spent}，用时 {elapsed_minutes:.1f}m")
+    return courtyard

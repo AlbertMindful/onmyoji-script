@@ -21,6 +21,11 @@ import re
 import time
 from typing import Any, Callable, Optional
 
+from onmyoji.dsl_frontend import (
+    HighLevelSyntaxError,
+    compile_high_level_dsl,
+    is_high_level_dsl,
+)
 from onmyoji.logger import get_logger
 from onmyoji.tasks import (
     EquipSoulsConfig,
@@ -1474,9 +1479,14 @@ def _validate_script_calls(tree: ast.Module) -> None:
 
 
 def validate_script(code: str) -> ast.Module:
-    """Parse and validate a custom script against the safe AST whitelist and call signatures."""
+    """Parse and validate a custom script (high-level declarative or low-level IR)."""
     if not code or not code.strip():
         raise ScriptSyntaxError("Script cannot be empty")
+    if is_high_level_dsl(code):
+        try:
+            code = compile_high_level_dsl(code)
+        except HighLevelSyntaxError as exc:
+            raise ScriptSyntaxError(str(exc)) from exc
     try:
         tree = ast.parse(code, mode="exec")
     except SyntaxError as exc:
@@ -2885,6 +2895,16 @@ _TOP_LEVEL_COMPLETIONS: tuple[CompletionItem, ...] = (
     CompletionItem("param", "param(", "func", "(name, default=None)", "Read an input parameter with a default value"),
     CompletionItem("params", "params", "state", "dict", "Dictionary of input parameters passed to the script"),
     CompletionItem("run_script", "run_script(", "func", "(name, **params)", "Run a built-in or user DSL script with optional params"),
+    CompletionItem("stop when", "stop when ", "keyword", "guard", "High-level global stop condition (e.g. stop when elapsed >= 2h)"),
+    CompletionItem("keep", "keep ", "keyword", "guard", "High-level global stamina reserve (e.g. keep 300 stamina)"),
+    CompletionItem("whenever", "whenever ", "keyword", "guard", "High-level reactive guard (e.g. whenever tickets full:)"),
+    CompletionItem("repeat", "repeat:", "keyword", "loop", "High-level repeat loop block"),
+    CompletionItem("raid", "raid ", "task", "action", "High-level realm raid action (raid with '...' until tickets == 0)"),
+    CompletionItem("orochi", "orochi ", "task", "action", "High-level Orochi soul zone (orochi '悲鸣' for 15 battles)"),
+    CompletionItem("himiko", "himiko ", "task", "action", "High-level Himiko soul zone (himiko '三层' for 15 battles)"),
+    CompletionItem("sea", "sea ", "task", "action", "High-level Sea of Eternity (sea '四层' for 15 battles)"),
+    CompletionItem("sougenbi", "sougenbi ", "task", "action", "High-level Sougenbi (sougenbi '痴' for 10 battles)"),
+    CompletionItem("finally", "finally:", "keyword", "block", "High-level cleanup block executed at script end"),
     *_STATE_COMPLETIONS,
     CompletionItem("state", "state", "state", "object", "Live state object"),
     CompletionItem("return_courtyard", "return_courtyard()", "func", "()", "Navigate back to Courtyard"),

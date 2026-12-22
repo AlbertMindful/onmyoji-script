@@ -1,0 +1,275 @@
+from __future__ import annotations
+
+import time
+import pytest
+
+from onmyoji.dsl import (
+    ScriptInterpreter,
+    ScriptState,
+    ScriptSyntaxError,
+    load_builtin_script,
+    validate_script,
+)
+from onmyoji.dsl_frontend import (
+    HighLevelSyntaxError,
+    compile_high_level_dsl,
+    is_high_level_dsl,
+)
+from onmyoji.dsl_lsp import compute_completions, compute_diagnostics
+from onmyoji.tasks import (
+    EquipSoulsConfig,
+    EquipSoulsStats,
+    EquipSoulsStopReason,
+    ExplorationConfig,
+    ExplorationStats,
+    MonsterBuff,
+    RealmRaidConfig,
+    RealmRaidStats,
+    RealmRaidStopReason,
+    SoulDungeon,
+    SoulZoneConfig,
+    SoulZoneStats,
+    SoulZoneStopReason,
+    StopReason,
+)
+
+
+def _make_runtime(
+    *,
+    explore_fn=None,
+    raid_fn=None,
+    soul_fn=None,
+    equip_fn=None,
+    courtyard_fn=None,
+    initial_state: ScriptState | None = None,
+    clock_fn=None,
+    logs: list[str] | None = None,
+):
+    logs_list = logs if logs is not None else []
+    interp = ScriptInterpreter(
+        run_exploration=explore_fn or (lambda cfg: ExplorationStats(chapters_completed=1, battles_completed=3, stamina_consumed=9)),
+        run_realm_raid=raid_fn or (lambda cfg: RealmRaidStats(battles_attempted=1, battles_won=1, last_tickets=(0, 30), stop_reason=RealmRaidStopReason.NO_TICKETS)),
+        run_soul_zone=soul_fn or (lambda cfg: SoulZoneStats(battles_completed=1, stamina_consumed=12)),
+        run_equip_souls=equip_fn or (lambda cfg: EquipSoulsStats(equipped=True, matched_team=cfg.team_name, stop_reason=EquipSoulsStopReason.EQUIPPED)),
+        return_courtyard=courtyard_fn or (lambda: None),
+        clock_fn=clock_fn or (lambda: 0.0),
+        log_fn=logs_list.append,
+        initial_state=initial_state,
+    )
+    return interp, logs_list
+
+
+def test_is_high_level_dsl_detection() -> None:
+    assert is_high_level_dsl('explore hard (exp, drop) for 2 chapters')
+    assert is_high_level_dsl('params:\n    budget = 100 stamina\norochi "悲鸣" for 5 battles')
+    assert is_high_level_dsl('stop when elapsed >= 2h\nraid until tickets empty')
+    # Low-level IR scripts must NOT be misclassified
+    assert not is_high_level_dsl('explore.run(difficulty="hard", chapters=2)')
+    assert not is_high_level_dsl('x = param("chapters", 1)\nexplore.run(chapters=x)')
+    assert not is_high_level_dsl('while has_stamina:\n    explore.run()')
+
+
+def test_compile_and_execute_daily_smart_plan_end_to_end() -> None:
+    """Verify full lifecycle: params, keep, whenever tickets full, inline fallback, on stamina_low, finally."""
+    script = load_builtin_script("daily_smart_plan")
+    assert is_high_level_dsl(script.code)
+    compiled = compile_high_level_dsl(script.code)
+    validate_script(script.code)
+    assert "def hl_guard_0():" in compiled
+    assert "soul_zone.run(" in compiled
+
+    events: list[str] = []
+    stamina_now = [360]
+    tickets_now = [28]
+    soul_calls = [0]
+
+    def fake_explore(cfg: ExplorationConfig) -> ExplorationStats:
+        events.append(f"explore:{cfg.difficulty}:{cfg.max_chapters}:{cfg.preset_team}:{cfg.min_stamina}")
+        assert cfg.target_buffs == (MonsterBuff.EXP, MonsterBuff.DROP)
+        stamina_now[0] -= 30
+        tickets_now[0] = min(30, tickets_now[0] + 2)
+        return ExplorationStats(
+            chapters_completed=cfg.max_chapters or 1,
+            battles_completed=3,
+            stamina_consumed=30,
+            last_stamina=stamina_now[0],
+            last_realm_tickets=(tickets_now[0], 30),
+            stop_reason=(
+                StopReason.REALM_TICKETS_FULL
+                if tickets_now[0] >= 30
+                else StopReason.MAX_CHAPTERS_REACHED
+            ),
+        )
+
+    def fake_raid(cfg: RealmRaidConfig) -> RealmRaidStats:
+        events.append(f"raid:{cfg.preset_team}:{cfg.max_attempts_per_target}")
+        tickets_now[0] = 0
+        return RealmRaidStats(
+            battles_attempted=5,
+            battles_won=5,
+            last_tickets=(0, 30),
+            stop_reason=RealmRaidStopReason.NO_TICKETS,
+        )
+
+    def fake_soul(cfg: SoulZoneConfig) -> SoulZoneStats:
+        soul_calls[0] += 1
+        events.append(f"soul:{cfg.dungeon.value}:{cfg.stage}:{cfg.max_battles}:{cfg.preset_team}")
+        if cfg.dungeon is SoulDungeon.SOUGENBI:
+            return SoulZoneStats(
+                battles_completed=cfg.max_battles,
+                stamina_consumed=0,
+                stop_reason=SoulZoneStopReason.MAX_BATTLES_REACHED,
+            )
+        # First soul call triggers storage_full fallback, second drops stamina <= reserve (300)
+        if soul_calls[0] == 1:
+            return SoulZoneStats(
+                battles_completed=2,
+                stamina_consumed=24,
+                last_stamina=stamina_now[0] - 24,
+                stop_reason=SoulZoneStopReason.STORAGE_FULL,
+            )
+        stamina_now[0] = 290
+        return SoulZoneStats(
+            battles_completed=5,
+            stamina_consumed=40,
+            last_stamina=stamina_now[0],
+            stop_reason=SoulZoneStopReason.INSUFFICIENT_STAMINA,
+        )
+
+    def fake_courtyard() -> None:
+        events.append("courtyard")
+
+    interp, logs = _make_runtime(
+        explore_fn=fake_explore,
+        raid_fn=fake_raid,
+        soul_fn=fake_soul,
+        courtyard_fn=fake_courtyard,
+        initial_state=ScriptState(stamina=360, tickets=28, ticket_cap=30),
+    )
+
+    state = interp.execute(script.code)
+
+    # 1. Explore -> tickets hit 30 -> whenever guard runs raid BEFORE soul
+    assert events[0].startswith("explore:困难:2:默认/探索:300")
+    assert events[1] == "raid:默认/结界突破:2"
+    # 2. Soul hits storage_full -> inline fallback explores until tickets full
+    assert events[2] == "soul:orochi:悲鸣:15:御魂/魂土"
+    assert any(e.startswith("explore:困难:") for e in events[3:])
+    # 3. Once stamina <= 300 (reserve), repeat exits -> on stamina_low runs sougenbi
+    assert any(e.startswith("soul:sougenbi:痴之阵:10:御魂/业原火") for e in events)
+    # 4. finally runs return courtyard and logs summary
+    assert events[-1] == "courtyard"
+    assert any("日常托管完成" in msg for msg in logs)
+    assert state.total_battles > 0
+
+
+def test_builtin_orochi_farm_high_level_with_params() -> None:
+    script = load_builtin_script("orochi_farm")
+    assert is_high_level_dsl(script.code)
+    seen_cfg: list[SoulZoneConfig] = []
+    courtyard_called = [False]
+
+    def fake_soul(cfg: SoulZoneConfig) -> SoulZoneStats:
+        seen_cfg.append(cfg)
+        return SoulZoneStats(
+            battles_completed=cfg.max_battles,
+            stamina_consumed=cfg.max_battles * 12,
+            stop_reason=SoulZoneStopReason.STORAGE_FULL,
+        )
+
+    interp, logs = _make_runtime(
+        soul_fn=fake_soul,
+        courtyard_fn=lambda: courtyard_called.__setitem__(0, True),
+    )
+    interp.execute(
+        script.code,
+        params={"stage": "神罚", "max_battles": 20, "preset_team": "御魂/魂王"},
+    )
+
+    assert len(seen_cfg) == 1
+    assert seen_cfg[0].dungeon is SoulDungeon.OROCHI
+    assert seen_cfg[0].stage == "神罚"
+    assert seen_cfg[0].max_battles == 20
+    assert seen_cfg[0].preset_team == "御魂/魂王"
+    assert courtyard_called[0] is True
+    assert any("御魂满仓" in msg for msg in logs)
+    assert any("魂土结束" in msg for msg in logs)
+
+
+def test_task_definitions_repeat_count_and_stop_when_time() -> None:
+    code = """\
+stop when elapsed >= 1m
+
+task quick_step:
+    equip "默认/探索"
+    explore normal (coin) for 1 chapter
+
+repeat 5:
+    quick_step
+    wait 20s
+
+finally:
+    return courtyard
+"""
+    now = [0.0]
+    steps: list[str] = []
+
+    interp = ScriptInterpreter(
+        run_exploration=lambda cfg: (
+            steps.append(f"exp:{cfg.difficulty}"),
+            ExplorationStats(chapters_completed=1, battles_completed=1, stamina_consumed=3),
+        )[1],
+        run_realm_raid=lambda cfg: RealmRaidStats(),
+        run_equip_souls=lambda cfg: (
+            steps.append(f"equip:{cfg.team_name}"),
+            EquipSoulsStats(equipped=True, matched_team=cfg.team_name, stop_reason=EquipSoulsStopReason.EQUIPPED),
+        )[1],
+        return_courtyard=lambda: steps.append("courtyard"),
+        sleep_fn=lambda sec: now.__setitem__(0, now[0] + sec),
+        clock_fn=lambda: now[0],
+    )
+    interp.execute(code)
+    # 0s -> step1 (+20s=20s), step2 (+20s=40s), step3 (+20s=60s >= 1m) -> stops before step 4
+    assert steps.count("exp:普通") == 3
+    assert steps[-1] == "courtyard"
+
+
+def test_high_level_syntax_errors_preserve_line_numbers_and_lsp() -> None:
+    bad_code = """\
+params:
+    budget = 500 stamina
+
+explore hard (invalid_buff) for 2 chapters
+"""
+    with pytest.raises(HighLevelSyntaxError, match="Line 4:"):
+        compile_high_level_dsl(bad_code)
+
+    with pytest.raises(ScriptSyntaxError, match="Line 4:"):
+        validate_script(bad_code)
+
+    diags = compute_diagnostics(bad_code)
+    assert len(diags) == 1
+    assert diags[0]["range"]["start"]["line"] == 3  # 0-indexed line 4
+
+    completions = compute_completions("when", 0, 4)
+    labels = {item["label"] for item in completions}
+    assert "whenever" in labels
+
+
+def test_compile_performance_and_lru_cache() -> None:
+    script = load_builtin_script("daily_smart_plan")
+    compile_high_level_dsl.cache_clear()
+
+    t0 = time.perf_counter()
+    ir1 = compile_high_level_dsl(script.code)
+    cold_ms = (time.perf_counter() - t0) * 1000.0
+
+    t1 = time.perf_counter()
+    for _ in range(100):
+        ir2 = compile_high_level_dsl(script.code)
+    hot_us = ((time.perf_counter() - t1) / 100.0) * 1_000_000.0
+
+    assert ir1 == ir2
+    # Cold compile should be well under 20ms, cached hit well under 50 microseconds
+    assert cold_ms < 20.0
+    assert hot_us < 100.0

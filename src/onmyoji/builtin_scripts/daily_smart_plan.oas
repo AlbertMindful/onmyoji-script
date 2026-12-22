@@ -1,0 +1,35 @@
+# 内置智能日常托管：探索攒券 + 满券自动清结界 + 御魂速刷 + 满仓降级 + 低体保底转无体力玩法
+# 可直接运行，也可通过 run_script("daily_smart_plan", budget=800, duration=3600) 覆盖参数。
+
+params:
+    budget       = 1200 stamina
+    reserve      = 300 stamina
+    duration     = 2h
+    soul         = orochi "悲鸣"
+    explore_team = "默认/探索"
+    raid_team    = "默认/结界突破"
+    soul_team    = "御魂/魂土"
+    sougenbi_team = "御魂/业原火"
+
+# 全局硬约束：超时或超体力预算时自动收尾，并始终保留 reserve 体力底线
+stop when elapsed >= duration or spent >= budget
+keep reserve
+
+# 全局响应式守卫：任意阶段突破券满时，优先切队清完结界突破
+whenever tickets full:
+    raid with raid_team attempts 2 until tickets empty
+
+# 主循环：困难探索与御魂轮换，御魂满仓时自动回退去探索攒券
+repeat:
+    explore hard (exp, drop) with explore_team for 2 chapters
+    run soul with soul_team for 15 battles
+        on storage_full -> explore hard (exp, drop) with explore_team until tickets full
+
+# 体力触底保底：切入不消耗体力的结界突破与业原火
+on stamina_low:
+    raid with raid_team until tickets empty
+    sougenbi "痴之阵" with sougenbi_team for 10 battles
+
+finally:
+    log(f"日常托管完成：共 {battles} 场，消耗体力 {stamina_spent}，用时 {elapsed_minutes:.1f}m")
+    return courtyard

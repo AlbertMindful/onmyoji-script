@@ -1,8 +1,67 @@
 # Onmyoji Auto Script DSL 编写指南
 
-这是一个类 Python 语法的安全自动化脚本语言（DSL），用来把**探索、结界突破、御魂副本、装备御魂**组合成可复用、带条件判断和循环的挂机流程。
+Onmyoji Auto Script 采用**双层 DSL 架构**，统一使用 `.oas` 文件：
 
-## 1. 快速开始
+1. **高层声明式 / 响应式 DSL（推荐用于日常编排）**：更贴近自然表达，直接写 `params:`、`stop when`、`keep`、`whenever`、`repeat:`、`on <event>`、`finally:` 以及自然单位（`2h`、`1200 stamina`、`15 battles`、`tickets full`）。
+2. **底层类 Python IR（精确控制与扩展）**：保留完整的过程式控制流（`def`、`for`、`while`、推导式、`.preset()`），高层 DSL 会通过 LRU 缓存一次性编译（降级）为底层 IR，由同一个 `ScriptInterpreter` 执行，**几乎零额外运行开销**。
+
+---
+
+## 0. 高层声明式语法速览（推荐）
+
+把「预算、保底体力、满券清结界、满仓降级、低体切无体力玩法、收尾回庭院」自然地写成声明与规则：
+
+```oas
+params:
+    budget   = 1200 stamina
+    reserve  = 300 stamina
+    duration = 2h
+    soul     = orochi "悲鸣"
+
+stop when elapsed >= duration or spent >= budget
+keep reserve
+
+whenever tickets full:
+    raid with "默认/结界突破" until tickets empty
+
+repeat:
+    explore hard (exp, drop) with "默认/探索" for 2 chapters
+    run soul with "御魂/魂土" for 15 battles
+        on storage_full -> explore hard (exp, drop) with "默认/探索" until tickets full
+
+on stamina_low:
+    raid with "默认/结界突破" until tickets empty
+    sougenbi "痴之阵" with "御魂/业原火" for 10 battles
+
+finally:
+    return courtyard
+```
+
+### 高层语法要素
+
+- **参数块 `params:`**：声明可被 `run_script(..., budget=800)` 覆盖的参数；支持御魂规格字面量（如 `soul = orochi "悲鸣"`）。
+- **自然单位与别名**：
+  - 时间：`2h`、`90m`、`30s`、`500ms`（编译为秒数）
+  - 计数：`1200 stamina`、`15 battles`、`2 chapters`、`3 rounds`、`30 tickets`
+  - 状态简写：`spent`（`stamina_spent`）、`elapsed`（`elapsed_seconds`）、`tickets full`（`tickets_full`）、`tickets empty`（`tickets_empty`）
+- **全局约束与守卫**：
+  - `stop when <条件>`：全局停止条件，会在循环与每个动作前动态检查
+  - `keep <体力>`：保留体力底线，自动传递给 `explore` / `soul_zone` 的 `min_stamina` 并驱动 `stamina_low`
+  - `whenever <条件>:`：响应式守卫，每次动作前自动检查并在命中时插入执行
+- **领域动作**：
+  - `explore [hard|normal] [(exp, drop, coin)] [with "阵容"] [for N chapters|battles | until <条件> | while <条件>]`
+  - `raid [with "阵容"] [attempts N] [leave N tickets] [for N rounds|battles | until <条件> | while <条件>]`
+  - `orochi | himiko | sea | sougenbi ["层数"] [with "阵容"] [for N battles | until <条件> | while <条件>]`
+  - `equip "阵容"`、`run <目标>`（御魂参数 / 本地 `task` / 其他 `.oas` 脚本）、`wait 2s`、`log "..."`、`return courtyard`、`stop`
+- **异常降级与收尾**：
+  - 行内降级：缩进在动作下方写 `on <stop_reason> -> <动作>`（例如 `on storage_full -> ...`）
+  - 顶层兜底：`on stamina_low:` 或 `on <stop_reason>:`
+  - 子任务复用：`task <name>:` 定义可复用步骤，直接用 `<name>` 或 `run <name>` 调用
+  - 收尾块：`finally:` 统一清理与回庭院
+
+---
+
+## 1. 快速开始（底层 IR 与目录结构）
 
 1. 在项目的 **`configs/scripts/`** 目录下新建一个 **`.oas`** 文件（也支持 `.dsl`），例如：
    ```text
