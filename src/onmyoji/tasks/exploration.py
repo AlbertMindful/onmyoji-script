@@ -183,6 +183,7 @@ class AdaptiveBattleTimer:
         total_duration: float,
         combat_end_elapsed: Optional[float] = None,
         settlement_taps: int = 0,
+        settlement_start_elapsed: Optional[float] = None,
     ) -> float:
         """根据单场战斗观测结果更新预期战斗时长，返回修正后的预期值。"""
         prev = self.expected_duration
@@ -191,11 +192,27 @@ class AdaptiveBattleTimer:
         if combat_end_elapsed is not None:
             observed = max(self.min_duration, float(combat_end_elapsed))
         elif settlement_taps <= 0:
-            observed = max(self.min_duration, total)
-        elif settlement_taps <= 2 and total <= prev + 2.0:
+            # 尚未点击结算即已退出，说明预期明显偏长，主动缩短
+            observed = max(self.min_duration, min(total, prev * 0.85))
+        elif settlement_taps <= 2:
+            # 1~2 下即结算退出，说明进入结算时战斗早已结束，直接缩短
             observed = max(self.min_duration, min(total, prev * 0.82))
+        elif settlement_taps == 3:
+            # 3 下刚好清完胜利+达摩结算，略微偏保守，向更短试探避免只增不减
+            observed = max(self.min_duration, min(total, prev * 0.92))
+        elif settlement_taps == 4:
+            # 4 下处于理想平衡点（刚好踩在战斗结束瞬间），保持稳定不向上漂移
+            observed = max(self.min_duration, total - 2.4) if total < prev else prev
         else:
-            observed = max(self.min_duration, total - 1.2)
+            # >= 5 下说明过早切入结算连点，扣除正常结算耗时(~2.4s)并温和向上修正
+            base_start = (
+                float(settlement_start_elapsed)
+                if settlement_start_elapsed is not None
+                else prev
+            )
+            extra_taps = settlement_taps - 4
+            estimated_combat = min(total - 2.4, base_start + extra_taps * 0.5)
+            observed = max(self.min_duration, estimated_combat)
 
         weight = self.first_alpha if self.sample_count == 0 else self.alpha
         updated = self._clamp((1.0 - weight) * prev + weight * observed)
@@ -1101,6 +1118,7 @@ class ExplorationRunner:
         start: float,
         combat_end_elapsed: Optional[float],
         settlement_taps: int,
+        settlement_start_elapsed: Optional[float] = None,
         stats: Optional[ExplorationStats] = None,
     ) -> None:
         prev = self._battle_timer.expected_duration
@@ -1109,6 +1127,7 @@ class ExplorationRunner:
             total_duration=total,
             combat_end_elapsed=combat_end_elapsed,
             settlement_taps=settlement_taps,
+            settlement_start_elapsed=settlement_start_elapsed,
         )
         if stats is not None:
             stats.final_expected_battle_duration = updated
@@ -1129,6 +1148,7 @@ class ExplorationRunner:
         reward_tickets_counted = False
         in_settlement = False
         combat_end_elapsed: Optional[float] = None
+        settlement_start_elapsed: Optional[float] = None
         settlement_taps = 0
         idle_ticks = 0
         min_idle = max(1, self.config.settlement_idle_ticks)
@@ -1148,6 +1168,7 @@ class ExplorationRunner:
                     start=start,
                     combat_end_elapsed=combat_end_elapsed,
                     settlement_taps=settlement_taps,
+                    settlement_start_elapsed=settlement_start_elapsed,
                     stats=stats,
                 )
                 self._human_pause(self.config.action_delay_range)
@@ -1310,6 +1331,8 @@ class ExplorationRunner:
                 not battle_started and reached_expected and idle_ticks >= required_idle
             ):
                 in_settlement = True
+                if settlement_start_elapsed is None:
+                    settlement_start_elapsed = elapsed
                 self._tap_settlement_area()
                 settlement_taps += 1
             else:

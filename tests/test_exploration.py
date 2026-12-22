@@ -858,13 +858,19 @@ def test_adaptive_battle_timer_shortens_lengthens_and_clamps() -> None:
     assert d1 < 8.0
     assert d1 == pytest.approx(5.8, rel=1e-3)
 
-    # 2) 未检测到「自动」但到点后 2 下就结算完，预期继续适度缩短
-    d2 = timer.record(total_duration=6.2, combat_end_elapsed=None, settlement_taps=2)
+    # 2) 未检测到「自动」但到点后 2~3 下就结算完，即使总耗时为 prev+2.5s 也必须缩短，避免只增不减
+    d2 = timer.record(total_duration=d1 + 2.5, combat_end_elapsed=None, settlement_taps=2)
     assert d2 < d1
+    d2b = timer.record(total_duration=d2 + 2.5, combat_end_elapsed=None, settlement_taps=3)
+    assert d2b < d2
+
+    # 2c) 4 次点击处于平衡点，不向上漂移
+    d2c = timer.record(total_duration=d2b + 2.8, combat_end_elapsed=None, settlement_taps=4)
+    assert d2c == pytest.approx(d2b, rel=1e-6)
 
     # 3) 实际战斗变慢（需要很多次结算点击且总耗时拉长），预期应动态加长
     d3 = timer.record(total_duration=16.2, combat_end_elapsed=None, settlement_taps=8)
-    assert d3 > d2
+    assert d3 > d2c
 
     # 4) 极端值应被安全截断到 [min_duration, max_duration]
     for _ in range(15):
