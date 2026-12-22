@@ -13,6 +13,7 @@ from onmyoji.exceptions import TemplateNotExistedError
 from onmyoji.image import find_image
 from onmyoji.mapping import TEMPLATES
 from onmyoji.tasks.exploration import (
+    AdaptiveBattleTimer,
     ExplorationConfig,
     ExplorationRunner,
     MonsterBuff,
@@ -840,5 +841,118 @@ def test_exploration_stage_still_detected_when_team_lock_icon_changes() -> None:
         )
         is False
     )
+
+
+def test_adaptive_battle_timer_shortens_lengthens_and_clamps() -> None:
+    """验证自适应战斗计时器能根据实际耗时缩短、加长预期，并限制在上下限内。"""
+    timer = AdaptiveBattleTimer(
+        initial_duration=8.0,
+        alpha=0.35,
+        first_alpha=0.55,
+        min_duration=2.0,
+        max_duration=20.0,
+    )
+
+    # 1) 实际战斗比预期快（4s 结束），预期应明显缩短
+    d1 = timer.record(total_duration=5.2, combat_end_elapsed=4.0, settlement_taps=2)
+    assert d1 < 8.0
+    assert d1 == pytest.approx(5.8, rel=1e-3)
+
+    # 2) 未检测到「自动」但到点后 2 下就结算完，预期继续适度缩短
+    d2 = timer.record(total_duration=6.2, combat_end_elapsed=None, settlement_taps=2)
+    assert d2 < d1
+
+    # 3) 实际战斗变慢（需要很多次结算点击且总耗时拉长），预期应动态加长
+    d3 = timer.record(total_duration=16.2, combat_end_elapsed=None, settlement_taps=8)
+    assert d3 > d2
+
+    # 4) 极端值应被安全截断到 [min_duration, max_duration]
+    for _ in range(15):
+        timer.record(total_duration=99.0, combat_end_elapsed=80.0, settlement_taps=1)
+    assert timer.expected_duration <= 20.0
+
+    for _ in range(15):
+        timer.record(total_duration=0.5, combat_end_elapsed=0.2, settlement_taps=0)
+    assert timer.expected_duration >= 2.0
+
+
+def test_handle_battle_uses_expected_duration_and_adapts_without_20s_stall() -> None:
+    """验证未识别到「自动」时按预期战斗时长直接切入快速结算、跳过冗余 OCR，并跨场动态修正预期。"""
+    stage_img = cv2.imread(str(AssetsPath.EXPLORATION_STAGE))
+    assert stage_img is not None
+
+    rng = np.random.default_rng(7)
+    battle_frame = rng.integers(20, 200, size=(900, 1600, 3), dtype=np.uint8)
+
+    class _Clock:
+        def __init__(self) -> None:
+            self.now = 0.0
+
+        def time(self) -> float:
+            return self.now
+
+        def sleep(self, dt: float) -> None:
+            self.now += dt
+
+    class _ScriptedCapturer:
+        def __init__(self, clock: _Clock, exit_after: float) -> None:
+            self.clock = clock
+            self.exit_after = exit_after
+
+        def capture(self) -> np.ndarray:
+            if self.clock.now >= self.exit_after:
+                return stage_img
+            return battle_frame
+
+    clock = _Clock()
+    capturer = _ScriptedCapturer(clock, exit_after=6.15)
+    controller = FakeController()
+    bot = Bot(capturer, controller)  # type: ignore[arg-type]
+
+    ocr_calls = {"n": 0}
+
+    def no_auto_ocr(element: SceneElement, *, screen=None):
+        if element == SceneElement.OCR_BATTLE_AUTO:
+            ocr_calls["n"] += 1
+        return None
+
+    bot.get_current_text_on_scene_element = no_auto_ocr  # type: ignore[method-assign]
+
+    cfg = _fast_config(
+        battle_enter_timeout=20.0,
+        expected_battle_duration=6.0,
+        poll_interval=0.5,
+        settle_delay_range=(0.1, 0.1),
+        settlement_idle_ticks=2,
+    )
+    runner = ExplorationRunner(
+        bot,
+        cfg,
+        sleep_fn=clock.sleep,
+        time_fn=clock.time,
+    )
+
+    # 第一场：6.15s 结束（未触发 20s battle_enter_timeout 卡死），到 6.0s 立即切入快速结算并点 2 下退出
+    end_scene = runner._handle_battle()
+    assert end_scene == Scene.EXPLORATION_STAGE
+    assert clock.now < 8.0
+    assert len(controller.clicks) == 2
+    # 预期时长应比初始 6.0s 缩短
+    shortened = runner.expected_battle_duration
+    assert shortened < 6.0
+
+    # 第二场：进入结算后应跳过后续帧的 OCR_BATTLE_AUTO，且耗时拉长后预期时长随之加长
+    clock.now = 0.0
+    capturer.exit_after = 11.5
+    ocr_calls["n"] = 0
+    controller.clicks.clear()
+
+    end_scene_2 = runner._handle_battle()
+    assert end_scene_2 == Scene.EXPLORATION_STAGE
+    # 进入结算后多次点击不再重复调用 OCR_BATTLE_AUTO
+    assert len(controller.clicks) >= 10
+    assert ocr_calls["n"] < len(controller.clicks)
+    assert runner.expected_battle_duration > shortened
+
 
 

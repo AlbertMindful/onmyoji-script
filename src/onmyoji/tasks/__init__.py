@@ -17,6 +17,7 @@ from .equip_souls import (
     inspect_equip_toast,
 )
 from .exploration import (
+    AdaptiveBattleTimer,
     ExplorationConfig,
     ExplorationRunner,
     ExplorationStats,
@@ -71,6 +72,7 @@ __all__ = [
     "find_text_in_roi",
     "inspect_confirm_dialog",
     "inspect_equip_toast",
+    "AdaptiveBattleTimer",
     "ExplorationConfig",
     "ExplorationRunner",
     "ExplorationStats",

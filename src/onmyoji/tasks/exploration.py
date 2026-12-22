@@ -138,12 +138,71 @@ class ExplorationConfig:
     ensure_auto_battle: bool = True
     ensure_team_locked: bool = True
     preset_team: str = ""
+    expected_battle_duration: float = 8.0
+    battle_duration_alpha: float = 0.35
+    min_expected_battle_duration: float = 2.0
+    max_expected_battle_duration: float = 45.0
     steps_per_sweep: int = 3
     max_empty_sweeps: int = 2
     poll_interval: float = 0.15
     action_delay_range: tuple[float, float] = (0.08, 0.20)
     walk_delay_range: tuple[float, float] = (0.42, 0.72)
-    settle_delay_range: tuple[float, float] = (0.10, 0.22)
+    settle_delay_range: tuple[float, float] = (0.08, 0.16)
+
+
+class AdaptiveBattleTimer:
+    """探索战斗时长自适应修正器。
+
+    先基于默认预期时长决定何时进入快速结算点击，再根据每场战斗的
+    实际耗时与结算点击次数，通过指数移动平均（EMA）动态加长或缩短预期时间。
+    """
+
+    def __init__(
+        self,
+        initial_duration: float = 8.0,
+        *,
+        alpha: float = 0.35,
+        first_alpha: float = 0.55,
+        min_duration: float = 2.0,
+        max_duration: float = 45.0,
+    ) -> None:
+        self.min_duration = max(0.5, float(min_duration))
+        self.max_duration = max(self.min_duration, float(max_duration))
+        self.alpha = min(1.0, max(0.05, float(alpha)))
+        self.first_alpha = min(1.0, max(self.alpha, float(first_alpha)))
+        self.expected_duration = self._clamp(float(initial_duration))
+        self.sample_count: int = 0
+        self.last_observed_duration: Optional[float] = None
+
+    def _clamp(self, value: float) -> float:
+        return max(self.min_duration, min(self.max_duration, value))
+
+    def record(
+        self,
+        *,
+        total_duration: float,
+        combat_end_elapsed: Optional[float] = None,
+        settlement_taps: int = 0,
+    ) -> float:
+        """根据单场战斗观测结果更新预期战斗时长，返回修正后的预期值。"""
+        prev = self.expected_duration
+        total = max(0.0, float(total_duration))
+
+        if combat_end_elapsed is not None:
+            observed = max(self.min_duration, float(combat_end_elapsed))
+        elif settlement_taps <= 0:
+            observed = max(self.min_duration, total)
+        elif settlement_taps <= 2 and total <= prev + 2.0:
+            observed = max(self.min_duration, min(total, prev * 0.82))
+        else:
+            observed = max(self.min_duration, total - 1.2)
+
+        weight = self.first_alpha if self.sample_count == 0 else self.alpha
+        updated = self._clamp((1.0 - weight) * prev + weight * observed)
+        self.expected_duration = updated
+        self.last_observed_duration = observed
+        self.sample_count += 1
+        return updated
 
 
 @dataclass
@@ -450,6 +509,17 @@ class ExplorationRunner:
         self._reward_ticket_detector = reward_ticket_detector
         self._boss_detector = boss_detector
         self._chest_detector = chest_detector
+        self._battle_timer = AdaptiveBattleTimer(
+            initial_duration=self.config.expected_battle_duration,
+            alpha=self.config.battle_duration_alpha,
+            min_duration=self.config.min_expected_battle_duration,
+            max_duration=self.config.max_expected_battle_duration,
+        )
+
+    @property
+    def expected_battle_duration(self) -> float:
+        """当前自适应修正后的单场探索战斗预期耗时（秒）。"""
+        return self._battle_timer.expected_duration
 
     def _human_pause(self, delay_range: tuple[float, float]) -> None:
         low, high = delay_range
@@ -980,15 +1050,44 @@ class ExplorationRunner:
             return None
         return screen[p1.y : p2.y, p1.x : p2.x]
 
+    def _finish_battle_timing(
+        self,
+        *,
+        start: float,
+        combat_end_elapsed: Optional[float],
+        settlement_taps: int,
+    ) -> None:
+        prev = self._battle_timer.expected_duration
+        total = max(0.0, self._now() - start)
+        updated = self._battle_timer.record(
+            total_duration=total,
+            combat_end_elapsed=combat_end_elapsed,
+            settlement_taps=settlement_taps,
+        )
+        logger.info(
+            "探索战斗完成：总耗时 %.2fs（结算点击 %d 次），预期战斗时长 %.2fs -> %.2fs",
+            total,
+            settlement_taps,
+            prev,
+            updated,
+        )
+
     def _handle_battle(self, stats: Optional[ExplorationStats] = None) -> Scene:
-        """接管完整战斗周期：准备 -> 确认自动 -> 战斗等待 -> 结算（单帧复用 + 自动按钮像素缓存跳过冗余 OCR）。"""
+        """接管完整战斗周期：准备 -> 确认自动 -> 战斗等待 -> 快速自适应结算。"""
         start = self._now()
         battle_started = False
         auto_confirmed = False
         auto_roi_ref: Optional[np.ndarray] = None
         reward_tickets_counted = False
+        in_settlement = False
+        combat_end_elapsed: Optional[float] = None
+        settlement_taps = 0
         idle_ticks = 0
         min_idle = max(1, self.config.settlement_idle_ticks)
+        adaptive_threshold = min(
+            self.config.battle_enter_timeout,
+            self._battle_timer.expected_duration,
+        )
 
         while self._now() - start < self.config.battle_timeout:
             scene, screen = self.bot.detect_current_scene()
@@ -997,6 +1096,11 @@ class ExplorationRunner:
                 Scene.EXPLORATION_CHAPTER,
                 Scene.EXPLORATION_MAP,
             ):
+                self._finish_battle_timing(
+                    start=start,
+                    combat_end_elapsed=combat_end_elapsed,
+                    settlement_taps=settlement_taps,
+                )
                 self._human_pause(self.config.action_delay_range)
                 return scene
 
@@ -1010,6 +1114,31 @@ class ExplorationRunner:
                         pass
                 else:
                     self._tap_settlement_area()
+                    settlement_taps += 1
+                continue
+
+            if in_settlement:
+                if self._exists_on_frame(SceneElement.BTN_BATTLE_RETRY_CANCEL, screen):
+                    logger.info("检测到战斗失败「是否再次挑战？」弹窗，点击「取消」")
+                    self._human_pause(self.config.action_delay_range)
+                    try:
+                        self._click_on_frame(SceneElement.BTN_BATTLE_RETRY_CANCEL, screen)
+                    except TemplateNotExistedError:
+                        pass
+                    self._sleep(self.config.poll_interval)
+                    continue
+
+                if (
+                    not reward_tickets_counted
+                    and stats is not None
+                    and isinstance(screen, np.ndarray)
+                    and screen.size > 0
+                ):
+                    if self._record_reward_realm_tickets(screen, stats) > 0:
+                        reward_tickets_counted = True
+
+                self._tap_settlement_area()
+                settlement_taps += 1
                 continue
 
             if self._exists_on_frame(SceneElement.BTN_BATTLE_PREPARE, screen):
@@ -1094,6 +1223,8 @@ class ExplorationRunner:
                     continue
             else:
                 auto_roi_ref = None
+                if battle_started and combat_end_elapsed is None:
+                    combat_end_elapsed = self._now() - start
 
             # 若战斗失败界面误弹出「是否再次挑战？」确认框，先点「取消」关闭弹窗再退出
             if self._exists_on_frame(SceneElement.BTN_BATTLE_RETRY_CANCEL, screen):
@@ -1116,14 +1247,16 @@ class ExplorationRunner:
                     reward_tickets_counted = True
 
             idle_ticks += 1
-            # 战斗已开始且连续多帧无准备/自动图标，或弱网过场超时后，开始拟人结算点击
             elapsed = self._now() - start
-            if (battle_started and idle_ticks >= min_idle) or (
-                not battle_started
-                and elapsed >= self.config.battle_enter_timeout
-                and idle_ticks >= min_idle
+            reached_expected = elapsed >= adaptive_threshold
+            # 达到预期战斗时长后 1 帧即可切入快速结算，未达预期时仍按 min_idle 防误触
+            required_idle = 1 if reached_expected else min_idle
+            if (battle_started and idle_ticks >= required_idle) or (
+                not battle_started and reached_expected and idle_ticks >= required_idle
             ):
+                in_settlement = True
                 self._tap_settlement_area()
+                settlement_taps += 1
             else:
                 self._sleep(self.config.poll_interval)
 
