@@ -89,9 +89,9 @@ _SCRIPT_SELECT_PREFIX = "script:"
 
 
 def _default_bot_factory() -> Bot:
-    import adbutils
+    from onmyoji.device import connect_adb_device
 
-    device = adbutils.device()
+    device = connect_adb_device()
     return Bot(ADBCapturer(device), ADBController(device))
 
 
