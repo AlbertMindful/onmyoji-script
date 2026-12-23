@@ -1799,17 +1799,17 @@ class ScriptEditorModal(ModalScreen[Optional[tuple[str, str, str]]]):
     }
 
     #script-dialog {
-        width: 98%;
-        max-width: 140;
-        height: 98%;
+        width: 96%;
+        max-width: 128;
+        height: 92%;
         background: #161b22;
         border: round #d4a373;
-        padding: 0 1;
+        padding: 1 2;
     }
 
     #script-name-row {
         height: 1;
-        margin: 0;
+        margin-bottom: 1;
         align: left middle;
     }
 
@@ -1838,15 +1838,14 @@ class ScriptEditorModal(ModalScreen[Optional[tuple[str, str, str]]]):
         background: #0d1117;
         border-left: thick #d4a373;
         padding: 0 1;
-        margin: 0;
+        margin-bottom: 1;
     }
 
     #script-code-editor {
         height: 1fr;
-        min-height: 8;
+        min-height: 7;
         background: #0d1117;
-        border: none;
-        padding: 0;
+        border: solid #2d3643;
     }
 
     #script-completions {
@@ -1859,7 +1858,7 @@ class ScriptEditorModal(ModalScreen[Optional[tuple[str, str, str]]]):
 
     #script-docs-scroll {
         height: 1fr;
-        min-height: 8;
+        min-height: 7;
         background: #0d1117;
         border: solid #58a6ff;
         padding: 0 1;
@@ -1869,7 +1868,7 @@ class ScriptEditorModal(ModalScreen[Optional[tuple[str, str, str]]]):
 
     #script-status-row {
         height: 1;
-        margin: 0;
+        margin-top: 0;
         align: left middle;
     }
 
@@ -1885,7 +1884,7 @@ class ScriptEditorModal(ModalScreen[Optional[tuple[str, str, str]]]):
 
     #script-dialog-actions {
         height: 1;
-        margin: 0;
+        margin-top: 1;
         align: right middle;
     }
 
