@@ -2503,13 +2503,29 @@ class OnmyojiTUI(App[None]):
         margin-right: 1;
     }
 
-    /* 避开底部四枚操作按钮，防止 Textual 合成层在按钮边界处切碎 Toast 中的宽字符 */
-    ToastRack {
-        margin-bottom: 3;
+    /* 独立单行提示条（不悬浮覆盖正文，彻底避免 Textual 合成层切碎宽字符与重复堆叠） */
+    #app-notice-bar {
+        height: 1;
+        width: 100%;
+        padding: 0 1;
+        background: #161b22;
+        color: #c9d1d9;
+        border-left: thick #d4a373;
     }
 
-    Toast {
-        max-width: 65%;
+    #app-notice-bar.-information {
+        border-left: thick #3fb950;
+        color: #7ee787;
+    }
+
+    #app-notice-bar.-warning {
+        border-left: thick #d29922;
+        color: #e3b341;
+    }
+
+    #app-notice-bar.-error {
+        border-left: thick #f85149;
+        color: #ffa198;
     }
 
     /* 日志页签（默认隐藏） */
@@ -2588,6 +2604,7 @@ class OnmyojiTUI(App[None]):
         self._log_level_filter: int = logging.INFO
         self._log_buffer: deque[tuple[int, str]] = deque(maxlen=1500)
         self._tui_log_handler: Optional[TUILogHandler] = None
+        self._notice_timer = None
 
     def _build_task_type_options(self) -> list[tuple[str, str]]:
         options: list[tuple[str, str]] = [
@@ -3140,6 +3157,7 @@ class OnmyojiTUI(App[None]):
                     yield Static(hint, id="log-file-hint")
                 yield RichLog(id="log-view", highlight=False, markup=False, auto_scroll=True)
 
+        yield Static("", id="app-notice-bar", classes="hidden")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -3158,6 +3176,76 @@ class OnmyojiTUI(App[None]):
         self._refresh_status_card()
         self._refresh_queue_view()
         logger.info("TUI 控制台已就绪")
+
+    def _clear_notice(self) -> None:
+        if self._notice_timer is not None:
+            try:
+                self._notice_timer.stop()
+            except Exception:
+                pass
+            self._notice_timer = None
+        if not self.is_mounted:
+            return
+        try:
+            bar = self.query_one("#app-notice-bar", Static)
+            bar.update("")
+            bar.add_class("hidden")
+            bar.remove_class("-information", "-warning", "-error")
+        except Exception:
+            pass
+
+    @on(events.Click, "#app-notice-bar")
+    def _handle_notice_click(self) -> None:
+        self._clear_notice()
+
+    def notify(
+        self,
+        message: str,
+        *,
+        title: str = "",
+        severity: str = "information",
+        timeout: Optional[float] = None,
+        markup: bool = True,
+    ) -> None:
+        """使用底部独立单行提示条替代悬浮 Toast，防止重叠切字与重复堆叠。"""
+        if not self.is_mounted:
+            super().notify(
+                message,
+                title=title,
+                severity=severity,
+                timeout=timeout,
+                markup=markup,
+            )
+            return
+        try:
+            bar = self.query_one("#app-notice-bar", Static)
+        except Exception:
+            super().notify(
+                message,
+                title=title,
+                severity=severity,
+                timeout=timeout,
+                markup=markup,
+            )
+            return
+
+        if self._notice_timer is not None:
+            try:
+                self._notice_timer.stop()
+            except Exception:
+                pass
+            self._notice_timer = None
+
+        text_body = f"{title}：{message}" if title else str(message)
+        single_line = " ".join(text_body.splitlines()).strip()
+        sev = severity if severity in ("information", "warning", "error") else "information"
+        bar.remove_class("hidden", "-information", "-warning", "-error")
+        bar.add_class(f"-{sev}")
+        bar.update(Text(single_line, no_wrap=True, overflow="ellipsis"))
+
+        duration = 4.0 if timeout is None else float(timeout)
+        if duration > 0:
+            self._notice_timer = self.set_timer(duration, self._clear_notice)
 
     def on_unmount(self) -> None:
         self._controller.request_stop()
