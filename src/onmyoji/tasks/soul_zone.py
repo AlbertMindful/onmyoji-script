@@ -14,7 +14,7 @@ from onmyoji.exceptions import TemplateNotExistedError
 from onmyoji.logger import get_logger
 from onmyoji.mapping import TEMPLATES
 from onmyoji.ocr_engine import ocr
-from onmyoji.tasks.battle_preset import apply_battle_preset
+from onmyoji.tasks.battle_preset import apply_battle_preset, raise_if_preset_not_found
 from onmyoji.tasks.bonus import BonusType
 from onmyoji.tasks.exploration import parse_stamina
 from onmyoji.types.scene import Scene, SceneElement
@@ -870,7 +870,7 @@ class SoulZoneRunner:
         """未固定阵容进入战斗准备界面时，统一通过准备界面切换预设（阵容+御魂）与加成。"""
         spec = self.config.preset_team.strip()
         if spec and not getattr(self, "_preset_team_applied", False):
-            apply_battle_preset(
+            preset_res = apply_battle_preset(
                 self.bot,
                 Scene.BATTLE_PREPARE,
                 spec,
@@ -878,6 +878,7 @@ class SoulZoneRunner:
                 sleep_fn=self._sleep,
                 time_fn=self._now,
             )
+            raise_if_preset_not_found(preset_res, spec)
             self._preset_team_applied = True
         if self._on_battle_prepare is not None:
             self._on_battle_prepare()
@@ -1045,7 +1046,7 @@ class SoulZoneRunner:
             return stats
 
         if self.config.preset_team.strip() and self.config.ensure_team_locked:
-            apply_battle_preset(
+            preset_res = apply_battle_preset(
                 self.bot,
                 Scene.SOUL_ZONE_DETAIL,
                 self.config.preset_team,
@@ -1053,6 +1054,7 @@ class SoulZoneRunner:
                 sleep_fn=self._sleep,
                 time_fn=self._now,
             )
+            raise_if_preset_not_found(preset_res, self.config.preset_team)
             self._preset_team_applied = True
             _, screen = self.bot.detect_current_scene()
         screen = self._ensure_team_locked(screen)

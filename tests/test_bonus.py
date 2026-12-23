@@ -383,3 +383,106 @@ def test_queue_executor_reuses_bonuses_and_cleans_up_on_finish() -> None:
         # Auto-cleanup at queue end
         "bonus:COURTYARD:on=[]:off=['coin_100']",
     ]
+
+
+# ---------------------------------------------------------------------------
+# 8. Bright background switch detection & single-click poll without oscillation
+# ---------------------------------------------------------------------------
+def test_classify_switch_on_bright_courtyard_background() -> None:
+    # Bright semi-transparent Courtyard OFF bar (G=88, R-G=80, G-B=8) -> False
+    bright_off = np.full((12, 40, 3), (80, 88, 168), dtype=np.uint8)
+    assert classify_switch_on(bright_off) is False
+
+
+def test_apply_bonus_changes_waits_for_animation_without_double_clicking(monkeypatch) -> None:
+    from onmyoji.tasks import bonus as bonus_mod
+    from onmyoji.tasks.bonus import BonusRow, apply_bonus_changes
+
+    on_frame = np.zeros((900, 1600, 3), dtype=np.uint8)
+    on_frame[355:390, 960:1080] = (28, 134, 179)   # coin_100 ON
+    on_frame[270:305, 960:1080] = (48, 50, 140)    # soul OFF
+
+    # After clicking coin_100 OFF: frame 1 still ON (animation in flight), frame 2 settled OFF
+    coin_off_frame = on_frame.copy()
+    coin_off_frame[355:390, 960:1080] = (48, 50, 140)
+
+    # After clicking soul ON: frame 1 still OFF, frame 2 settled ON
+    both_done_frame = coin_off_frame.copy()
+    both_done_frame[270:305, 960:1080] = (28, 134, 179)
+
+    frames = [
+        on_frame,         # initial open check
+        on_frame,         # poll 1 after clicking coin_100 (still animating)
+        coin_off_frame,   # poll 2 after clicking coin_100 -> settled OFF!
+        coin_off_frame,   # poll 1 after clicking soul (still animating)
+        both_done_frame,  # poll 2 after clicking soul -> settled ON!
+    ]
+    idx = {"i": 0}
+
+    def fake_capture():
+        f = frames[min(idx["i"], len(frames) - 1)]
+        idx["i"] += 1
+        return f
+
+    bot = MagicMock()
+    bot.capturer.capture.side_effect = fake_capture
+
+    initial_rows = [
+        BonusRow(bonus_type=BonusType.SOUL, center_y=286, is_on=False, label="御魂"),
+        BonusRow(bonus_type=BonusType.COIN_100, center_y=372, is_on=True, label="金币100%"),
+    ]
+    monkeypatch.setattr(bonus_mod, "parse_bonus_popup", lambda _img: list(initial_rows))
+    monkeypatch.setattr(bonus_mod, "_dismiss_bonus_popup", lambda *_a, **_kw: None)
+
+    now = {"t": 0.0}
+    def fake_time():
+        now["t"] += 0.1
+        return now["t"]
+
+    res = apply_bonus_changes(
+        bot,
+        Scene.COURTYARD,
+        turn_on=[BonusType.SOUL],
+        turn_off=[BonusType.COIN_100],
+        sleep_fn=lambda _: None,
+        time_fn=fake_time,
+    )
+    assert res.success is True
+    assert res.turned_off == (BonusType.COIN_100,)
+    assert res.turned_on == (BonusType.SOUL,)
+    # Must click ONCE for coin_100 and ONCE for soul (total 2 clicks, zero oscillation!)
+    assert bot.controller.click.call_count == 2
+
+
+def test_preset_not_found_raises_runtime_error() -> None:
+    from onmyoji.tasks.battle_preset import (
+        BattlePresetResult,
+        BattlePresetStatus,
+        raise_if_preset_not_found,
+    )
+
+    # Applied / skipped should NOT raise
+    raise_if_preset_not_found(
+        BattlePresetResult(applied=True, status=BattlePresetStatus.APPLIED),
+        "御魂/魂土20s",
+    )
+    # Missing team -> raises RuntimeError with visible teams
+    with pytest.raises(RuntimeError, match="魂土20s"):
+        raise_if_preset_not_found(
+            BattlePresetResult(
+                applied=False,
+                status=BattlePresetStatus.TEAM_NOT_FOUND,
+                seen_labels=("魂土20s",),
+            ),
+            "御魂/魂土",
+        )
+    # Missing group -> raises RuntimeError
+    with pytest.raises(RuntimeError, match="未找到预设分组"):
+        raise_if_preset_not_found(
+            BattlePresetResult(
+                applied=False,
+                status=BattlePresetStatus.GROUP_NOT_FOUND,
+                seen_labels=("默认", "御魂"),
+            ),
+            "不存在分组/魂土",
+        )

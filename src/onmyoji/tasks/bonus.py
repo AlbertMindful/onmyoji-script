@@ -206,19 +206,24 @@ class BonusApplyResult:
 
 
 def classify_switch_on(bar_bgr: np.ndarray) -> Optional[bool]:
-    """根据开关左侧纯色条的 BGR 均值判断开关状态。
+    """根据开关左侧纯色条的 BGR 均值判断开关状态（抗半透明庭院背景亮度波动）。
 
     实测（1600×900）：
-    - 开启（亮金黄色）: BGR ≈ (28, 134, 179) -> G >= 95 且 G - B >= 45
-    - 关闭（暗深红色）: BGR ≈ (48, 50, 140) -> G < 85 且 R - G >= 45
-    - 永久行 / 空白区域返回 None
+    - 开启（亮金黄色）: BGR ≈ (28~75, 134~145, 170~180) -> G - B >= 38 且 R - G <= 65
+    - 关闭（暗深红色）: BGR ≈ (45~85, 45~90, 130~170)  -> R - G >= 45 且 G - B <= 30
+    - 永久行 / 羊皮纸空白区域返回 None
     """
     if bar_bgr is None or bar_bgr.size == 0 or bar_bgr.ndim != 3:
         return None
     mean_b, mean_g, mean_r = bar_bgr.reshape(-1, 3).mean(axis=0)
-    if mean_g >= 95.0 and (mean_g - mean_b) >= 45.0:
+    if (
+        mean_r >= 115.0
+        and mean_g >= 90.0
+        and (mean_g - mean_b) >= 38.0
+        and (mean_r - mean_g) <= 65.0
+    ):
         return True
-    if mean_g < 85.0 and (mean_r - mean_g) >= 45.0:
+    if mean_r >= 100.0 and (mean_r - mean_g) >= 45.0 and (mean_g - mean_b) <= 30.0:
         return False
     return None
 
@@ -329,6 +334,8 @@ def apply_bonus_changes(
     turn_off: BonusInput = (),
     action_retries: int = 3,
     open_timeout: float = 3.0,
+    toggle_confirm_timeout: float = 2.0,
+    toggle_poll_interval: float = 0.15,
     sleep_fn: Callable[[float], None] = time.sleep,
     time_fn: Callable[[], float] = time.monotonic,
 ) -> BonusApplyResult:
@@ -414,17 +421,45 @@ def apply_bonus_changes(
                     retries,
                 )
                 bot.controller.click(click_pt, BONUS_SWITCH_CLICK_SIZE)
+                # 点击后轮询等待网络回包与开关滑动动画稳定，避免未落地时重复点击导致反复开关
                 sleep_fn(0.35)
-                after = bot.capturer.capture()
-                new_rows = parse_bonus_popup(after)
-                if new_rows:
-                    row_map = {r.bonus_type: r for r in new_rows}
-                    updated = row_map.get(btype)
-                    if updated is not None and updated.is_on == target_state:
+                confirm_deadline = time_fn() + max(0.0, toggle_confirm_timeout)
+                while True:
+                    after = bot.capturer.capture()
+                    # 优先直接采样该行开关色条（免全量 OCR，快速且稳定）
+                    h_img, w_img = after.shape[:2]
+                    x0 = max(0, min(w_img - 1, BONUS_BAR_X_START))
+                    x1 = max(x0 + 1, min(w_img, BONUS_BAR_X_END))
+                    y0 = max(0, row.center_y - BONUS_BAR_HALF_H)
+                    y1 = min(h_img, row.center_y + BONUS_BAR_HALF_H)
+                    fast_state = (
+                        classify_switch_on(after[y0:y1, x0:x1])
+                        if y1 - y0 >= 8
+                        else None
+                    )
+                    if fast_state == target_state:
+                        row = BonusRow(
+                            bonus_type=row.bonus_type,
+                            center_y=row.center_y,
+                            is_on=target_state,
+                            label=row.label,
+                        )
+                        row_map[btype] = row
                         toggled = True
                         break
-                    if updated is not None:
-                        row = updated
+                    if time_fn() >= confirm_deadline:
+                        new_rows = parse_bonus_popup(after)
+                        if new_rows:
+                            row_map = {r.bonus_type: r for r in new_rows}
+                            updated = row_map.get(btype)
+                            if updated is not None:
+                                row = updated
+                                if updated.is_on == target_state:
+                                    toggled = True
+                        break
+                    sleep_fn(max(0.05, toggle_poll_interval))
+                if toggled:
+                    break
             if toggled:
                 if target_state:
                     turned_on.add(btype)

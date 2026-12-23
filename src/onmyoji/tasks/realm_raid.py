@@ -13,7 +13,7 @@ from onmyoji.bot import Bot
 from onmyoji.exceptions import TargetNotNavigatedError, TemplateNotExistedError
 from onmyoji.logger import get_logger
 from onmyoji.mapping import TEMPLATES
-from onmyoji.tasks.battle_preset import apply_battle_preset
+from onmyoji.tasks.battle_preset import apply_battle_preset, raise_if_preset_not_found
 from onmyoji.tasks.bonus import BonusType
 from onmyoji.tasks.equip_souls import _ocr_roi
 from onmyoji.tasks.exploration import parse_realm_tickets
@@ -418,7 +418,7 @@ class RealmRaidRunner:
         """未固定阵容进入战斗准备界面时，通过准备界面统一预设切换阵容与御魂（结界突破不可在准备界面开加成）。"""
         spec = self.config.preset_team.strip()
         if spec and not getattr(self, "_preset_team_applied", False):
-            apply_battle_preset(
+            preset_res = apply_battle_preset(
                 self.bot,
                 Scene.BATTLE_PREPARE,
                 spec,
@@ -426,6 +426,7 @@ class RealmRaidRunner:
                 sleep_fn=self._sleep,
                 time_fn=self._now,
             )
+            raise_if_preset_not_found(preset_res, spec)
             self._preset_team_applied = True
 
     def _handle_battle(self) -> Scene:
@@ -728,7 +729,7 @@ class RealmRaidRunner:
 
             if not team_lock_checked:
                 if self.config.preset_team.strip() and self.config.ensure_team_locked:
-                    apply_battle_preset(
+                    preset_res = apply_battle_preset(
                         self.bot,
                         Scene.REALM_RAID,
                         self.config.preset_team,
@@ -736,6 +737,7 @@ class RealmRaidRunner:
                         sleep_fn=self._sleep,
                         time_fn=self._now,
                     )
+                    raise_if_preset_not_found(preset_res, self.config.preset_team)
                     self._preset_team_applied = True
                     _, screen = self.bot.detect_current_scene()
                 screen = self._ensure_team_locked(screen)

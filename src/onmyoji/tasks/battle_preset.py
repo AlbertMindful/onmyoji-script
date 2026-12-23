@@ -186,6 +186,24 @@ class BattlePresetResult:
     seen_labels: tuple[str, ...] = ()
 
 
+def raise_if_preset_not_found(
+    result: Optional[BattlePresetResult], spec: str
+) -> None:
+    """若显式指定的预设分组或阵容未找到，直接抛出 RuntimeError 中止当前任务。"""
+    if result is None:
+        return
+    if result.status == BattlePresetStatus.GROUP_NOT_FOUND:
+        seen = "、".join(result.seen_labels) if result.seen_labels else "无"
+        raise RuntimeError(
+            f"未找到预设分组（配置:「{spec}」，可见分组: {seen}）"
+        )
+    if result.status == BattlePresetStatus.TEAM_NOT_FOUND:
+        seen = "、".join(result.seen_labels) if result.seen_labels else "无"
+        raise RuntimeError(
+            f"未找到预设阵容（配置:「{spec}」，可见阵容: {seen}）"
+        )
+
+
 def get_battle_preset_layout(scene: Scene) -> Optional[BattlePresetLayout]:
     """返回指定战斗场景对应的预设弹窗坐标布局。"""
     return BATTLE_PRESET_LAYOUTS.get(scene)
