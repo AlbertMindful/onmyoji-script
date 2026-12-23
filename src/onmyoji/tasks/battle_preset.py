@@ -102,6 +102,22 @@ BATTLE_PRESET_LAYOUTS: dict[Scene, BattlePresetLayout] = {
         has_deploy_button=False,
         equip_icon_x=1051,
     ),
+    Scene.BATTLE_PREPARE: BattlePresetLayout(
+        entry_center=Point(76, 854),
+        entry_size=Size(54, 62),
+        popup_roi=(Point(25, 275), Point(895, 875)),
+        group_roi=(Point(35, 290), Point(215, 850)),
+        team_roi=(Point(230, 290), Point(835, 795)),
+        deploy_roi=(Point(430, 795), Point(635, 872)),
+        default_deploy_center=Point(533, 833),
+        group_swipe_start=Point(124, 760),
+        group_swipe_end=Point(124, 360),
+        team_swipe_start=Point(520, 720),
+        team_swipe_end=Point(520, 360),
+        dismiss_point=Point(1100, 450),
+        has_deploy_button=True,
+        equip_icon_x=None,
+    ),
 }
 
 # 向后兼容的默认常量（以御魂详情页布局为基准）

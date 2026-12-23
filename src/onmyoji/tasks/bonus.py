@@ -1,0 +1,708 @@
+"""加成（Buff）自动开关与跨任务智能复用管理模块。
+
+支持在庭院（Scene.COURTYARD）和战斗准备界面（Scene.BATTLE_PREPARE）识别并切换
+分割线上方的 5 种可开关加成：
+- 觉醒材料加成（awakening）
+- 御魂掉落加成（soul）
+- 金币100%加成（coin_100）
+- 经验100%加成（exp_100）
+- 经验50%加成（exp_50）
+
+注意：
+1. 庭院可以看到并切换全部 5 种加成；战斗准备界面只显示当前副本相关的加成。
+2. 结界突破的战斗准备界面虽然有「加成」按钮，但游戏会提示不能开启加成，
+   因此结界突破及相关场景的加成切换必须回到庭院执行。
+3. 开关开启时右侧图标会持续旋转，因此状态识别仅采样开关左侧纯色条区域
+   （金黄色=开启，暗红色=关闭），完全不受旋转图标影响。
+4. `BonusManager` 在整条任务队列或脚本会话中共享，自动按差集复用已开启的加成，
+   仅在目标加成集合发生变化时关闭多余项、开启新增项，并在会话结束时统一关闭
+   本次会话开启的加成。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import enum
+import re
+import time
+from typing import Callable, Iterable, Optional, Union
+
+import numpy as np
+
+from onmyoji.bot import Bot
+from onmyoji.logger import get_logger
+from onmyoji.tasks.equip_souls import _ocr_box_center, _ocr_roi
+from onmyoji.types.scene import Scene
+from onmyoji.types.types import Point, Size
+
+logger = get_logger("tasks.bonus")
+
+
+class BonusType(enum.Enum):
+    """阴阳师可手动开关的 5 种限时加成（位于加成弹窗分割线上方）。"""
+
+    AWAKENING = "awakening"
+    SOUL = "soul"
+    COIN_100 = "coin_100"
+    EXP_100 = "exp_100"
+    EXP_50 = "exp_50"
+
+
+BONUS_ORDER: tuple[BonusType, ...] = (
+    BonusType.AWAKENING,
+    BonusType.SOUL,
+    BonusType.COIN_100,
+    BonusType.EXP_100,
+    BonusType.EXP_50,
+)
+
+BONUS_LABELS: dict[BonusType, str] = {
+    BonusType.AWAKENING: "觉醒",
+    BonusType.SOUL: "御魂",
+    BonusType.COIN_100: "金币100%",
+    BonusType.EXP_100: "经验100%",
+    BonusType.EXP_50: "经验50%",
+}
+
+_BONUS_ALIASES: dict[str, BonusType] = {
+    "awakening": BonusType.AWAKENING,
+    "awake": BonusType.AWAKENING,
+    "juexing": BonusType.AWAKENING,
+    "觉醒": BonusType.AWAKENING,
+    "觉醒材料": BonusType.AWAKENING,
+    "soul": BonusType.SOUL,
+    "orochi": BonusType.SOUL,
+    "yuhun": BonusType.SOUL,
+    "御魂": BonusType.SOUL,
+    "八岐大蛇": BonusType.SOUL,
+    "coin100": BonusType.COIN_100,
+    "coin": BonusType.COIN_100,
+    "gold100": BonusType.COIN_100,
+    "gold": BonusType.COIN_100,
+    "jinbi": BonusType.COIN_100,
+    "jinbi100": BonusType.COIN_100,
+    "金币": BonusType.COIN_100,
+    "金币100": BonusType.COIN_100,
+    "exp100": BonusType.EXP_100,
+    "jingyan100": BonusType.EXP_100,
+    "经验100": BonusType.EXP_100,
+    "exp50": BonusType.EXP_50,
+    "jingyan50": BonusType.EXP_50,
+    "经验50": BonusType.EXP_50,
+}
+
+# 各场景下加成弹窗可见且可操作的类型集合
+COURTYARD_VISIBLE_BONUSES: frozenset[BonusType] = frozenset(BONUS_ORDER)
+EXPLORATION_PREPARE_BONUSES: frozenset[BonusType] = frozenset(
+    {BonusType.COIN_100, BonusType.EXP_100, BonusType.EXP_50}
+)
+SOUL_ZONE_PREPARE_BONUSES: frozenset[BonusType] = frozenset(
+    {BonusType.SOUL, BonusType.COIN_100, BonusType.EXP_100, BonusType.EXP_50}
+)
+# 结界突破战斗准备界面虽然能打开弹窗，但游戏禁止在此开启加成
+REALM_RAID_PREPARE_BONUSES: frozenset[BonusType] = frozenset()
+
+TASK_PREPARE_VISIBLE_BONUSES: dict[str, frozenset[BonusType]] = {
+    "explore": EXPLORATION_PREPARE_BONUSES,
+    "exploration": EXPLORATION_PREPARE_BONUSES,
+    "soul_zone": SOUL_ZONE_PREPARE_BONUSES,
+    "soul": SOUL_ZONE_PREPARE_BONUSES,
+    "realm_raid": REALM_RAID_PREPARE_BONUSES,
+    "raid": REALM_RAID_PREPARE_BONUSES,
+}
+
+# 入口按钮坐标（1600×900 实测）
+BONUS_ENTRY_BUTTONS: dict[Scene, tuple[Point, Size]] = {
+    Scene.COURTYARD: (Point(473, 68), Size(56, 56)),
+    Scene.BATTLE_PREPARE: (Point(170, 854), Size(54, 62)),
+}
+
+# 加成弹窗 ROI（庭院与战斗准备界面完全一致）
+BONUS_POPUP_ROI: tuple[Point, Point] = (Point(445, 135), Point(1155, 675))
+BONUS_TEXT_ROI: tuple[Point, Point] = (Point(530, 150), Point(960, 620))
+BONUS_RIGHT_ROI: tuple[Point, Point] = (Point(960, 150), Point(1120, 620))
+
+# 开关条状态采样与点击区域（避开 x=[1075..1110] 旋转勾玉图标）
+BONUS_BAR_X_START = 965
+BONUS_BAR_X_END = 1075
+BONUS_BAR_HALF_H = 12
+BONUS_SWITCH_CLICK_X = 1038
+BONUS_SWITCH_CLICK_SIZE = Size(28, 100)
+BONUS_DISMISS_POINT = Point(250, 450)
+BONUS_DISMISS_SIZE = Size(40, 40)
+
+BonusInput = Union[None, BonusType, str, Iterable[Union[BonusType, str]]]
+
+
+def normalize_bonus(value: Union[BonusType, str]) -> BonusType:
+    """将单个加成名称/别名归一化为 BonusType。"""
+    if isinstance(value, BonusType):
+        return value
+    raw = str(value or "").strip()
+    key = re.sub(r"[\s_\-%％]+", "", raw.lower())
+    if key.endswith("加成"):
+        key = key[:-2]
+    if key in _BONUS_ALIASES:
+        return _BONUS_ALIASES[key]
+    supported = ", ".join(b.value for b in BONUS_ORDER)
+    raise ValueError(f"不支持的加成类型: {raw!r}（可选: {supported}）")
+
+
+def normalize_bonuses(values: BonusInput) -> tuple[BonusType, ...]:
+    """将各种形式的加成配置归一化为去重且按固定顺序排列的元组。"""
+    if values is None:
+        return ()
+    items: list[Union[BonusType, str]] = []
+    if isinstance(values, BonusType):
+        items.append(values)
+    elif isinstance(values, str):
+        for part in re.split(r"[,，、;；+\s]+", values.strip()):
+            if part:
+                items.append(part)
+    else:
+        for elem in values:
+            if elem is None:
+                continue
+            if isinstance(elem, str):
+                for part in re.split(r"[,，、;；+\s]+", elem.strip()):
+                    if part:
+                        items.append(part)
+            else:
+                items.append(elem)
+
+    parsed = {normalize_bonus(item) for item in items}
+    return tuple(b for b in BONUS_ORDER if b in parsed)
+
+
+def format_bonuses(values: BonusInput, sep: str = "+") -> str:
+    """格式化加成列表用于日志和 TUI 展示。"""
+    normalized = normalize_bonuses(values)
+    if not normalized:
+        return ""
+    return sep.join(BONUS_LABELS[b] for b in normalized)
+
+
+@dataclass(frozen=True)
+class BonusRow:
+    """加成弹窗中识别到的单行可开关加成。"""
+
+    bonus_type: BonusType
+    center_y: int
+    is_on: bool
+    label: str = ""
+
+
+@dataclass
+class BonusApplyResult:
+    """单次加成弹窗切换操作的结果。"""
+
+    success: bool = True
+    scene: Optional[Scene] = None
+    turned_on: tuple[BonusType, ...] = ()
+    turned_off: tuple[BonusType, ...] = ()
+    missing: tuple[BonusType, ...] = ()
+    observed_on: tuple[BonusType, ...] = ()
+    observed_all: tuple[BonusType, ...] = ()
+
+
+def classify_switch_on(bar_bgr: np.ndarray) -> Optional[bool]:
+    """根据开关左侧纯色条的 BGR 均值判断开关状态。
+
+    实测（1600×900）：
+    - 开启（亮金黄色）: BGR ≈ (28, 134, 179) -> G >= 95 且 G - B >= 45
+    - 关闭（暗深红色）: BGR ≈ (48, 50, 140) -> G < 85 且 R - G >= 45
+    - 永久行 / 空白区域返回 None
+    """
+    if bar_bgr is None or bar_bgr.size == 0 or bar_bgr.ndim != 3:
+        return None
+    mean_b, mean_g, mean_r = bar_bgr.reshape(-1, 3).mean(axis=0)
+    if mean_g >= 95.0 and (mean_g - mean_b) >= 45.0:
+        return True
+    if mean_g < 85.0 and (mean_r - mean_g) >= 45.0:
+        return False
+    return None
+
+
+def _match_bonus_description(text: str) -> Optional[BonusType]:
+    """将加成弹窗左侧描述文本映射到对应的 BonusType。"""
+    cleaned = re.sub(r"\s+", "", text or "")
+    if not cleaned:
+        return None
+    if "觉醒" in cleaned:
+        return BonusType.AWAKENING
+    if "御魂" in cleaned or "八岐大蛇" in cleaned or "大蛇" in cleaned:
+        return BonusType.SOUL
+    if "金币" in cleaned and "100" in cleaned:
+        return BonusType.COIN_100
+    if "经验" in cleaned and "100" in cleaned:
+        return BonusType.EXP_100
+    if "经验" in cleaned and "50" in cleaned and "100" not in cleaned:
+        return BonusType.EXP_50
+    return None
+
+
+def _locate_switch_row_state(
+    screen: np.ndarray, approx_desc_y: int
+) -> Optional[tuple[int, bool]]:
+    """在描述行下方微调搜索开关条中心 y 并判定开关状态。"""
+    h, w = screen.shape[:2]
+    x0 = max(0, min(w - 1, BONUS_BAR_X_START))
+    x1 = max(x0 + 1, min(w, BONUS_BAR_X_END))
+    # 描述行通常位于整行上半部分，开关条中心比描述行略低约 12~16px
+    for offset in (14, 10, 18, 6, 22, 0):
+        cy = approx_desc_y + offset
+        y0 = max(0, cy - BONUS_BAR_HALF_H)
+        y1 = min(h, cy + BONUS_BAR_HALF_H)
+        if y1 - y0 < 8:
+            continue
+        state = classify_switch_on(screen[y0:y1, x0:x1])
+        if state is not None:
+            return cy, state
+    return None
+
+
+def parse_bonus_popup(screen: np.ndarray) -> list[BonusRow]:
+    """解析当前画面中的「加成」弹窗，返回分割线上方所有可开关加成行。"""
+    if screen is None or screen.size == 0:
+        return []
+
+    text_items = _ocr_roi(screen, BONUS_TEXT_ROI)
+    if not text_items:
+        return []
+
+    right_items = _ocr_roi(screen, BONUS_RIGHT_ROI)
+    permanent_ys: list[int] = []
+    for item in right_items:
+        if "永久" in (item.text or ""):
+            pt = _ocr_box_center(item.box, BONUS_RIGHT_ROI[0])
+            permanent_ys.append(pt.y)
+
+    rows_by_type: dict[BonusType, BonusRow] = {}
+    for item in text_items:
+        btype = _match_bonus_description(item.text)
+        if btype is None or btype in rows_by_type:
+            continue
+        pt = _ocr_box_center(item.box, BONUS_TEXT_ROI[0])
+        if any(abs(pt.y - py) <= 35 for py in permanent_ys):
+            continue
+        located = _locate_switch_row_state(screen, pt.y)
+        if located is None:
+            continue
+        cy, is_on = located
+        if any(abs(cy - py) <= 35 for py in permanent_ys):
+            continue
+        rows_by_type[btype] = BonusRow(
+            bonus_type=btype,
+            center_y=cy,
+            is_on=is_on,
+            label=item.text.strip(),
+        )
+
+    return sorted(rows_by_type.values(), key=lambda r: r.center_y)
+
+
+def is_bonus_popup_open(screen: np.ndarray) -> bool:
+    """检测「加成」弹窗当前是否已打开。"""
+    return len(parse_bonus_popup(screen)) > 0
+
+
+def _dismiss_bonus_popup(
+    bot: Bot,
+    *,
+    retries: int = 2,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> None:
+    """若加成弹窗仍处于打开状态，点击弹窗外空白区域将其关闭。"""
+    for _ in range(max(1, retries)):
+        frame = bot.capturer.capture()
+        if not is_bonus_popup_open(frame):
+            return
+        bot.controller.click(BONUS_DISMISS_POINT, BONUS_DISMISS_SIZE)
+        sleep_fn(0.28)
+
+
+def apply_bonus_changes(
+    bot: Bot,
+    scene: Scene,
+    *,
+    turn_on: BonusInput = (),
+    turn_off: BonusInput = (),
+    action_retries: int = 3,
+    open_timeout: float = 3.0,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    time_fn: Callable[[], float] = time.monotonic,
+) -> BonusApplyResult:
+    """在庭院或战斗准备界面打开「加成」弹窗，批量开启/关闭指定加成并校验状态。"""
+    want_on = set(normalize_bonuses(turn_on))
+    want_off = set(normalize_bonuses(turn_off)) - want_on
+    if not want_on and not want_off:
+        return BonusApplyResult(success=True, scene=scene)
+
+    entry = BONUS_ENTRY_BUTTONS.get(scene)
+    if entry is None:
+        logger.warning("场景 %s 不支持打开加成弹窗", scene.name)
+        return BonusApplyResult(success=False, scene=scene)
+
+    entry_center, entry_size = entry
+    retries = max(1, action_retries)
+
+    # 1. 打开加成弹窗
+    frame = bot.capturer.capture()
+    rows = parse_bonus_popup(frame)
+    if not rows:
+        for attempt in range(retries):
+            logger.info(
+                "在 %s 点击「加成」按钮 @ (%d, %d) (%d/%d)",
+                scene.name,
+                entry_center.x,
+                entry_center.y,
+                attempt + 1,
+                retries,
+            )
+            bot.controller.click(entry_center, entry_size)
+            sleep_fn(0.25)
+            deadline = time_fn() + max(0.5, open_timeout)
+            while True:
+                frame = bot.capturer.capture()
+                rows = parse_bonus_popup(frame)
+                if rows:
+                    break
+                if time_fn() >= deadline:
+                    break
+                sleep_fn(0.18)
+            if rows:
+                break
+
+    if not rows:
+        logger.warning("未能打开 %s 的「加成」弹窗", scene.name)
+        return BonusApplyResult(success=False, scene=scene)
+
+    turned_on: set[BonusType] = set()
+    turned_off: set[BonusType] = set()
+    missing: set[BonusType] = set()
+
+    try:
+        row_map = {row.bonus_type: row for row in rows}
+        targets: list[tuple[BonusType, bool]] = [
+            (b, False) for b in BONUS_ORDER if b in want_off
+        ] + [(b, True) for b in BONUS_ORDER if b in want_on]
+
+        for btype, target_state in targets:
+            row = row_map.get(btype)
+            if row is None:
+                missing.add(btype)
+                logger.warning(
+                    "在 %s 的加成弹窗中未找到「%s」",
+                    scene.name,
+                    BONUS_LABELS[btype],
+                )
+                continue
+            if row.is_on == target_state:
+                continue
+
+            toggled = False
+            for attempt in range(retries):
+                click_pt = Point(BONUS_SWITCH_CLICK_X, row.center_y)
+                action_name = "开启" if target_state else "关闭"
+                logger.info(
+                    "%s加成「%s」@ (%d, %d) (%d/%d)",
+                    action_name,
+                    BONUS_LABELS[btype],
+                    click_pt.x,
+                    click_pt.y,
+                    attempt + 1,
+                    retries,
+                )
+                bot.controller.click(click_pt, BONUS_SWITCH_CLICK_SIZE)
+                sleep_fn(0.35)
+                after = bot.capturer.capture()
+                new_rows = parse_bonus_popup(after)
+                if new_rows:
+                    row_map = {r.bonus_type: r for r in new_rows}
+                    updated = row_map.get(btype)
+                    if updated is not None and updated.is_on == target_state:
+                        toggled = True
+                        break
+                    if updated is not None:
+                        row = updated
+            if toggled:
+                if target_state:
+                    turned_on.add(btype)
+                else:
+                    turned_off.add(btype)
+            else:
+                logger.warning(
+                    "切换加成「%s」至 %s 未确认生效",
+                    BONUS_LABELS[btype],
+                    "开启" if target_state else "关闭",
+                )
+
+        final_rows = list(row_map.values())
+        observed_on = tuple(
+            b for b in BONUS_ORDER if b in row_map and row_map[b].is_on
+        )
+        observed_all = tuple(b for b in BONUS_ORDER if b in row_map)
+        all_ok = not missing and all(
+            (b in row_map and row_map[b].is_on) for b in want_on
+        ) and all(
+            (b in row_map and not row_map[b].is_on) for b in want_off
+        )
+        return BonusApplyResult(
+            success=all_ok,
+            scene=scene,
+            turned_on=tuple(b for b in BONUS_ORDER if b in turned_on),
+            turned_off=tuple(b for b in BONUS_ORDER if b in turned_off),
+            missing=tuple(b for b in BONUS_ORDER if b in missing),
+            observed_on=observed_on,
+            observed_all=observed_all,
+        )
+    finally:
+        _dismiss_bonus_popup(bot, sleep_fn=sleep_fn)
+
+
+class BonusManager:
+    """跨任务 / 跨语句的智能加成复用管理器。
+
+    核心规则：
+    1. 维护当前会话中已启用并受管理的加成集合 `active_bonuses`。
+    2. 任务切换时计算差集：
+       - `to_on = desired - active`
+       - `to_off = active - desired`
+       若差集为空，直接复用现有加成，不打开任何弹窗（0 点击）。
+    3. 仅当需要变更时才打开弹窗：
+       - 若当前位于战斗准备界面且该任务允许在准备界面切加成（非结界突破）
+         且所有待变更项均在当前界面可见，则直接就地切换。
+       - 否则导航至庭院一次性完成全部差集切换（庭院可见全部 5 种加成）。
+    4. 整个队列或脚本结束时调用 `cleanup()`，自动关闭本次会话开启的所有加成。
+    """
+
+    def __init__(
+        self,
+        *,
+        apply_fn: Callable[..., BonusApplyResult] = apply_bonus_changes,
+        action_retries: int = 3,
+    ) -> None:
+        self._apply_fn = apply_fn
+        self._action_retries = max(1, int(action_retries))
+        self._active: set[BonusType] = set()
+        self._managed: set[BonusType] = set()
+        self._synced: bool = False
+
+    @property
+    def active_bonuses(self) -> tuple[BonusType, ...]:
+        """返回当前会话认为处于开启状态的受管理加成。"""
+        return tuple(b for b in BONUS_ORDER if b in self._active)
+
+    @property
+    def managed_bonuses(self) -> tuple[BonusType, ...]:
+        """返回由本会话开启、结束时应自动关闭的加成。"""
+        return tuple(b for b in BONUS_ORDER if b in self._managed)
+
+    def reset(self) -> None:
+        """清空本地追踪状态（不操作游戏）。"""
+        self._active.clear()
+        self._managed.clear()
+        self._synced = False
+
+    def _detect_scene(self, bot: Bot) -> Scene:
+        detect_current = getattr(bot, "detect_current_scene", None)
+        if callable(detect_current):
+            try:
+                res = detect_current()
+                if isinstance(res, tuple) and res:
+                    res = res[0]
+                if isinstance(res, Scene):
+                    return res
+            except Exception:
+                pass
+        try:
+            screen = bot.capturer.capture()
+            return bot.scene_detector.detect(screen)
+        except Exception:
+            return Scene.UNKNOWN
+
+    def _ensure_courtyard(self, bot: Bot) -> bool:
+        scene = self._detect_scene(bot)
+        if scene is Scene.COURTYARD:
+            return True
+        navigate_to = getattr(bot, "navigate_to", None)
+        if callable(navigate_to):
+            try:
+                res = navigate_to(Scene.COURTYARD)
+                return True if res is None else bool(res)
+            except Exception as exc:
+                logger.warning("导航回庭院切换加成失败: %s", exc)
+                return False
+        navigator = getattr(bot, "navigator", None)
+        if navigator is None:
+            return False
+        try:
+            return bool(navigator.goto(Scene.COURTYARD))
+        except Exception as exc:
+            logger.warning("导航回庭院切换加成失败: %s", exc)
+            return False
+
+    def _can_apply_in_battle_prepare(
+        self,
+        changed: set[BonusType],
+        *,
+        task_kind: str = "",
+        allow_battle_prepare: bool = True,
+    ) -> bool:
+        if not allow_battle_prepare:
+            return False
+        kind = (task_kind or "").strip().lower()
+        if kind in ("realm_raid", "raid"):
+            return False
+        visible = TASK_PREPARE_VISIBLE_BONUSES.get(kind)
+        if visible is None:
+            return False
+        return changed.issubset(visible)
+
+    def sync_for_task(
+        self,
+        bot: Bot,
+        desired: BonusInput,
+        *,
+        task_kind: str = "",
+        allow_battle_prepare: bool = True,
+        force_check: bool = False,
+    ) -> BonusApplyResult:
+        """按目标加成集合执行差集同步；若与当前状态一致则直接复用。"""
+        desired_set = set(normalize_bonuses(desired))
+        if not desired_set and not self._active and not force_check:
+            return BonusApplyResult(success=True)
+
+        to_on = desired_set - self._active
+        to_off = self._active - desired_set
+
+        if not to_on and not to_off and self._synced and not force_check:
+            if desired_set:
+                logger.info(
+                    "加成已满足目标（%s），直接复用不重复切换",
+                    format_bonuses(desired_set),
+                )
+            return BonusApplyResult(
+                success=True,
+                observed_on=self.active_bonuses,
+            )
+
+        changed = to_on | to_off
+        if not changed and force_check and desired_set:
+            to_on = set(desired_set)
+            changed = set(desired_set)
+
+        scene = self._detect_scene(bot)
+        if scene is Scene.BATTLE_PREPARE and self._can_apply_in_battle_prepare(
+            changed,
+            task_kind=task_kind,
+            allow_battle_prepare=allow_battle_prepare,
+        ):
+            target_scene = Scene.BATTLE_PREPARE
+        else:
+            if scene is not Scene.COURTYARD:
+                if not self._ensure_courtyard(bot):
+                    logger.warning("无法进入庭院，跳过本次加成切换")
+                    return BonusApplyResult(success=False, scene=scene)
+            target_scene = Scene.COURTYARD
+
+        logger.info(
+            "在 %s 同步加成（开启: %s，关闭: %s）",
+            target_scene.name,
+            format_bonuses(to_on) or "无",
+            format_bonuses(to_off) or "无",
+        )
+        res = self._apply_fn(
+            bot,
+            target_scene,
+            turn_on=tuple(b for b in BONUS_ORDER if b in to_on),
+            turn_off=tuple(b for b in BONUS_ORDER if b in to_off),
+            action_retries=self._action_retries,
+        )
+
+        # 更新受管理状态：以弹窗实际观测 + 切换结果为准
+        observed_on_set = set(res.observed_on)
+        observed_all_set = set(res.observed_all)
+        for b in to_on:
+            if b in observed_on_set or b in res.turned_on or (res.success and not observed_all_set):
+                self._active.add(b)
+                self._managed.add(b)
+        for b in to_off:
+            if (b in observed_all_set and b not in observed_on_set) or b in res.turned_off or (res.success and not observed_all_set):
+                self._active.discard(b)
+                self._managed.discard(b)
+        if res.success:
+            self._synced = True
+        return res
+
+    def turn_on(
+        self,
+        bot: Bot,
+        bonuses: BonusInput,
+        *,
+        task_kind: str = "",
+        allow_battle_prepare: bool = True,
+    ) -> BonusApplyResult:
+        """在保留当前已开启加成的基础上，额外开启指定加成。"""
+        merged = self._active | set(normalize_bonuses(bonuses))
+        return self.sync_for_task(
+            bot,
+            merged,
+            task_kind=task_kind,
+            allow_battle_prepare=allow_battle_prepare,
+        )
+
+    def turn_off(
+        self,
+        bot: Bot,
+        bonuses: BonusInput,
+        *,
+        task_kind: str = "",
+        allow_battle_prepare: bool = True,
+    ) -> BonusApplyResult:
+        """显式关闭指定加成（即使不是本会话开启的也会尝试关闭）。"""
+        targets = set(normalize_bonuses(bonuses))
+        if not targets:
+            return BonusApplyResult(success=True)
+
+        scene = self._detect_scene(bot)
+        if scene is Scene.BATTLE_PREPARE and self._can_apply_in_battle_prepare(
+            targets,
+            task_kind=task_kind,
+            allow_battle_prepare=allow_battle_prepare,
+        ):
+            target_scene = Scene.BATTLE_PREPARE
+        else:
+            if scene is not Scene.COURTYARD:
+                if not self._ensure_courtyard(bot):
+                    return BonusApplyResult(success=False, scene=scene)
+            target_scene = Scene.COURTYARD
+
+        res = self._apply_fn(
+            bot,
+            target_scene,
+            turn_off=tuple(b for b in BONUS_ORDER if b in targets),
+            action_retries=self._action_retries,
+        )
+        for b in targets:
+            if b not in res.missing:
+                self._active.discard(b)
+                self._managed.discard(b)
+        return res
+
+    def cleanup(self, bot: Bot) -> BonusApplyResult:
+        """队列或脚本结束时，自动关闭本次会话开启的所有加成。"""
+        to_close = set(self._managed) | set(self._active)
+        if not to_close:
+            return BonusApplyResult(success=True)
+
+        logger.info(
+            "任务结束，自动关闭本会话开启的加成: %s",
+            format_bonuses(to_close),
+        )
+        res = self.turn_off(bot, to_close, allow_battle_prepare=False)
+        if res.success:
+            self._active.clear()
+            self._managed.clear()
+            self._synced = False
+        return res

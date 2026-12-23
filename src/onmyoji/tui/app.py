@@ -64,7 +64,7 @@ from onmyoji.dsl import (
 )
 from onmyoji.dsl_frontend import is_high_level_dsl
 from onmyoji.logger import DEFAULT_LOG_FILE, ROOT_LOGGER_NAME, get_logger, setup_logging
-from onmyoji.tasks import MonsterBuff, SoulDungeon, stamina_cost_for_stage
+from onmyoji.tasks import BonusType, MonsterBuff, SoulDungeon, stamina_cost_for_stage
 from onmyoji.tui.queue_store import DEFAULT_QUEUE_FILE, QueueStore
 from onmyoji.tui.runner import (
     ConfigMode,
@@ -274,6 +274,7 @@ _DSL_KEYWORDS = frozenset(
         "as",
         "pass",
         "with",
+        "bonus",
         "from",
         "to",
     }
@@ -2695,6 +2696,11 @@ class OnmyojiTUI(App[None]):
                                         id="exp-preset-team",
                                         classes="field-input",
                                     )
+                                with Horizontal(classes="buff-row"):
+                                    yield Label("自动加成", classes="field-label")
+                                    yield Checkbox("金币100%", value=False, compact=True, id="exp-bonus-coin100")
+                                    yield Checkbox("经验100%", value=False, compact=True, id="exp-bonus-exp100")
+                                    yield Checkbox("经验50%", value=False, compact=True, id="exp-bonus-exp50")
                                 with Horizontal(classes="form-row"):
                                     yield Label("满券停止", classes="field-label")
                                     yield Checkbox(
@@ -2826,6 +2832,11 @@ class OnmyojiTUI(App[None]):
                                         id="realm-preset-team",
                                         classes="field-input",
                                     )
+                                with Horizontal(classes="buff-row"):
+                                    yield Label("自动加成", classes="field-label")
+                                    yield Checkbox("金币100%", value=False, compact=True, id="realm-bonus-coin100")
+                                    yield Checkbox("经验100%", value=False, compact=True, id="realm-bonus-exp100")
+                                    yield Checkbox("经验50%", value=False, compact=True, id="realm-bonus-exp50")
 
                                 # 结界突破复杂配置区（默认隐藏）
                                 with Vertical(id="realm-advanced", classes="hidden"):
@@ -2933,6 +2944,12 @@ class OnmyojiTUI(App[None]):
                                         id="soul-preset-team",
                                         classes="field-input",
                                     )
+                                with Horizontal(classes="buff-row"):
+                                    yield Label("自动加成", classes="field-label")
+                                    yield Checkbox("御魂", value=False, compact=True, id="soul-bonus-soul")
+                                    yield Checkbox("金币100%", value=False, compact=True, id="soul-bonus-coin100")
+                                    yield Checkbox("经验100%", value=False, compact=True, id="soul-bonus-exp100")
+                                    yield Checkbox("经验50%", value=False, compact=True, id="soul-bonus-exp50")
                                 with Horizontal(classes="form-row"):
                                     yield Label("满仓停止", classes="field-label")
                                     yield Checkbox(
@@ -3448,6 +3465,13 @@ class OnmyojiTUI(App[None]):
                 buffs.append(MonsterBuff.DROP)
             stop_full = self.query_one("#exp-stop-full-tickets", Checkbox).value
             preset_team = self.query_one("#exp-preset-team", Input).value.strip()
+            exp_bonuses: list[BonusType] = []
+            if self.query_one("#exp-bonus-coin100", Checkbox).value:
+                exp_bonuses.append(BonusType.COIN_100)
+            if self.query_one("#exp-bonus-exp100", Checkbox).value:
+                exp_bonuses.append(BonusType.EXP_100)
+            if self.query_one("#exp-bonus-exp50", Checkbox).value:
+                exp_bonuses.append(BonusType.EXP_50)
 
             if mode is ConfigMode.SIMPLE:
                 cfg = build_default_exploration_config(
@@ -3457,6 +3481,7 @@ class OnmyojiTUI(App[None]):
                     stop_on_realm_tickets_full=stop_full,
                     max_stamina_consume=max_stamina,
                     preset_team=preset_team,
+                    bonuses=tuple(exp_bonuses),
                 )
             else:
                 buff_mode_raw = self.query_one("#exp-buff-mode", Select).value
@@ -3498,6 +3523,7 @@ class OnmyojiTUI(App[None]):
                     action_retries=retries,
                     scene_wait_timeout=timeout,
                     preset_team=preset_team,
+                    bonuses=tuple(exp_bonuses),
                 )
             return QueuedTask(
                 task_type=TaskType.EXPLORATION,
@@ -3517,6 +3543,13 @@ class OnmyojiTUI(App[None]):
                 self.query_one("#realm-min-tickets", Input).value, 1, minimum=0
             )
             preset_team = self.query_one("#realm-preset-team", Input).value.strip()
+            realm_bonuses: list[BonusType] = []
+            if self.query_one("#realm-bonus-coin100", Checkbox).value:
+                realm_bonuses.append(BonusType.COIN_100)
+            if self.query_one("#realm-bonus-exp100", Checkbox).value:
+                realm_bonuses.append(BonusType.EXP_100)
+            if self.query_one("#realm-bonus-exp50", Checkbox).value:
+                realm_bonuses.append(BonusType.EXP_50)
 
             if mode is ConfigMode.SIMPLE:
                 cfg = build_default_realm_config(
@@ -3525,6 +3558,7 @@ class OnmyojiTUI(App[None]):
                     refresh_on_target_failed=refresh_on_fail,
                     min_tickets=min_tickets,
                     preset_team=preset_team,
+                    bonuses=tuple(realm_bonuses),
                 )
             else:
                 max_battles = _parse_int(
@@ -3553,6 +3587,7 @@ class OnmyojiTUI(App[None]):
                     attack_popup_timeout=popup_timeout,
                     scene_wait_timeout=timeout,
                     preset_team=preset_team,
+                    bonuses=tuple(realm_bonuses),
                 )
             return QueuedTask(
                 task_type=TaskType.REALM_RAID,
@@ -3579,6 +3614,15 @@ class OnmyojiTUI(App[None]):
                 "#soul-stop-storage-full", Checkbox
             ).value
             preset_team = self.query_one("#soul-preset-team", Input).value.strip()
+            soul_bonuses: list[BonusType] = []
+            if self.query_one("#soul-bonus-soul", Checkbox).value:
+                soul_bonuses.append(BonusType.SOUL)
+            if self.query_one("#soul-bonus-coin100", Checkbox).value:
+                soul_bonuses.append(BonusType.COIN_100)
+            if self.query_one("#soul-bonus-exp100", Checkbox).value:
+                soul_bonuses.append(BonusType.EXP_100)
+            if self.query_one("#soul-bonus-exp50", Checkbox).value:
+                soul_bonuses.append(BonusType.EXP_50)
 
             if mode is ConfigMode.SIMPLE:
                 scfg = build_default_soul_zone_config(
@@ -3589,6 +3633,7 @@ class OnmyojiTUI(App[None]):
                     min_stamina=stamina_cost_for_stage(dungeon, stage),
                     stop_on_storage_full=stop_storage_full,
                     preset_team=preset_team,
+                    bonuses=tuple(soul_bonuses),
                 )
             else:
                 min_stamina = _parse_int(
@@ -3616,6 +3661,7 @@ class OnmyojiTUI(App[None]):
                     action_retries=retries,
                     scene_wait_timeout=timeout,
                     preset_team=preset_team,
+                    bonuses=tuple(soul_bonuses),
                 )
             return QueuedTask(
                 task_type=TaskType.SOUL_ZONE,

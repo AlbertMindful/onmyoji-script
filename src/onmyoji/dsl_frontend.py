@@ -38,6 +38,8 @@ from functools import lru_cache
 import re
 from typing import Optional
 
+from onmyoji.tasks.bonus import normalize_bonus
+
 _SOUL_DUNGEONS: frozenset[str] = frozenset({"orochi", "himiko", "sea", "sougenbi"})
 _BUFF_NAMES: frozenset[str] = frozenset({"exp", "coin", "drop"})
 
@@ -736,8 +738,9 @@ class _Compiler:
         head = tokens[0]
         rest = tokens[1:]
 
-        # Parse shared modifiers: `with <team>`, `for <N> <unit>`, `attempts <N>`, `leave <N> tickets`
+        # Parse shared modifiers: `with <team>`, `bonus <bonuses>`, `for <N> <unit>`, `attempts <N>`, `leave <N> tickets`
         team_expr: Optional[str] = None
+        bonus_expr: Optional[str] = None
         for_count: Optional[str] = None
         for_unit: Optional[str] = None
         attempts_expr: Optional[str] = None
@@ -751,6 +754,28 @@ class _Compiler:
                 if i + 1 >= len(rest):
                     raise HighLevelSyntaxError(f"Line {lineno}: Expected team name after 'with'")
                 team_expr = rest[i + 1]
+                i += 2
+            elif tok == "bonus":
+                if i + 1 >= len(rest):
+                    raise HighLevelSyntaxError(
+                        f"Line {lineno}: Expected bonus name(s) after 'bonus' (e.g. 'bonus (exp100, coin100)' or 'bonus soul')"
+                    )
+                raw_bonus = rest[i + 1]
+                if raw_bonus.startswith("(") and raw_bonus.endswith(")"):
+                    parts = [x.strip() for x in raw_bonus[1:-1].split(",") if x.strip()]
+                else:
+                    parts = [raw_bonus.strip().strip("'\"")]
+                if not parts:
+                    raise HighLevelSyntaxError(f"Line {lineno}: Empty bonus list after 'bonus'")
+                normalized_bonuses: list[str] = []
+                for part in parts:
+                    cleaned = part.strip().strip("'\"")
+                    try:
+                        normalized_bonuses.append(normalize_bonus(cleaned).value)
+                    except ValueError as exc:
+                        raise HighLevelSyntaxError(f"Line {lineno}: {exc}") from exc
+                bonus_lit = ", ".join(f'"{b}"' for b in normalized_bonuses)
+                bonus_expr = f"[{bonus_lit}]"
                 i += 2
             elif tok == "for":
                 if i + 2 >= len(rest):
@@ -791,7 +816,7 @@ class _Compiler:
                 extra.append("stamina_low")
             return f"({lowered}) and not ({' or '.join(extra)})"
 
-        # 1. `explore [hard|normal] [(exp, drop)] [with ...] [for N chapters|battles | until ... | while ...]`
+        # 1. `explore [hard|normal] [(exp, drop)] [with ...] [bonus ...] [for N chapters|battles | until ... | while ...]`
         if head == "explore":
             kwargs: list[str] = []
             for p in positional:
@@ -812,6 +837,8 @@ class _Compiler:
                     )
             if team_expr is not None:
                 kwargs.append(f"preset_team={team_expr}")
+            if bonus_expr is not None:
+                kwargs.append(f"bonuses={bonus_expr}")
             if self.keep_expr is not None:
                 kwargs.append("min_stamina=hl_keep_stamina")
             max_stamina_expr = self._remaining_stamina_expr()
@@ -835,7 +862,7 @@ class _Compiler:
                 return f"explore.run_while({args_str})", True
             return f"explore.run({', '.join(kwargs)})", True
 
-        # 2. `raid [with ...] [attempts N] [leave N tickets] [for N rounds|battles | until ... | while ...]`
+        # 2. `raid [with ...] [bonus ...] [attempts N] [leave N tickets] [for N rounds|battles | until ... | while ...]`
         if head == "raid":
             if positional:
                 raise HighLevelSyntaxError(
@@ -844,6 +871,8 @@ class _Compiler:
             kwargs = []
             if team_expr is not None:
                 kwargs.append(f"preset_team={team_expr}")
+            if bonus_expr is not None:
+                kwargs.append(f"bonuses={bonus_expr}")
             if attempts_expr is not None:
                 kwargs.append(f"max_attempts={attempts_expr}")
             if leave_expr is not None:
@@ -865,7 +894,7 @@ class _Compiler:
                 return f"realm_raid.run_while({args_str})", True
             return f"realm_raid.run({', '.join(kwargs)})", True
 
-        # 3. Soul zone shortcuts: `orochi/himiko/sea/sougenbi ["stage"] [with ...] [for N battles | until ... | while ...]`
+        # 3. Soul zone shortcuts: `orochi/himiko/sea/sougenbi ["stage"] [with ...] [bonus ...] [for N battles | until ... | while ...]`
         if head in _SOUL_DUNGEONS:
             kwargs = [f'dungeon="{head}"']
             if len(positional) > 1:
@@ -876,6 +905,8 @@ class _Compiler:
                 kwargs.append(f"stage={positional[0]}")
             if team_expr is not None:
                 kwargs.append(f"preset_team={team_expr}")
+            if bonus_expr is not None:
+                kwargs.append(f"bonuses={bonus_expr}")
             if self.keep_expr is not None and head != "sougenbi":
                 kwargs.append("min_stamina=hl_keep_stamina")
             if head != "sougenbi":
@@ -910,6 +941,8 @@ class _Compiler:
                 ]
                 if team_expr is not None:
                     kw_pairs.append(f"preset_team={team_expr}")
+                if bonus_expr is not None:
+                    kw_pairs.append(f"bonuses={bonus_expr}")
                 if self.keep_expr is not None:
                     kw_pairs.append("min_stamina=hl_keep_stamina")
                 max_stamina_expr = self._remaining_stamina_expr()
@@ -939,6 +972,8 @@ class _Compiler:
             extra_kw: list[str] = []
             if team_expr is not None:
                 extra_kw.append(f"preset_team={team_expr}")
+            if bonus_expr is not None:
+                extra_kw.append(f"bonuses={bonus_expr}")
             if for_count is not None:
                 if for_unit == "battle":
                     extra_kw.append(f"max_battles={for_count}")

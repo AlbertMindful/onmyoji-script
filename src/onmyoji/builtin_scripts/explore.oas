@@ -16,6 +16,7 @@ retries = param("retries", 3)
 enter_timeout = param("enter_timeout", 25.0)
 timeout = param("timeout", 25.0)
 preset_team = param("preset_team", "")
+bonuses = param("bonuses", None)
 
 explore.run(
     difficulty=difficulty,
@@ -33,4 +34,5 @@ explore.run(
     enter_timeout=enter_timeout,
     timeout=timeout,
     preset_team=preset_team,
+    bonuses=bonuses,
 )

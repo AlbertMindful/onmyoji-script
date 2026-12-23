@@ -12,6 +12,7 @@ retries = param("retries", 3)
 popup_timeout = param("popup_timeout", 15.0)
 timeout = param("timeout", 25.0)
 preset_team = param("preset_team", "")
+bonuses = param("bonuses", None)
 
 realm_raid.run(
     rounds=rounds,
@@ -25,4 +26,5 @@ realm_raid.run(
     popup_timeout=popup_timeout,
     timeout=timeout,
     preset_team=preset_team,
+    bonuses=bonuses,
 )

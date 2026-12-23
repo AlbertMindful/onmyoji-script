@@ -14,6 +14,7 @@ from onmyoji.exceptions import TargetNotNavigatedError, TemplateNotExistedError
 from onmyoji.logger import get_logger
 from onmyoji.mapping import TEMPLATES
 from onmyoji.tasks.battle_preset import apply_battle_preset
+from onmyoji.tasks.bonus import BonusType
 from onmyoji.tasks.exploration import parse_realm_tickets
 from onmyoji.types.scene import Scene, SceneElement
 from onmyoji.types.template import Template
@@ -93,6 +94,7 @@ class RealmRaidConfig:
     ensure_auto_battle: bool = True
     ensure_team_locked: bool = True
     preset_team: str = ""
+    bonuses: tuple[BonusType, ...] = ()
     broken_threshold: float = 0.75
     reward_popup_threshold: float = 0.78
 
@@ -202,6 +204,7 @@ class RealmRaidRunner:
         self._now = time_fn
         self._rng = rng or random.Random()
         self._target_scanner = target_scanner
+        self._preset_team_applied: bool = False
 
     def _human_pause(self, delay_range: tuple[float, float]) -> None:
         low, high = delay_range
@@ -352,6 +355,20 @@ class RealmRaidRunner:
             return None
         return screen[p1.y : p2.y, p1.x : p2.x]
 
+    def _prepare_before_ready(self) -> None:
+        """未固定阵容进入战斗准备界面时，通过准备界面统一预设切换阵容与御魂（结界突破不可在准备界面开加成）。"""
+        spec = self.config.preset_team.strip()
+        if spec and not getattr(self, "_preset_team_applied", False):
+            apply_battle_preset(
+                self.bot,
+                Scene.BATTLE_PREPARE,
+                spec,
+                action_retries=self.config.action_retries,
+                sleep_fn=self._sleep,
+                time_fn=self._now,
+            )
+            self._preset_team_applied = True
+
     def _handle_battle(self) -> Scene:
         """接管结界突破战斗直到回到结界突破主界面（单帧复用 + 自动按钮像素缓存跳过冗余 OCR）。"""
         start = self._now()
@@ -380,6 +397,7 @@ class RealmRaidRunner:
                 continue
 
             if self._exists_on_frame(SceneElement.BTN_BATTLE_PREPARE, screen):
+                self._prepare_before_ready()
                 logger.info("结界突破检测到战斗准备界面，点击「准备」")
                 self._human_pause(self.config.action_delay_range)
                 try:
@@ -394,6 +412,7 @@ class RealmRaidRunner:
             if not battle_started and self._exists_on_frame(
                 SceneElement.OCR_BATTLE_PREPARE, screen, text="准备", is_precise=False
             ):
+                self._prepare_before_ready()
                 self._human_pause(self.config.action_delay_range)
                 try:
                     self._click_on_frame(
@@ -607,6 +626,7 @@ class RealmRaidRunner:
         rounds_done = 0
         max_attempts = max(1, self.config.max_attempts_per_target)
         team_lock_checked = False
+        self._preset_team_applied = False
 
         if self.config.auto_navigate:
             self._navigate_to_realm_with_retry()
@@ -642,7 +662,7 @@ class RealmRaidRunner:
                 return stats
 
             if not team_lock_checked:
-                if self.config.preset_team.strip():
+                if self.config.preset_team.strip() and self.config.ensure_team_locked:
                     apply_battle_preset(
                         self.bot,
                         Scene.REALM_RAID,
@@ -651,6 +671,7 @@ class RealmRaidRunner:
                         sleep_fn=self._sleep,
                         time_fn=self._now,
                     )
+                    self._preset_team_applied = True
                     _, screen = self.bot.detect_current_scene()
                 screen = self._ensure_team_locked(screen)
                 team_lock_checked = True

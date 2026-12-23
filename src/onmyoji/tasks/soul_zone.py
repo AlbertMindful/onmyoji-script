@@ -15,6 +15,7 @@ from onmyoji.logger import get_logger
 from onmyoji.mapping import TEMPLATES
 from onmyoji.ocr_engine import ocr
 from onmyoji.tasks.battle_preset import apply_battle_preset
+from onmyoji.tasks.bonus import BonusType
 from onmyoji.tasks.exploration import parse_stamina
 from onmyoji.types.scene import Scene, SceneElement
 from onmyoji.types.types import Point, Size
@@ -303,6 +304,7 @@ class SoulZoneConfig:
     ensure_team_locked: bool = True
     ensure_auto_battle: bool = True
     preset_team: str = ""
+    bonuses: tuple[BonusType, ...] = ()
     max_stage_scrolls: int = 5
 
     # --- 弱网容错与拟人节奏 ---
@@ -481,6 +483,7 @@ class SoulZoneRunner:
         stage_scanner: Optional[Callable[[np.ndarray], list[tuple[str, Point]]]] = None,
         dungeon_detector: Optional[Callable[[np.ndarray], Optional[SoulDungeon]]] = None,
         ticket_reader: Optional[Callable[[np.ndarray, str], Optional[int]]] = None,
+        on_battle_prepare: Optional[Callable[[], None]] = None,
     ) -> None:
         self.bot = bot
         self.config = config or SoulZoneConfig()
@@ -490,6 +493,8 @@ class SoulZoneRunner:
         self._stage_scanner = stage_scanner
         self._dungeon_detector = dungeon_detector
         self._ticket_reader = ticket_reader
+        self._on_battle_prepare = on_battle_prepare
+        self._preset_team_applied: bool = False
         self.stats = SoulZoneStats(
             dungeon=self.config.dungeon,
             stage=self.config.resolved_stage,
@@ -861,6 +866,22 @@ class SoulZoneRunner:
             return None
         return screen[p1.y : p2.y, p1.x : p2.x]
 
+    def _prepare_before_ready(self) -> None:
+        """未固定阵容进入战斗准备界面时，统一通过准备界面切换预设（阵容+御魂）与加成。"""
+        spec = self.config.preset_team.strip()
+        if spec and not getattr(self, "_preset_team_applied", False):
+            apply_battle_preset(
+                self.bot,
+                Scene.BATTLE_PREPARE,
+                spec,
+                action_retries=self.config.action_retries,
+                sleep_fn=self._sleep,
+                time_fn=self._now,
+            )
+            self._preset_team_applied = True
+        if self._on_battle_prepare is not None:
+            self._on_battle_prepare()
+
     def _handle_battle(self) -> tuple[Scene, bool]:
         """接管完整战斗与结算流程，返回 `(返回场景, 是否胜利)`。"""
         start = self._now()
@@ -890,6 +911,7 @@ class SoulZoneRunner:
                 continue
 
             if self._exists_on_frame(SceneElement.BTN_BATTLE_PREPARE, screen):
+                self._prepare_before_ready()
                 logger.info("御魂战斗准备界面，点击「准备」")
                 self._human_pause(self.config.action_delay_range)
                 try:
@@ -904,6 +926,7 @@ class SoulZoneRunner:
             if not battle_started and self._exists_on_frame(
                 SceneElement.OCR_BATTLE_PREPARE, screen, text="准备", is_precise=False
             ):
+                self._prepare_before_ready()
                 self._human_pause(self.config.action_delay_range)
                 try:
                     self._click_on_frame(
@@ -994,6 +1017,7 @@ class SoulZoneRunner:
             stage=self.config.resolved_stage,
         )
         self.stats = stats
+        self._preset_team_applied = False
 
         scene, screen = self._wait_for_scenes_with_frame(
             (Scene.SOUL_ZONE, Scene.SOUL_ZONE_DETAIL)
@@ -1020,7 +1044,7 @@ class SoulZoneRunner:
             stats.detail = f"stage_not_found:{stats.stage}"
             return stats
 
-        if self.config.preset_team.strip():
+        if self.config.preset_team.strip() and self.config.ensure_team_locked:
             apply_battle_preset(
                 self.bot,
                 Scene.SOUL_ZONE_DETAIL,
@@ -1029,6 +1053,7 @@ class SoulZoneRunner:
                 sleep_fn=self._sleep,
                 time_fn=self._now,
             )
+            self._preset_team_applied = True
             _, screen = self.bot.detect_current_scene()
         screen = self._ensure_team_locked(screen)
 

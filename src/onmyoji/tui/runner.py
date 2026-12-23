@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 import enum
+import inspect
 import logging
 import threading
 import time
@@ -27,6 +28,8 @@ import numpy as np
 
 from onmyoji.tasks.exploration import DEFAULT_BATTLE_TIMING_CACHE
 from onmyoji.tasks import (
+    BonusInput,
+    BonusManager,
     EquipSoulsConfig,
     EquipSoulsRunner,
     EquipSoulsStats,
@@ -43,6 +46,8 @@ from onmyoji.tasks import (
     SoulZoneConfig,
     SoulZoneRunner,
     SoulZoneStats,
+    format_bonuses,
+    normalize_bonuses,
     normalize_soul_dungeon,
 )
 from onmyoji.types.scene import Scene
@@ -420,6 +425,8 @@ class QueuedTask:
                 parts.append("满仓停")
             if cfg.preset_team.strip():
                 parts.append(f"阵容:{cfg.preset_team.strip()}")
+            if cfg.bonuses:
+                parts.append(f"加成:{format_bonuses(cfg.bonuses)}")
             if not cfg.ensure_team_locked:
                 parts.append("不锁阵容")
             return " · ".join(parts)
@@ -454,6 +461,8 @@ class QueuedTask:
                 parts.append("满券停")
             if cfg.preset_team.strip():
                 parts.append(f"阵容:{cfg.preset_team.strip()}")
+            if cfg.bonuses:
+                parts.append(f"加成:{format_bonuses(cfg.bonuses)}")
             if self.config_mode is ConfigMode.ADVANCED:
                 if cfg.max_battles > 0:
                     parts.append(f"≤{cfg.max_battles}场")
@@ -478,6 +487,8 @@ class QueuedTask:
             parts.append(f"留券≥{cfg.min_tickets}")
         if cfg.preset_team.strip():
             parts.append(f"阵容:{cfg.preset_team.strip()}")
+        if cfg.bonuses:
+            parts.append(f"加成:{format_bonuses(cfg.bonuses)}")
         return " · ".join(parts)
 
 
@@ -699,6 +710,19 @@ def _navigate_with_control(
             controller.sleep(retry_delay)
 
 
+def _supports_kwarg(factory: Any, kwarg_name: str) -> bool:
+    """判断 Runner 工厂或构造函数是否支持指定关键字参数（兼容测试 Mock）。"""
+    try:
+        sig = inspect.signature(factory)
+    except (TypeError, ValueError):
+        return False
+    if kwarg_name in sig.parameters:
+        return True
+    return any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    )
+
+
 class QueueExecutor:
     """按顺序执行队列中的探索 / 结界突破任务，并实时推送精简状态快照。"""
 
@@ -738,6 +762,7 @@ class QueueExecutor:
         return_to_courtyard_on_finish: bool = False,
         human_guard: Optional[HumanBehaviorGuard] = None,
         mail_claimer: Optional[MailClaimer] = None,
+        bonus_manager: Optional[BonusManager] = None,
         shutdown_emulator_fn: Optional[Callable[[Any], bool]] = None,
         debug_recorder: Optional[DebugFlightRecorder] = None,
     ) -> None:
@@ -752,6 +777,7 @@ class QueueExecutor:
         self._return_to_courtyard = return_to_courtyard_on_finish
         self._human_guard = human_guard if human_guard is not None else HumanBehaviorGuard()
         self._mail_claimer = mail_claimer if mail_claimer is not None else MailClaimer()
+        self._bonus_manager = bonus_manager if bonus_manager is not None else BonusManager()
         self._shutdown_emulator_fn = (
             shutdown_emulator_fn if shutdown_emulator_fn is not None else shutdown_emulator
         )
@@ -784,6 +810,7 @@ class QueueExecutor:
 
         self._human_guard.reset()
         self._mail_claimer.reset()
+        self._bonus_manager.reset()
         base_battles = 0
         base_wins = 0
         base_losses = 0
@@ -1044,10 +1071,31 @@ class QueueExecutor:
                 last_soul_stats: Optional[SoulZoneStats] = None
                 last_equip_stats: Optional[EquipSoulsStats] = None
 
+                def _sync_bonuses(
+                    desired: BonusInput,
+                    *,
+                    task_kind: str,
+                    allow_battle_prepare: bool = True,
+                ) -> None:
+                    normalized = normalize_bonuses(desired)
+                    if not normalized and not self._bonus_manager.active_bonuses:
+                        return
+                    self._bonus_manager.sync_for_task(
+                        bot,
+                        normalized,
+                        task_kind=task_kind,
+                        allow_battle_prepare=allow_battle_prepare,
+                    )
+
                 def _script_run_explore(
                     exp_cfg: ExplorationConfig,
                 ) -> ExplorationStats:
                     nonlocal active_runner, base_battles, base_stamina, last_explore_stats
+                    _sync_bonuses(
+                        exp_cfg.bonuses,
+                        task_kind="explore",
+                        allow_battle_prepare=True,
+                    )
                     cur_scene, _ = bot.detect_current_scene()
                     if cur_scene == Scene.TITLE_SCREEN:
                         _navigate_with_control(
@@ -1074,8 +1122,15 @@ class QueueExecutor:
                         if exp_cfg.timing_cache_path is None
                         else exp_cfg
                     )
+                    explore_kwargs: dict[str, Any] = {"sleep_fn": _live_sleep}
+                    if _supports_kwarg(self._explore_factory, "on_battle_prepare"):
+                        explore_kwargs["on_battle_prepare"] = lambda _b: _sync_bonuses(
+                            effective_exp_cfg.bonuses,
+                            task_kind="explore",
+                            allow_battle_prepare=True,
+                        )
                     runner = self._explore_factory(
-                        bot, effective_exp_cfg, sleep_fn=_live_sleep
+                        bot, effective_exp_cfg, **explore_kwargs
                     )
                     active_runner = runner
                     rate_estimator.begin_segment("explore", time.monotonic())
@@ -1128,6 +1183,12 @@ class QueueExecutor:
                     realm_cfg: RealmRaidConfig,
                 ) -> RealmRaidStats:
                     nonlocal active_runner, base_battles, base_wins, base_losses, last_realm_stats
+                    # 结界突破战斗准备界面禁止开加成，必须在庭院完成差集切换
+                    _sync_bonuses(
+                        realm_cfg.bonuses,
+                        task_kind="realm_raid",
+                        allow_battle_prepare=False,
+                    )
                     cur_scene, _ = bot.detect_current_scene()
                     if cur_scene == Scene.TITLE_SCREEN:
                         _navigate_with_control(
@@ -1244,6 +1305,11 @@ class QueueExecutor:
                     soul_cfg: SoulZoneConfig,
                 ) -> SoulZoneStats:
                     nonlocal active_runner, base_battles, base_losses, base_stamina, last_soul_stats
+                    _sync_bonuses(
+                        soul_cfg.bonuses,
+                        task_kind="soul_zone",
+                        allow_battle_prepare=True,
+                    )
                     cur_scene, _ = bot.detect_current_scene()
                     if cur_scene == Scene.TITLE_SCREEN:
                         _navigate_with_control(
@@ -1261,8 +1327,15 @@ class QueueExecutor:
                     )
                     snapshot.last_stop_reason = "—"
                     self._emit_snapshot(snapshot)
+                    soul_kwargs: dict[str, Any] = {"sleep_fn": _live_sleep}
+                    if _supports_kwarg(self._soul_zone_factory, "on_battle_prepare"):
+                        soul_kwargs["on_battle_prepare"] = lambda _b: _sync_bonuses(
+                            soul_cfg.bonuses,
+                            task_kind="soul_zone",
+                            allow_battle_prepare=True,
+                        )
                     runner = self._soul_zone_factory(
-                        bot, soul_cfg, sleep_fn=_live_sleep
+                        bot, soul_cfg, **soul_kwargs
                     )
                     active_runner = runner
                     seg_kind: Literal["soul_stamina", "other"] = (
@@ -1317,6 +1390,13 @@ class QueueExecutor:
 
                 def _script_shutdown_emulator() -> bool:
                     nonlocal emulator_shut_down
+                    if (
+                        self._bonus_manager.active_bonuses
+                        or self._bonus_manager.managed_bonuses
+                    ):
+                        snapshot.progress_text = "关机前关闭已开启的加成..."
+                        self._emit_snapshot(snapshot)
+                        self._bonus_manager.cleanup(bot)
                     snapshot.progress_text = "正在关闭模拟器..."
                     self._emit_snapshot(snapshot)
                     device = getattr(
@@ -1400,6 +1480,18 @@ class QueueExecutor:
                 if emulator_shut_down:
                     logger.info("模拟器已关机，提前结束后续队列任务")
                     break
+
+            if (
+                not emulator_shut_down
+                and (
+                    self._bonus_manager.active_bonuses
+                    or self._bonus_manager.managed_bonuses
+                )
+            ):
+                self.controller.checkpoint()
+                snapshot.progress_text = "正在关闭本次开启的加成..."
+                self._emit_snapshot(snapshot)
+                self._bonus_manager.cleanup(bot)
 
             if self._return_to_courtyard and not emulator_shut_down:
                 self.controller.checkpoint()
@@ -1490,6 +1582,7 @@ def build_default_exploration_config(
     action_retries: int = 4,
     scene_wait_timeout: float = 30.0,
     preset_team: str = "",
+    bonuses: BonusInput = (),
 ) -> ExplorationConfig:
     """构造 TUI 探索任务配置。"""
     return ExplorationConfig(
@@ -1508,6 +1601,7 @@ def build_default_exploration_config(
         enter_timeout=scene_wait_timeout,
         scene_wait_timeout=scene_wait_timeout,
         preset_team=preset_team.strip(),
+        bonuses=normalize_bonuses(bonuses),
     )
 
 
@@ -1524,6 +1618,7 @@ def build_default_realm_config(
     attack_popup_timeout: float = 12.0,
     scene_wait_timeout: float = 30.0,
     preset_team: str = "",
+    bonuses: BonusInput = (),
 ) -> RealmRaidConfig:
     """构造 TUI 结界突破任务配置。"""
     return RealmRaidConfig(
@@ -1538,6 +1633,7 @@ def build_default_realm_config(
         attack_popup_timeout=attack_popup_timeout,
         scene_wait_timeout=scene_wait_timeout,
         preset_team=preset_team.strip(),
+        bonuses=normalize_bonuses(bonuses),
     )
 
 
@@ -1577,6 +1673,7 @@ def build_default_soul_zone_config(
     action_retries: int = 4,
     scene_wait_timeout: float = 25.0,
     preset_team: str = "",
+    bonuses: BonusInput = (),
 ) -> SoulZoneConfig:
     """构造 TUI 御魂副本任务配置。"""
     parsed_dungeon = normalize_soul_dungeon(dungeon)
@@ -1594,4 +1691,5 @@ def build_default_soul_zone_config(
         action_retries=max(1, action_retries),
         scene_wait_timeout=max(1.0, scene_wait_timeout),
         preset_team=preset_team.strip(),
+        bonuses=normalize_bonuses(bonuses),
     )

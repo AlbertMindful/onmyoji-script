@@ -405,8 +405,28 @@ def test_realm_raid_runner_preset_team_hook() -> None:
         runner_empty.run()
         mock_apply.assert_not_called()
 
-    # Non-empty preset_team -> called once on Scene.REALM_RAID
-    runner_set = RealmRaidRunner(
+    # ensure_team_locked=True -> outer Scene.REALM_RAID preset switch
+    runner_locked = RealmRaidRunner(
+        bot,
+        RealmRaidConfig(preset_team="突破/速刷", ensure_team_locked=True, max_rounds=1),
+        sleep_fn=lambda _: None,
+    )
+    with (
+        patch(
+            "onmyoji.tasks.realm_raid.apply_battle_preset",
+            return_value=BattlePresetResult(applied=True, status=BattlePresetStatus.APPLIED),
+        ) as mock_apply,
+        patch.object(runner_locked, "_ensure_team_locked", return_value=None),
+        patch.object(runner_locked, "_read_tickets", return_value=(10, 30)),
+        patch.object(runner_locked, "_scan_targets", return_value=[]),
+    ):
+        runner_locked.run()
+        mock_apply.assert_called_once()
+        assert mock_apply.call_args.args[1] is Scene.REALM_RAID
+        assert mock_apply.call_args.args[2] == "突破/速刷"
+
+    # ensure_team_locked=False -> deferred to Scene.BATTLE_PREPARE
+    runner_unlocked = RealmRaidRunner(
         bot,
         RealmRaidConfig(preset_team="突破/速刷", ensure_team_locked=False, max_rounds=1),
         sleep_fn=lambda _: None,
@@ -416,12 +436,14 @@ def test_realm_raid_runner_preset_team_hook() -> None:
             "onmyoji.tasks.realm_raid.apply_battle_preset",
             return_value=BattlePresetResult(applied=True, status=BattlePresetStatus.APPLIED),
         ) as mock_apply,
-        patch.object(runner_set, "_read_tickets", return_value=(10, 30)),
-        patch.object(runner_set, "_scan_targets", return_value=[]),
+        patch.object(runner_unlocked, "_read_tickets", return_value=(10, 30)),
+        patch.object(runner_unlocked, "_scan_targets", return_value=[]),
     ):
-        runner_set.run()
+        runner_unlocked.run()
+        mock_apply.assert_not_called()
+        runner_unlocked._prepare_before_ready()
         mock_apply.assert_called_once()
-        assert mock_apply.call_args.args[1] is Scene.REALM_RAID
+        assert mock_apply.call_args.args[1] is Scene.BATTLE_PREPARE
         assert mock_apply.call_args.args[2] == "突破/速刷"
 
 
@@ -450,7 +472,33 @@ def test_soul_zone_runner_preset_team_hook() -> None:
         runner_empty.run()
         mock_apply.assert_not_called()
 
-    runner_set = SoulZoneRunner(
+    # ensure_team_locked=True -> outer Scene.SOUL_ZONE_DETAIL preset switch
+    runner_locked = SoulZoneRunner(
+        bot,
+        SoulZoneConfig(preset_team="御魂/魂土", ensure_team_locked=True, max_battles=1),
+        sleep_fn=lambda _: None,
+    )
+    with (
+        patch(
+            "onmyoji.tasks.soul_zone.apply_battle_preset",
+            return_value=BattlePresetResult(applied=True, status=BattlePresetStatus.APPLIED),
+        ) as mock_apply,
+        patch.object(runner_locked, "_ensure_dungeon_tab", return_value=screen),
+        patch.object(runner_locked, "_select_stage", return_value=(True, screen)),
+        patch.object(runner_locked, "_ensure_team_locked", return_value=None),
+        patch.object(
+            runner_locked,
+            "_check_stop_conditions",
+            return_value=SoulZoneStopReason.INSUFFICIENT_STAMINA,
+        ),
+    ):
+        runner_locked.run()
+        mock_apply.assert_called_once()
+        assert mock_apply.call_args.args[1] is Scene.SOUL_ZONE_DETAIL
+        assert mock_apply.call_args.args[2] == "御魂/魂土"
+
+    # ensure_team_locked=False -> deferred to Scene.BATTLE_PREPARE
+    runner_unlocked = SoulZoneRunner(
         bot,
         SoulZoneConfig(preset_team="御魂/魂土", ensure_team_locked=False, max_battles=1),
         sleep_fn=lambda _: None,
@@ -460,18 +508,21 @@ def test_soul_zone_runner_preset_team_hook() -> None:
             "onmyoji.tasks.soul_zone.apply_battle_preset",
             return_value=BattlePresetResult(applied=True, status=BattlePresetStatus.APPLIED),
         ) as mock_apply,
-        patch.object(runner_set, "_ensure_dungeon_tab", return_value=screen),
-        patch.object(runner_set, "_select_stage", return_value=(True, screen)),
+        patch.object(runner_unlocked, "_ensure_dungeon_tab", return_value=screen),
+        patch.object(runner_unlocked, "_select_stage", return_value=(True, screen)),
         patch.object(
-            runner_set,
+            runner_unlocked,
             "_check_stop_conditions",
             return_value=SoulZoneStopReason.INSUFFICIENT_STAMINA,
         ),
     ):
-        runner_set.run()
+        runner_unlocked.run()
+        mock_apply.assert_not_called()
+        runner_unlocked._prepare_before_ready()
         mock_apply.assert_called_once()
-        assert mock_apply.call_args.args[1] is Scene.SOUL_ZONE_DETAIL
+        assert mock_apply.call_args.args[1] is Scene.BATTLE_PREPARE
         assert mock_apply.call_args.args[2] == "御魂/魂土"
+
 
 
 # ---------------------------------------------------------------------------

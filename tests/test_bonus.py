@@ -1,0 +1,385 @@
+from __future__ import annotations
+
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import numpy as np
+import pytest
+
+from onmyoji.dsl import config_to_dsl_call, validate_script
+from onmyoji.dsl_frontend import HighLevelSyntaxError, compile_high_level_dsl
+from onmyoji.types.scene import Scene
+from onmyoji.tasks.battle_preset import BATTLE_PRESET_LAYOUTS
+from onmyoji.tasks.bonus import (
+    BonusApplyResult,
+    BonusManager,
+    BonusType,
+    classify_switch_on,
+    format_bonuses,
+    normalize_bonus,
+    normalize_bonuses,
+)
+from onmyoji.tasks.exploration import ExplorationConfig, ExplorationStats, StopReason
+from onmyoji.tasks.realm_raid import RealmRaidConfig, RealmRaidStats, RealmRaidStopReason
+from onmyoji.tasks.soul_zone import SoulDungeon, SoulZoneConfig, SoulZoneStats, SoulZoneStopReason
+from onmyoji.tui.queue_store import QueueStore
+from onmyoji.tui.runner import (
+    ConfigMode,
+    ExecutionController,
+    HumanBehaviorGuard,
+    QueueExecutor,
+    QueuedTask,
+    TaskType,
+    build_default_exploration_config,
+    build_default_realm_config,
+    build_default_soul_zone_config,
+)
+
+
+# ---------------------------------------------------------------------------
+# 1. Bonus normalization & formatting
+# ---------------------------------------------------------------------------
+def test_normalize_bonus_aliases_and_errors() -> None:
+    assert normalize_bonus(BonusType.SOUL) is BonusType.SOUL
+    assert normalize_bonus("soul") is BonusType.SOUL
+    assert normalize_bonus("御魂") is BonusType.SOUL
+    assert normalize_bonus("orochi") is BonusType.SOUL
+    assert normalize_bonus("awakening") is BonusType.AWAKENING
+    assert normalize_bonus("觉醒") is BonusType.AWAKENING
+    assert normalize_bonus("coin100") is BonusType.COIN_100
+    assert normalize_bonus("金币100%") is BonusType.COIN_100
+    assert normalize_bonus("exp_100") is BonusType.EXP_100
+    assert normalize_bonus("经验100%") is BonusType.EXP_100
+    assert normalize_bonus("exp50") is BonusType.EXP_50
+    assert normalize_bonus("经验50%") is BonusType.EXP_50
+
+    with pytest.raises(ValueError):
+        normalize_bonus("unknown_buff")
+
+
+def test_normalize_bonuses_dedup_ordering_and_format() -> None:
+    res = normalize_bonuses(["exp50", "soul", "EXP100", "御魂", "coin_100"])
+    assert res == (
+        BonusType.SOUL,
+        BonusType.COIN_100,
+        BonusType.EXP_100,
+        BonusType.EXP_50,
+    )
+    assert normalize_bonuses(None) == ()
+    assert normalize_bonuses("") == ()
+    assert normalize_bonuses("exp100, coin100") == (
+        BonusType.COIN_100,
+        BonusType.EXP_100,
+    )
+    assert format_bonuses(res) == "御魂+金币100%+经验100%+经验50%"
+    assert format_bonuses(()) == ""
+
+
+# ---------------------------------------------------------------------------
+# 2. Rotating-icon-safe switch color classifier
+# ---------------------------------------------------------------------------
+def test_classify_switch_on_solid_bar_colors() -> None:
+    # Golden-yellow ON bar (BGR ≈ (28, 134, 179))
+    on_patch = np.full((12, 40, 3), (28, 134, 179), dtype=np.uint8)
+    assert classify_switch_on(on_patch) is True
+
+    # Dark-red OFF bar (BGR ≈ (48, 50, 140))
+    off_patch = np.full((12, 40, 3), (48, 50, 140), dtype=np.uint8)
+    assert classify_switch_on(off_patch) is False
+
+    # Neutral / parchment background (permanent bonus / blank)
+    neutral_patch = np.full((12, 40, 3), (180, 195, 205), dtype=np.uint8)
+    assert classify_switch_on(neutral_patch) is None
+
+
+# ---------------------------------------------------------------------------
+# 3. BonusManager smart diff reuse, scene routing & cleanup
+# ---------------------------------------------------------------------------
+def test_bonus_manager_smart_diff_reuse_and_cleanup() -> None:
+    calls: list[tuple[Scene, tuple[BonusType, ...], tuple[BonusType, ...]]] = []
+
+    def fake_apply(bot, scene, *, turn_on=(), turn_off=(), action_retries=3):
+        on_t = normalize_bonuses(turn_on)
+        off_t = normalize_bonuses(turn_off)
+        calls.append((scene, on_t, off_t))
+        return BonusApplyResult(
+            success=True,
+            scene=scene,
+            turned_on=on_t,
+            turned_off=off_t,
+            observed_on=on_t,
+            observed_all=tuple(set(on_t) | set(off_t)),
+        )
+
+    bot = MagicMock()
+    bot.detect_current_scene.return_value = (Scene.COURTYARD, None)
+    bot.navigate_to.return_value = True
+
+    mgr = BonusManager(apply_fn=fake_apply)
+
+    # Task 1: turn ON exp100 + coin100
+    r1 = mgr.sync_for_task(bot, [BonusType.EXP_100, BonusType.COIN_100], task_kind="exploration")
+    assert r1.success
+    assert len(calls) == 1
+    assert calls[0] == (Scene.COURTYARD, (BonusType.COIN_100, BonusType.EXP_100), ())
+    assert mgr.active_bonuses == (BonusType.COIN_100, BonusType.EXP_100)
+
+    # Task 2: same bonuses -> 0 apply calls (reused!)
+    r2 = mgr.sync_for_task(bot, [BonusType.COIN_100, BonusType.EXP_100], task_kind="exploration")
+    assert r2.success
+    assert len(calls) == 1
+
+    # Task 3: switch to soul + coin100 -> only OFF exp100 and ON soul
+    r3 = mgr.sync_for_task(bot, [BonusType.SOUL, BonusType.COIN_100], task_kind="soul_zone")
+    assert r3.success
+    assert len(calls) == 2
+    assert calls[1] == (Scene.COURTYARD, (BonusType.SOUL,), (BonusType.EXP_100,))
+    assert mgr.active_bonuses == (BonusType.SOUL, BonusType.COIN_100)
+
+    # Cleanup: turns OFF all managed bonuses (soul + coin100)
+    rc = mgr.cleanup(bot)
+    assert rc.success
+    assert len(calls) == 3
+    assert calls[2] == (Scene.COURTYARD, (), (BonusType.SOUL, BonusType.COIN_100))
+    assert mgr.active_bonuses == ()
+    assert mgr.managed_bonuses == ()
+
+    # Second cleanup is a no-op
+    rc2 = mgr.cleanup(bot)
+    assert rc2.success
+    assert len(calls) == 3
+
+
+def test_bonus_manager_battle_prepare_vs_realm_raid_courtyard() -> None:
+    calls: list[tuple[Scene, tuple[BonusType, ...], tuple[BonusType, ...]]] = []
+
+    def fake_apply(bot, scene, *, turn_on=(), turn_off=(), action_retries=3):
+        on_t = normalize_bonuses(turn_on)
+        off_t = normalize_bonuses(turn_off)
+        calls.append((scene, on_t, off_t))
+        return BonusApplyResult(
+            success=True,
+            scene=scene,
+            turned_on=on_t,
+            turned_off=off_t,
+            observed_on=on_t,
+            observed_all=tuple(set(on_t) | set(off_t)),
+        )
+
+    bot = MagicMock()
+    bot.detect_current_scene.return_value = (Scene.BATTLE_PREPARE, None)
+    bot.navigate_to.return_value = True
+
+    mgr = BonusManager(apply_fn=fake_apply)
+
+    # Exploration in BATTLE_PREPARE toggling exp100 -> stays in BATTLE_PREPARE
+    r1 = mgr.sync_for_task(bot, [BonusType.EXP_100], task_kind="exploration")
+    assert r1.success
+    assert calls[-1] == (Scene.BATTLE_PREPARE, (BonusType.EXP_100,), ())
+    bot.navigate_to.assert_not_called()
+
+    # Exploration in BATTLE_PREPARE requesting soul (not visible there) -> navigates to COURTYARD
+    r2 = mgr.sync_for_task(bot, [BonusType.SOUL], task_kind="exploration")
+    assert r2.success
+    assert calls[-1] == (Scene.COURTYARD, (BonusType.SOUL,), (BonusType.EXP_100,))
+    bot.navigate_to.assert_called_with(Scene.COURTYARD)
+
+    # Realm Raid in BATTLE_PREPARE -> NEVER toggles in BATTLE_PREPARE, must go to COURTYARD
+    bot.navigate_to.reset_mock()
+    r3 = mgr.sync_for_task(
+        bot,
+        [BonusType.COIN_100],
+        task_kind="realm_raid",
+        allow_battle_prepare=False,
+    )
+    assert r3.success
+    assert calls[-1] == (Scene.COURTYARD, (BonusType.COIN_100,), (BonusType.SOUL,))
+    bot.navigate_to.assert_called_once_with(Scene.COURTYARD)
+
+
+# ---------------------------------------------------------------------------
+# 4. Unified Scene.BATTLE_PREPARE preset layout
+# ---------------------------------------------------------------------------
+def test_battle_prepare_preset_layout_registered() -> None:
+    assert Scene.BATTLE_PREPARE in BATTLE_PRESET_LAYOUTS
+    layout = BATTLE_PRESET_LAYOUTS[Scene.BATTLE_PREPARE]
+    assert layout.has_deploy_button is True
+    assert layout.entry_center.x == 76
+    assert layout.entry_center.y == 854
+
+
+# ---------------------------------------------------------------------------
+# 5. DSL frontend & IR bonuses support
+# ---------------------------------------------------------------------------
+def test_dsl_frontend_and_ir_bonus_modifier() -> None:
+    src = """
+explore hard (exp, drop) with "默认/探索" bonus (exp100, coin100) for 2 chapters
+orochi "悲鸣" bonus soul for 10 battles
+raid bonus coin100 until tickets == 0
+"""
+    ir = compile_high_level_dsl(src)
+    assert 'bonuses=["exp_100", "coin_100"]' in ir
+    assert 'bonuses=["soul"]' in ir
+    assert 'bonuses=["coin_100"]' in ir
+
+    # Compiled IR must also validate cleanly in the IR validator
+    validate_script(ir)
+
+
+def test_dsl_frontend_invalid_bonus_raises() -> None:
+    with pytest.raises(HighLevelSyntaxError):
+        compile_high_level_dsl('orochi "悲鸣" bonus invalid_buff for 5 battles')
+
+
+def test_config_to_dsl_call_preserves_bonuses() -> None:
+    exp_cfg = build_default_exploration_config(bonuses=[BonusType.EXP_100, BonusType.COIN_100])
+    name, kwargs = config_to_dsl_call(exp_cfg)
+    assert name == "explore"
+    assert kwargs["bonuses"] == ["coin_100", "exp_100"]
+
+    soul_cfg = build_default_soul_zone_config(bonuses=[BonusType.SOUL])
+    soul_name, soul_kwargs = config_to_dsl_call(soul_cfg)
+    assert soul_name == "soul_zone"
+    assert soul_kwargs["bonuses"] == ["soul"]
+
+
+# ---------------------------------------------------------------------------
+# 6. QueueStore persistence & config_summary
+# ---------------------------------------------------------------------------
+def test_queue_store_roundtrip_and_summary_with_bonuses(tmp_path: Path) -> None:
+    tasks = [
+        QueuedTask(
+            task_type=TaskType.EXPLORATION,
+            config=build_default_exploration_config(bonuses=[BonusType.EXP_100, BonusType.COIN_100]),
+            config_mode=ConfigMode.SIMPLE,
+        ),
+        QueuedTask(
+            task_type=TaskType.REALM_RAID,
+            config=build_default_realm_config(bonuses=[BonusType.COIN_100]),
+            config_mode=ConfigMode.SIMPLE,
+        ),
+        QueuedTask(
+            task_type=TaskType.SOUL_ZONE,
+            config=build_default_soul_zone_config(
+                dungeon=SoulDungeon.OROCHI,
+                stage="悲鸣",
+                bonuses=[BonusType.SOUL, BonusType.COIN_100],
+            ),
+            config_mode=ConfigMode.SIMPLE,
+        ),
+    ]
+
+    assert "加成:金币100%+经验100%" in tasks[0].config_summary()
+    assert "加成:金币100%" in tasks[1].config_summary()
+    assert "加成:御魂+金币100%" in tasks[2].config_summary()
+
+    store = QueueStore(tmp_path / "queue.json")
+    store.save(tasks)
+    loaded, found = store.load()
+
+    assert found is True
+    assert len(loaded) == 3
+    assert loaded[0].config.bonuses == (BonusType.COIN_100, BonusType.EXP_100)
+    assert loaded[1].config.bonuses == (BonusType.COIN_100,)
+    assert loaded[2].config.bonuses == (BonusType.SOUL, BonusType.COIN_100)
+
+
+# ---------------------------------------------------------------------------
+# 7. QueueExecutor cross-task bonus reuse + auto-cleanup at queue end
+# ---------------------------------------------------------------------------
+def test_queue_executor_reuses_bonuses_and_cleans_up_on_finish() -> None:
+    events: list[str] = []
+
+    def fake_apply(bot, scene, *, turn_on=(), turn_off=(), action_retries=3):
+        on_t = normalize_bonuses(turn_on)
+        off_t = normalize_bonuses(turn_off)
+        events.append(
+            f"bonus:{scene.name}:on={[b.value for b in on_t]}:off={[b.value for b in off_t]}"
+        )
+        return BonusApplyResult(
+            success=True,
+            scene=scene,
+            turned_on=on_t,
+            turned_off=off_t,
+            observed_on=on_t,
+            observed_all=tuple(set(on_t) | set(off_t)),
+        )
+
+    bot = MagicMock()
+    bot.detect_current_scene.return_value = (Scene.COURTYARD, None)
+    bot.navigate_to.return_value = True
+
+    def make_exp_runner(b, cfg, **kwargs):
+        runner = MagicMock()
+
+        def _run():
+            events.append(f"run:explore:{[x.value for x in cfg.bonuses]}")
+            return ExplorationStats()
+
+        runner.run.side_effect = _run
+        return runner
+
+    def make_soul_runner(b, cfg, **kwargs):
+        runner = MagicMock()
+
+        def _run():
+            events.append(f"run:soul:{[x.value for x in cfg.bonuses]}")
+            return SoulZoneStats()
+
+        runner.run.side_effect = _run
+        return runner
+
+    def make_realm_runner(b, cfg, **kwargs):
+        runner = MagicMock()
+
+        def _run():
+            events.append(f"run:realm:{[x.value for x in cfg.bonuses]}")
+            return RealmRaidStats()
+
+        runner.run.side_effect = _run
+        return runner
+
+    executor = QueueExecutor(
+        bot_factory=lambda: bot,
+        controller=ExecutionController(),
+        explore_runner_factory=make_exp_runner,
+        soul_zone_runner_factory=make_soul_runner,
+        realm_runner_factory=make_realm_runner,
+        bonus_manager=BonusManager(apply_fn=fake_apply),
+    )
+
+    queue = [
+        QueuedTask(
+            task_type=TaskType.EXPLORATION,
+            config=ExplorationConfig(bonuses=(BonusType.EXP_100, BonusType.COIN_100)),
+        ),
+        QueuedTask(
+            task_type=TaskType.EXPLORATION,
+            config=ExplorationConfig(bonuses=(BonusType.EXP_100, BonusType.COIN_100)),
+        ),
+        QueuedTask(
+            task_type=TaskType.SOUL_ZONE,
+            config=SoulZoneConfig(bonuses=(BonusType.SOUL, BonusType.COIN_100)),
+        ),
+        QueuedTask(
+            task_type=TaskType.REALM_RAID,
+            config=RealmRaidConfig(bonuses=(BonusType.COIN_100,)),
+        ),
+    ]
+
+    executor.run_queue(queue)
+
+    assert events == [
+        "bonus:COURTYARD:on=['coin_100', 'exp_100']:off=[]",
+        "run:explore:['coin_100', 'exp_100']",
+        # Task 2 reuses coin_100 + exp_100 -> NO bonus toggle!
+        "run:explore:['coin_100', 'exp_100']",
+        # Task 3 switches diff only: ON soul, OFF exp_100
+        "bonus:COURTYARD:on=['soul']:off=['exp_100']",
+        "run:soul:['soul', 'coin_100']",
+        # Task 4 (Realm Raid) switches diff only: OFF soul, keep coin_100
+        "bonus:COURTYARD:on=[]:off=['soul']",
+        "run:realm:['coin_100']",
+        # Auto-cleanup at queue end
+        "bonus:COURTYARD:on=[]:off=['coin_100']",
+    ]

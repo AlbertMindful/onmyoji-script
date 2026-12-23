@@ -18,6 +18,7 @@ from onmyoji.logger import get_logger
 from onmyoji.mapping import TEMPLATES
 from onmyoji.ocr_engine import ocr
 from onmyoji.tasks.battle_preset import apply_battle_preset
+from onmyoji.tasks.bonus import BonusType
 from onmyoji.types.scene import Scene, SceneElement
 from onmyoji.types.template import Template
 from onmyoji.types.types import Point, Size
@@ -140,6 +141,7 @@ class ExplorationConfig:
     ensure_auto_battle: bool = True
     ensure_team_locked: bool = True
     preset_team: str = ""
+    bonuses: tuple[BonusType, ...] = ()
     expected_battle_duration: float = 8.0
     battle_duration_locked: bool = False
     battle_duration_alpha: float = 0.35
@@ -624,6 +626,7 @@ class ExplorationRunner:
         reward_ticket_detector: Optional[Callable[[np.ndarray], int]] = None,
         boss_detector: Optional[Callable[[np.ndarray], list[Point]]] = None,
         chest_detector: Optional[Callable[[np.ndarray], list[Point]]] = None,
+        on_battle_prepare: Optional[Callable[[], None]] = None,
     ) -> None:
         self.bot = bot
         self.config = config or ExplorationConfig()
@@ -634,6 +637,8 @@ class ExplorationRunner:
         self._reward_ticket_detector = reward_ticket_detector
         self._boss_detector = boss_detector
         self._chest_detector = chest_detector
+        self._on_battle_prepare = on_battle_prepare
+        self._battle_prepare_preset_applied: bool = False
         self._timing_profile_key = (
             f"explore:{self.config.difficulty}:{self.config.preset_team.strip() or 'default'}"
         )
@@ -1381,6 +1386,7 @@ class ExplorationRunner:
                 continue
 
             if self._exists_on_frame(SceneElement.BTN_BATTLE_PREPARE, screen):
+                self._prepare_before_ready()
                 logger.info("检测到战斗准备界面，点击「准备」")
                 self._human_pause(self.config.action_delay_range)
                 try:
@@ -1395,6 +1401,7 @@ class ExplorationRunner:
             if not battle_started and self._exists_on_frame(
                 SceneElement.OCR_BATTLE_PREPARE, screen, text="准备", is_precise=False
             ):
+                self._prepare_before_ready()
                 self._human_pause(self.config.action_delay_range)
                 try:
                     self._click_on_frame(
@@ -1712,10 +1719,27 @@ class ExplorationRunner:
             logger.warning("多次点击探索固定阵容锁图标后仍显示未固定，继续执行")
         return current
 
-    def _apply_preset_team_if_configured(self, screen: np.ndarray) -> np.ndarray:
-        """若配置了 preset_team，则在探索走廊内通过「队伍预设」弹窗切换阵容。"""
+    def _prepare_before_ready(self) -> None:
+        """在未固定阵容进入战斗准备界面时，统一通过准备界面预设（阵容+御魂）与加成钩子。"""
         spec = self.config.preset_team.strip()
-        if not spec:
+        if spec and not getattr(self, "_battle_prepare_preset_applied", False):
+            apply_battle_preset(
+                self.bot,
+                Scene.BATTLE_PREPARE,
+                spec,
+                action_retries=self.config.action_retries,
+                sleep_fn=self._sleep,
+                time_fn=self._now,
+            )
+            self._battle_prepare_preset_applied = True
+            self._preset_team_applied = True
+        if self._on_battle_prepare is not None:
+            self._on_battle_prepare()
+
+    def _apply_preset_team_if_configured(self, screen: np.ndarray) -> np.ndarray:
+        """若配置了 preset_team 且启用了固定阵容，则在探索走廊内通过「队伍预设」弹窗切换御魂。"""
+        spec = self.config.preset_team.strip()
+        if not spec or not self.config.ensure_team_locked:
             return screen
         apply_battle_preset(
             self.bot,
@@ -1848,6 +1872,7 @@ class ExplorationRunner:
         stats = ExplorationStats()
         self.stats = stats
         self._preset_team_applied = False
+        self._battle_prepare_preset_applied = False
         self._stamina_drop_streak = 0
 
         while True:

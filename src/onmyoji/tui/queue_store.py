@@ -14,6 +14,7 @@ from onmyoji.tasks import (
     RealmRaidConfig,
     SoulDungeon,
     SoulZoneConfig,
+    normalize_bonuses,
 )
 from onmyoji.tui.runner import ConfigMode, CustomScriptConfig, QueuedTask, TaskType
 from onmyoji.types.types import Point
@@ -54,6 +55,7 @@ def _serialize_queued_task(task: QueuedTask) -> dict[str, Any]:
             "action_retries": cfg.action_retries,
             "scene_wait_timeout": cfg.scene_wait_timeout,
             "preset_team": cfg.preset_team,
+            "bonuses": [b.value for b in cfg.bonuses],
         }
     elif isinstance(task.config, ExplorationConfig):
         cfg = task.config
@@ -79,6 +81,7 @@ def _serialize_queued_task(task: QueuedTask) -> dict[str, Any]:
             "enter_timeout": cfg.enter_timeout,
             "scene_wait_timeout": cfg.scene_wait_timeout,
             "preset_team": cfg.preset_team,
+            "bonuses": [b.value for b in cfg.bonuses],
         }
     else:
         cfg = task.config
@@ -94,6 +97,7 @@ def _serialize_queued_task(task: QueuedTask) -> dict[str, Any]:
             "attack_popup_timeout": cfg.attack_popup_timeout,
             "scene_wait_timeout": cfg.scene_wait_timeout,
             "preset_team": cfg.preset_team,
+            "bonuses": [b.value for b in cfg.bonuses],
         }
     return {
         "task_type": task.task_type.value,
@@ -168,6 +172,7 @@ def _deserialize_queued_task(
                 action_retries=max(1, int(cfg_data.get("action_retries", 4))),
                 scene_wait_timeout=float(cfg_data.get("scene_wait_timeout", 25.0)),
                 preset_team=str(cfg_data.get("preset_team", "") or "").strip(),
+                bonuses=normalize_bonuses(cfg_data.get("bonuses")),
             )
             return QueuedTask(
                 task_type=TaskType.SOUL_ZONE,
@@ -215,6 +220,7 @@ def _deserialize_queued_task(
                 enter_timeout=float(cfg_data.get("enter_timeout", 30.0)),
                 scene_wait_timeout=float(cfg_data.get("scene_wait_timeout", 30.0)),
                 preset_team=str(cfg_data.get("preset_team", "") or "").strip(),
+                bonuses=normalize_bonuses(cfg_data.get("bonuses")),
             )
             return QueuedTask(
                 task_type=TaskType.EXPLORATION,
@@ -238,6 +244,7 @@ def _deserialize_queued_task(
             attack_popup_timeout=float(cfg_data.get("attack_popup_timeout", 12.0)),
             scene_wait_timeout=float(cfg_data.get("scene_wait_timeout", 30.0)),
             preset_team=str(cfg_data.get("preset_team", "") or "").strip(),
+            bonuses=normalize_bonuses(cfg_data.get("bonuses")),
         )
         return QueuedTask(
             task_type=TaskType.REALM_RAID,

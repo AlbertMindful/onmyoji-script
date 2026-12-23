@@ -41,6 +41,7 @@ from onmyoji.tasks import (
     SoulZoneStats,
     SoulZoneStopReason,
     StopReason,
+    normalize_bonuses,
     normalize_soul_dungeon,
 )
 from onmyoji.types.types import Point
@@ -309,6 +310,7 @@ _EXPLORE_OPTION_KEYS = frozenset(
         "timeout",
         "expected_battle_duration",
         "preset_team",
+        "bonuses",
     }
 )
 
@@ -325,6 +327,7 @@ _REALM_OPTION_KEYS = frozenset(
         "popup_timeout",
         "timeout",
         "preset_team",
+        "bonuses",
     }
 )
 
@@ -342,6 +345,7 @@ _SOUL_ZONE_OPTION_KEYS = frozenset(
         "retries",
         "timeout",
         "preset_team",
+        "bonuses",
     }
 )
 
@@ -439,10 +443,15 @@ class _ExploreTaskAPI:
         expected_battle_duration: float = 8.0,
         battle_duration_locked: bool = False,
         preset_team: str = "",
+        bonuses: Any = None,
     ) -> ExplorationConfig:
         parsed_difficulty = _parse_difficulty(difficulty)
         parsed_max_stamina = int(max_stamina) if max_stamina is not None else None
         parsed_buffs = _parse_buffs(buffs)
+        try:
+            parsed_bonuses = normalize_bonuses(bonuses)
+        except ValueError as exc:
+            raise ScriptRuntimeError(str(exc)) from exc
         parsed_buff_mode = str(buff_mode).strip().lower()
         if parsed_buff_mode not in ("any", "all"):
             raise ScriptRuntimeError("buff_mode must be 'any' or 'all'")
@@ -470,6 +479,7 @@ class _ExploreTaskAPI:
             expected_battle_duration=max(1.0, float(expected_battle_duration)),
             battle_duration_locked=bool(battle_duration_locked),
             preset_team=str(preset_team or "").strip(),
+            bonuses=parsed_bonuses,
         )
 
     def run(self, **kwargs: Any) -> TaskRunResult:
@@ -637,7 +647,12 @@ class _RealmRaidTaskAPI:
         popup_timeout: float = 15.0,
         timeout: float = 25.0,
         preset_team: str = "",
+        bonuses: Any = None,
     ) -> RealmRaidConfig:
+        try:
+            parsed_bonuses = normalize_bonuses(bonuses)
+        except ValueError as exc:
+            raise ScriptRuntimeError(str(exc)) from exc
         return RealmRaidConfig(
             max_rounds=max(0, int(rounds)),
             max_battles=max(0, int(max_battles)),
@@ -650,6 +665,7 @@ class _RealmRaidTaskAPI:
             attack_popup_timeout=max(1.0, float(popup_timeout)),
             scene_wait_timeout=max(1.0, float(timeout)),
             preset_team=str(preset_team or "").strip(),
+            bonuses=parsed_bonuses,
         )
 
     def run(self, **kwargs: Any) -> TaskRunResult:
@@ -788,9 +804,11 @@ class _SoulZoneTaskAPI:
         retries: int = 3,
         timeout: float = 25.0,
         preset_team: str = "",
+        bonuses: Any = None,
     ) -> SoulZoneConfig:
         try:
             parsed_dungeon = normalize_soul_dungeon(dungeon)
+            parsed_bonuses = normalize_bonuses(bonuses)
         except ValueError as exc:
             raise ScriptRuntimeError(str(exc)) from exc
         resolved_stage = str(stage or "").strip() or parsed_dungeon.default_stage
@@ -808,6 +826,7 @@ class _SoulZoneTaskAPI:
             action_retries=max(1, int(retries)),
             scene_wait_timeout=max(1.0, float(timeout)),
             preset_team=str(preset_team or "").strip(),
+            bonuses=parsed_bonuses,
         )
 
     def run(self, **kwargs: Any) -> TaskRunResult:
@@ -2601,6 +2620,7 @@ def config_to_dsl_call(
                 "enter_timeout": config.enter_timeout,
                 "timeout": config.scene_wait_timeout,
                 "preset_team": config.preset_team,
+                "bonuses": [b.value for b in config.bonuses] or None,
             },
         )
     if isinstance(config, RealmRaidConfig):
@@ -2618,6 +2638,7 @@ def config_to_dsl_call(
                 "popup_timeout": config.attack_popup_timeout,
                 "timeout": config.scene_wait_timeout,
                 "preset_team": config.preset_team,
+                "bonuses": [b.value for b in config.bonuses] or None,
             },
         )
     if isinstance(config, SoulZoneConfig):
@@ -2636,6 +2657,7 @@ def config_to_dsl_call(
                 "retries": config.action_retries,
                 "timeout": config.scene_wait_timeout,
                 "preset_team": config.preset_team,
+                "bonuses": [b.value for b in config.bonuses] or None,
             },
         )
     return (
@@ -2816,6 +2838,7 @@ _EXPLORE_PARAMS: tuple[CompletionItem, ...] = (
     CompletionItem("buffs=", "buffs=", "param", "None", "Target buffs: 'exp', 'coin', 'drop' or list"),
     CompletionItem("buff_mode=", "buff_mode=", "param", "'any'", "Buff match mode: 'any' or 'all'"),
     CompletionItem("preset_team=", "preset_team=", "param", "''", "Optional in-battle preset team: 'group/team' or 'team' (empty = no switch)"),
+    CompletionItem("bonuses=", "bonuses=", "param", "None", "Smart auto-managed bonuses: ['exp_100', 'coin_100', 'exp_50']"),
     CompletionItem("stop_on_full=", "stop_on_full=", "param", "True", "Stop when realm tickets reach cap"),
     CompletionItem("max_battles=", "max_battles=", "param", "0", "Max battles per call (0 = unlimited)"),
     CompletionItem("max_stamina=", "max_stamina=", "param", "None", "Max stamina to spend (None = unlimited)"),
@@ -2832,6 +2855,7 @@ _REALM_PARAMS: tuple[CompletionItem, ...] = (
     CompletionItem("min_tickets=", "min_tickets=", "param", "1", "Minimum realm tickets to keep"),
     CompletionItem("max_battles=", "max_battles=", "param", "0", "Max battles per call (0 = unlimited)"),
     CompletionItem("preset_team=", "preset_team=", "param", "''", "Optional in-battle preset team: 'group/team' or 'team' (empty = no switch)"),
+    CompletionItem("bonuses=", "bonuses=", "param", "None", "Smart auto-managed bonuses (switched in Courtyard): ['coin_100', 'exp_100', 'exp_50']"),
 )
 
 _SOUL_ZONE_PARAMS: tuple[CompletionItem, ...] = (
@@ -2841,6 +2865,7 @@ _SOUL_ZONE_PARAMS: tuple[CompletionItem, ...] = (
     CompletionItem("max_stamina=", "max_stamina=", "param", "None", "Max stamina to spend (None = unlimited)"),
     CompletionItem("min_stamina=", "min_stamina=", "param", "12", "Minimum stamina threshold to stop"),
     CompletionItem("preset_team=", "preset_team=", "param", "''", "Optional in-battle preset team: 'group/team' or 'team' (empty = no switch)"),
+    CompletionItem("bonuses=", "bonuses=", "param", "None", "Smart auto-managed bonuses: ['soul', 'coin_100', 'exp_100', 'exp_50']"),
     CompletionItem("stop_on_storage_full=", "stop_on_storage_full=", "param", "True", "Stop when soul storage reaches cap"),
     CompletionItem("lock_team=", "lock_team=", "param", "True", "Ensure team lock icon is locked before challenge"),
     CompletionItem("auto_battle=", "auto_battle=", "param", "True", "Switch manual battle to auto"),
@@ -3019,6 +3044,7 @@ _HL_EXPLORE_MODIFIERS: tuple[CompletionItem, ...] = (
     CompletionItem("(drop)", "(drop) ", "value", "buffs", "只打掉落怪"),
     CompletionItem("(coin)", "(coin) ", "value", "buffs", "只打金币怪"),
     CompletionItem("with", "with ", "keyword", "team", "指定 preset_team，如 with \"默认/探索\""),
+    CompletionItem("bonus", "bonus ", "keyword", "bonuses", "智能管理加成，如 bonus (exp100, coin100)"),
     CompletionItem("for", "for ", "keyword", "limit", "指定刷取数量，如 for 2 chapters 或 for 10 battles"),
     CompletionItem("until", "until ", "keyword", "cond", "循环直到条件满足，如 until tickets full"),
     CompletionItem("while", "while ", "keyword", "cond", "条件为真时持续刷，如 while has_stamina"),
@@ -3026,6 +3052,7 @@ _HL_EXPLORE_MODIFIERS: tuple[CompletionItem, ...] = (
 
 _HL_RAID_MODIFIERS: tuple[CompletionItem, ...] = (
     CompletionItem("with", "with ", "keyword", "team", "指定 preset_team，如 with \"默认/结界突破\""),
+    CompletionItem("bonus", "bonus ", "keyword", "bonuses", "智能管理加成（自动回庭院切换），如 bonus coin100"),
     CompletionItem("attempts", "attempts ", "keyword", "retry", "同目标最大尝试次数，如 attempts 2"),
     CompletionItem("leave", "leave ", "keyword", "keep", "保留突破券数量，如 leave 5 tickets"),
     CompletionItem("for", "for ", "keyword", "limit", "指定轮数或场数，如 for 2 rounds / for 9 battles"),
@@ -3035,6 +3062,7 @@ _HL_RAID_MODIFIERS: tuple[CompletionItem, ...] = (
 
 _HL_SOUL_MODIFIERS: tuple[CompletionItem, ...] = (
     CompletionItem("with", "with ", "keyword", "team", "指定 preset_team，如 with \"御魂/魂土\""),
+    CompletionItem("bonus", "bonus ", "keyword", "bonuses", "智能管理加成，如 bonus soul 或 bonus (soul, coin100)"),
     CompletionItem("for", "for ", "keyword", "limit", "指定刷取场数，如 for 15 battles"),
     CompletionItem("until", "until ", "keyword", "cond", "循环直到条件满足，如 until stamina_low"),
     CompletionItem("while", "while ", "keyword", "cond", "条件为真时持续刷，如 while has_stamina"),
@@ -3108,14 +3136,14 @@ _HL_CLAUSE_HINTS: dict[str, str] = {
     "task": "语法: task <名称>:  定义可复用高层子任务，之后用 `run <名称>` 或直接 `<名称>` 调用",
     "on": "语法: 顶层 `on stamina_low:` 或动作缩进下 `on storage_full -> <兜底动作>`",
     "finally": "语法: finally:  脚本结束前始终执行（常放 log / return courtyard）",
-    "explore": "语法: explore [hard|normal] [(exp, drop)] [with \"分组/阵容\"] [for N chapters|battles | until/while 条件]",
-    "raid": "语法: raid [with \"分组/阵容\"] [attempts N] [leave N tickets] [for N rounds|battles | until/while 条件]",
-    "orochi": "语法: orochi \"悲鸣\" [with \"分组/阵容\"] [for N battles | until/while 条件]",
-    "himiko": "语法: himiko \"日蚀\" [with \"分组/阵容\"] [for N battles | until/while 条件]",
-    "sea": "语法: sea \"肆层\" [with \"分组/阵容\"] [for N battles | until/while 条件]",
-    "sougenbi": "语法: sougenbi \"痴之阵\" [with \"分组/阵容\"] [for N battles | until/while 条件]",
+    "explore": "语法: explore [hard|normal] [(exp, drop)] [with \"分组/阵容\"] [bonus (exp100, coin100)] [for N chapters|battles | until/while 条件]",
+    "raid": "语法: raid [with \"分组/阵容\"] [bonus coin100] [attempts N] [leave N tickets] [for N rounds|battles | until/while 条件]",
+    "orochi": "语法: orochi \"悲鸣\" [with \"分组/阵容\"] [bonus soul] [for N battles | until/while 条件]",
+    "himiko": "语法: himiko \"日蚀\" [with \"分组/阵容\"] [bonus (soul, coin100)] [for N battles | until/while 条件]",
+    "sea": "语法: sea \"肆层\" [with \"分组/阵容\"] [bonus soul] [for N battles | until/while 条件]",
+    "sougenbi": "语法: sougenbi \"痴之阵\" [with \"分组/阵容\"] [bonus coin100] [for N battles | until/while 条件]",
     "equip": "语法: equip \"分组/阵容\"  切换御魂预设（当前已是该阵容时自动跳过）",
-    "run": "语法: run <soul参数|task名|脚本名> [with \"分组/阵容\"] [for N battles|chapters|rounds]",
+    "run": "语法: run <soul参数|task名|脚本名> [with \"分组/阵容\"] [bonus ...] [for N battles|chapters|rounds]",
     "return courtyard": "语法: return courtyard  导航返回庭院",
     "shutdown": "语法: shutdown / shutdown emulator  关闭安卓模拟器（常写在 finally: 收尾块中）",
     "shutdown emulator": "语法: shutdown emulator  关闭安卓模拟器（等同 shutdown）",
@@ -3124,17 +3152,17 @@ _HL_CLAUSE_HINTS: dict[str, str] = {
 }
 
 _CALL_SIGNATURES: dict[str, str] = {
-    "explore.run": "explore.run(difficulty='hard', chapters=1, buffs=None, preset_team='', stop_on_full=True, max_stamina=None)",
-    "explore.run_when": "explore.run_when(cond, difficulty='hard', chapters=1, buffs=None, preset_team='')  # default: not tickets_full and has_stamina",
-    "explore.run_until": "explore.run_until(cond, difficulty='hard', chapters=1, buffs=None, preset_team='')  # default: tickets_full or not has_stamina",
-    "explore.run_while": "explore.run_while(cond, difficulty='hard', chapters=1, buffs=None, preset_team='')  # default: has_stamina and not tickets_full",
-    "explore.preset": "explore.preset(difficulty='hard', chapters=1, buffs=None, preset_team='', ...) -> reusable explore preset",
-    "realm_raid.run": "realm_raid.run(rounds=0, max_attempts=2, refresh_on_fail=True, auto_refresh=True, min_tickets=1, preset_team='')",
-    "realm_raid.run_when": "realm_raid.run_when(cond, rounds=0, max_attempts=2, refresh_on_fail=True, preset_team='')  # default: has_tickets",
-    "realm_raid.run_until": "realm_raid.run_until(cond, rounds=1/step, max_attempts=2, refresh_on_fail=True, preset_team='')  # default: tickets_empty",
-    "realm_raid.run_while": "realm_raid.run_while(cond, rounds=1/step, max_attempts=2, refresh_on_fail=True, preset_team='')  # default: has_tickets",
-    "realm_raid.preset": "realm_raid.preset(rounds=0, max_attempts=2, refresh_on_fail=True, preset_team='', ...) -> reusable realm_raid preset",
-    "soul_zone.run": "soul_zone.run(dungeon='orochi', stage='悲鸣', max_battles=1, max_stamina=None, preset_team='', stop_on_storage_full=True, lock_team=True)",
+    "explore.run": "explore.run(difficulty='hard', chapters=1, buffs=None, preset_team='', bonuses=None, stop_on_full=True, max_stamina=None)",
+    "explore.run_when": "explore.run_when(cond, difficulty='hard', chapters=1, buffs=None, preset_team='', bonuses=None)  # default: not tickets_full and has_stamina",
+    "explore.run_until": "explore.run_until(cond, difficulty='hard', chapters=1, buffs=None, preset_team='', bonuses=None)  # default: tickets_full or not has_stamina",
+    "explore.run_while": "explore.run_while(cond, difficulty='hard', chapters=1, buffs=None, preset_team='', bonuses=None)  # default: has_stamina and not tickets_full",
+    "explore.preset": "explore.preset(difficulty='hard', chapters=1, buffs=None, preset_team='', bonuses=None, ...) -> reusable explore preset",
+    "realm_raid.run": "realm_raid.run(rounds=0, max_attempts=2, refresh_on_fail=True, auto_refresh=True, min_tickets=1, preset_team='', bonuses=None)",
+    "realm_raid.run_when": "realm_raid.run_when(cond, rounds=0, max_attempts=2, refresh_on_fail=True, preset_team='', bonuses=None)  # default: has_tickets",
+    "realm_raid.run_until": "realm_raid.run_until(cond, rounds=1/step, max_attempts=2, refresh_on_fail=True, preset_team='', bonuses=None)  # default: tickets_empty",
+    "realm_raid.run_while": "realm_raid.run_while(cond, rounds=1/step, max_attempts=2, refresh_on_fail=True, preset_team='', bonuses=None)  # default: has_tickets",
+    "realm_raid.preset": "realm_raid.preset(rounds=0, max_attempts=2, refresh_on_fail=True, preset_team='', bonuses=None, ...) -> reusable realm_raid preset",
+    "soul_zone.run": "soul_zone.run(dungeon='orochi', stage='悲鸣', max_battles=1, max_stamina=None, preset_team='', bonuses=None, stop_on_storage_full=True, lock_team=True)",
     "soul_zone.run_when": "soul_zone.run_when(cond, dungeon='orochi', stage='悲鸣', ...)  # default: has_stamina",
     "soul_zone.run_until": "soul_zone.run_until(cond, dungeon='orochi', stage='悲鸣', ...)  # default: not has_stamina",
     "soul_zone.run_while": "soul_zone.run_while(cond, dungeon='orochi', stage='悲鸣', ...)  # default: has_stamina",
@@ -3183,6 +3211,14 @@ _PARAM_VALUE_COMPLETIONS: dict[str, tuple[CompletionItem, ...]] = {
         CompletionItem("'coin'", "'coin'", "value", "buff", "Coin bonus monster"),
         CompletionItem("'drop'", "'drop'", "value", "buff", "Drop bonus monster"),
         CompletionItem("['exp', 'drop']", "['exp', 'drop']", "value", "list", "EXP + Drop buffs"),
+    ),
+    "bonuses": (
+        CompletionItem("'soul'", "'soul'", "value", "bonus", "御魂掉落加成"),
+        CompletionItem("'coin_100'", "'coin_100'", "value", "bonus", "金币100%加成"),
+        CompletionItem("'exp_100'", "'exp_100'", "value", "bonus", "经验100%加成"),
+        CompletionItem("'exp_50'", "'exp_50'", "value", "bonus", "经验50%加成"),
+        CompletionItem("'awakening'", "'awakening'", "value", "bonus", "觉醒材料加成"),
+        CompletionItem("['exp_100', 'coin_100']", "['exp_100', 'coin_100']", "value", "list", "经验100% + 金币100%加成"),
     ),
     "buff_mode": (
         CompletionItem("'any'", "'any'", "value", "default", "Match any selected buff"),
@@ -3671,16 +3707,17 @@ repeat:
 
 ## 3. 核心玩法动作（自然短语）
 
-- **探索副本**：`explore [hard|normal] [(exp, drop)] [with "分组/阵容"] [for N chapters|battles | until/while 条件]`
+- **探索副本**：`explore [hard|normal] [(exp, drop)] [with "分组/阵容"] [bonus (exp100, coin100)] [for N chapters|battles | until/while 条件]`
   - Buff 支持 `(exp)`、`(coin)`、`(drop)` 或组合 `(exp, drop)`。
-- **结界突破**：`raid [with "分组/阵容"] [attempts N] [leave N tickets] [for N rounds|battles | until/while 条件]`
+- **结界突破**：`raid [with "分组/阵容"] [bonus coin100] [attempts N] [leave N tickets] [for N rounds|battles | until/while 条件]`
   - `attempts N`：同一目标最多重试 N 次；`leave N tickets`：保留 N 张突破券。
 - **御魂副本**：
   - `orochi "悲鸣"` / `orochi "神罚"` / `orochi "拾层"`（八岐大蛇）
   - `himiko "日蚀"` / `himiko "叁层"`（日轮之陨）
   - `sea "肆层"`（永生之海）
   - `sougenbi "痴之阵"`（业原火，不耗体力）
-  - 均支持追加 `with "分组/阵容"`、`for N battles`、`until <条件>`、`while <条件>`。
+  - 均支持追加 `with "分组/阵容"`、`bonus soul` / `bonus (soul, coin100)`、`for N battles`、`until <条件>`、`while <条件>`。
+- **智能加成管理（`bonus`）**：支持 `awakening` / `soul` / `coin100` / `exp100` / `exp50`；跨任务自动按差集复用已开启加成，队列或脚本结束前自动关闭本次开启的所有加成。
 - **切换御魂**：`equip "分组/阵容"`（已是该阵容时自动跳过）。
 - **调用子任务/脚本**：`run <soul参数 | task名 | 脚本名> [with "分组/阵容"] [for N battles]`。
 
