@@ -309,14 +309,15 @@ class SoulZoneConfig:
 
     # --- 弱网容错与拟人节奏 ---
     action_retries: int = 4
-    retry_delay: float = 0.8
+    retry_delay: float = 0.45
     scene_wait_timeout: float = 25.0
+    unknown_recovery_delay: float = 4.0
     battle_enter_timeout: float = 20.0
     battle_timeout: float = 300.0
     settlement_idle_ticks: int = 2
-    poll_interval: float = 0.15
-    action_delay_range: tuple[float, float] = (0.08, 0.20)
-    settle_delay_range: tuple[float, float] = (0.10, 0.22)
+    poll_interval: float = 0.10
+    action_delay_range: tuple[float, float] = (0.04, 0.12)
+    settle_delay_range: tuple[float, float] = (0.05, 0.12)
 
     @property
     def resolved_stage(self) -> str:
@@ -563,9 +564,12 @@ class SoulZoneRunner:
     ) -> tuple[Scene, np.ndarray]:
         limit = self.config.scene_wait_timeout if timeout is None else timeout
         deadline = self._now() + max(0.0, limit)
+        unknown_since: Optional[float] = None
+        recovered_unknown = False
         scene, screen = self.bot.detect_current_scene()
         while scene not in expected and self._now() < deadline:
             if scene == Scene.BATTLE_DEFEAT:
+                unknown_since = None
                 if hasattr(self.bot, "dismiss_battle_defeat"):
                     self.bot.dismiss_battle_defeat()
                 else:
@@ -573,7 +577,23 @@ class SoulZoneRunner:
             elif scene != Scene.UNKNOWN:
                 return scene, screen
             else:
-                self._sleep(self.config.poll_interval)
+                now = self._now()
+                if unknown_since is None:
+                    unknown_since = now
+                if (
+                    not recovered_unknown
+                    and hasattr(self.bot, "recover_from_unknown_scene")
+                    and (now - unknown_since) >= self.config.unknown_recovery_delay
+                ):
+                    logger.warning(
+                        "御魂副本持续滞留未知场景 %.1fs，尝试通过退出按钮/空白区自动恢复...",
+                        now - unknown_since,
+                    )
+                    self.bot.recover_from_unknown_scene()
+                    recovered_unknown = True
+                    unknown_since = None
+                else:
+                    self._sleep(self.config.poll_interval)
             scene, screen = self.bot.detect_current_scene()
         return scene, screen
 
@@ -998,6 +1018,21 @@ class SoulZoneRunner:
 
             idle_ticks += 1
             elapsed = self._now() - start
+            if (
+                scene == Scene.UNKNOWN
+                and idle_ticks >= min_idle
+                and (
+                    (not battle_started and elapsed >= min(self.config.battle_enter_timeout, 8.0))
+                    or (battle_started and idle_ticks >= max(6, min_idle + 4) and idle_ticks % 2 == 0)
+                )
+                and isinstance(screen, np.ndarray)
+                and screen.size > 0
+                and hasattr(self.bot, "_find_unknown_exit_button")
+                and hasattr(self.bot, "recover_from_unknown_scene")
+                and self.bot._find_unknown_exit_button(screen) is not None
+            ):
+                logger.warning("御魂战斗期间检测到未知界面退出按钮，自动退出恢复")
+                return self.bot.recover_from_unknown_scene(), not saw_defeat
             if (battle_started and idle_ticks >= min_idle) or (
                 not battle_started
                 and elapsed >= self.config.battle_enter_timeout
@@ -1019,10 +1054,29 @@ class SoulZoneRunner:
         )
         self.stats = stats
         self._preset_team_applied = False
+        recovery_count = 0
 
         scene, screen = self._wait_for_scenes_with_frame(
             (Scene.SOUL_ZONE, Scene.SOUL_ZONE_DETAIL)
         )
+        if (
+            scene not in (Scene.SOUL_ZONE, Scene.SOUL_ZONE_DETAIL)
+            and hasattr(self.bot, "navigate_to")
+        ):
+            recovery_count += 1
+            logger.warning(
+                "御魂副本启动处于意外场景 %s，尝试自动恢复并导航回御魂 (%d/3)",
+                scene.name,
+                recovery_count,
+            )
+            try:
+                self.bot.navigate_to(Scene.SOUL_ZONE)
+                scene, screen = self._wait_for_scenes_with_frame(
+                    (Scene.SOUL_ZONE, Scene.SOUL_ZONE_DETAIL)
+                )
+            except Exception:
+                pass
+
         if scene == Scene.SOUL_ZONE:
             if not self._enter_detail_from_overview():
                 stats.stop_reason = SoulZoneStopReason.FAILED_TO_ENTER_DETAIL
@@ -1100,6 +1154,27 @@ class SoulZoneRunner:
 
             scene, screen = self._wait_for_scenes_with_frame((Scene.SOUL_ZONE_DETAIL,))
             if scene != Scene.SOUL_ZONE_DETAIL:
+                if hasattr(self.bot, "navigate_to") and recovery_count < 3:
+                    recovery_count += 1
+                    logger.warning(
+                        "御魂战斗后意外落入 %s，尝试自动恢复并回到御魂详情页 (%d/3)",
+                        scene.name,
+                        recovery_count,
+                    )
+                    try:
+                        self.bot.navigate_to(Scene.SOUL_ZONE)
+                        if self._enter_detail_from_overview():
+                            scene, screen = self._wait_for_scenes_with_frame(
+                                (Scene.SOUL_ZONE_DETAIL,)
+                            )
+                            if scene == Scene.SOUL_ZONE_DETAIL:
+                                screen = self._ensure_dungeon_tab(screen)
+                                ok, screen = self._select_stage(screen)
+                                if ok:
+                                    screen = self._ensure_team_locked(screen)
+                                    continue
+                    except Exception:
+                        pass
                 stats.stop_reason = SoulZoneStopReason.UNSUPPORTED_SCENE
                 stats.stopped_scene = scene
                 return stats

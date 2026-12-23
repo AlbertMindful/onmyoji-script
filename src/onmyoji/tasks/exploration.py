@@ -125,13 +125,14 @@ class ExplorationConfig:
     chest_icon_threshold: float = 0.80
     attack_boss: bool = True
     buff_observe_frames: int = 3
-    buff_observe_interval: float = 0.12
+    buff_observe_interval: float = 0.08
     exit_when_no_target_monsters: bool = True
 
     # --- 弱网容错：延长等待与重复重试 ---
     action_retries: int = 3
-    retry_delay: float = 0.8
+    retry_delay: float = 0.45
     scene_wait_timeout: float = 25.0
+    unknown_recovery_delay: float = 4.0
     enter_timeout: float = 25.0
     battle_enter_timeout: float = 20.0
     battle_timeout: float = 300.0
@@ -150,10 +151,10 @@ class ExplorationConfig:
     timing_cache_path: Optional[Path] = None
     steps_per_sweep: int = 3
     max_empty_sweeps: int = 2
-    poll_interval: float = 0.10
-    action_delay_range: tuple[float, float] = (0.06, 0.16)
-    walk_delay_range: tuple[float, float] = (0.30, 0.50)
-    settle_delay_range: tuple[float, float] = (0.06, 0.12)
+    poll_interval: float = 0.08
+    action_delay_range: tuple[float, float] = (0.04, 0.11)
+    walk_delay_range: tuple[float, float] = (0.22, 0.38)
+    settle_delay_range: tuple[float, float] = (0.04, 0.09)
 
 
 DEFAULT_BATTLE_TIMING_CACHE = Path("configs") / "battle_timings.json"
@@ -731,12 +732,15 @@ class ExplorationRunner:
         expected: tuple[Scene, ...],
         timeout: Optional[float] = None,
     ) -> tuple[Scene, np.ndarray]:
-        """在网络慢或过场加载（Scene.UNKNOWN）时持续轮询，返回预期场景与对应截图以便复用。"""
+        """在网络慢或过场加载（Scene.UNKNOWN）时持续轮询；若长时间滞留 UNKNOWN 则自动尝试退出恢复。"""
         limit = self.config.scene_wait_timeout if timeout is None else timeout
         deadline = self._now() + max(0.0, limit)
+        unknown_since: Optional[float] = None
+        recovered_unknown = False
         scene, screen = self.bot.detect_current_scene()
         while scene not in expected and self._now() < deadline:
             if scene == Scene.BATTLE_DEFEAT:
+                unknown_since = None
                 if hasattr(self.bot, "dismiss_battle_defeat"):
                     self.bot.dismiss_battle_defeat()
                 else:
@@ -744,7 +748,23 @@ class ExplorationRunner:
             elif scene != Scene.UNKNOWN:
                 return scene, screen
             else:
-                self._sleep(self.config.poll_interval)
+                now = self._now()
+                if unknown_since is None:
+                    unknown_since = now
+                if (
+                    not recovered_unknown
+                    and hasattr(self.bot, "recover_from_unknown_scene")
+                    and (now - unknown_since) >= self.config.unknown_recovery_delay
+                ):
+                    logger.warning(
+                        "探索任务持续滞留未知场景 %.1fs，尝试通过退出按钮/空白区自动恢复...",
+                        now - unknown_since,
+                    )
+                    self.bot.recover_from_unknown_scene()
+                    recovered_unknown = True
+                    unknown_since = None
+                else:
+                    self._sleep(self.config.poll_interval)
             scene, screen = self.bot.detect_current_scene()
         return scene, screen
 
@@ -1176,27 +1196,49 @@ class ExplorationRunner:
         return scene
 
     def _reopen_chapter_from_map(self) -> bool:
-        """当退回到探索大地图时，若配置了章节入口坐标则自动重试重新打开章节弹窗。"""
+        """当退回到探索大地图时，若配置了章节入口坐标则自动重试重新打开章节弹窗（含误点未知场景自动退回）。"""
         if self.config.chapter_entry_point is None:
             return False
         attempts = max(1, self.config.action_retries)
+        per_attempt_timeout = min(self.config.enter_timeout, 5.0)
         for attempt in range(attempts):
             scene, _ = self.bot.detect_current_scene()
             if scene == Scene.EXPLORATION_CHAPTER:
                 return True
+            if scene == Scene.UNKNOWN and hasattr(self.bot, "recover_from_unknown_scene"):
+                scene = self.bot.recover_from_unknown_scene()
+                if scene == Scene.EXPLORATION_CHAPTER:
+                    return True
+            if scene != Scene.EXPLORATION_MAP and hasattr(self.bot, "navigate_to"):
+                try:
+                    self.bot.navigate_to(Scene.EXPLORATION_MAP)
+                except Exception:
+                    pass
 
-            self.bot.controller.click(self.config.chapter_entry_point, Size(60, 120))
+            # 收窄高度至 40px（y ±20px），避免贴边误触第28章卡片下方的秘闻/百战入口
+            self.bot.controller.click(self.config.chapter_entry_point, Size(40, 120))
             self._human_pause(self.config.action_delay_range)
-            try:
-                self.bot.wait_for_scene(
-                    Scene.EXPLORATION_CHAPTER,
-                    timeout=self.config.enter_timeout,
-                    interval=self.config.poll_interval,
-                )
-                return True
-            except TimeoutError:
-                if attempt + 1 < attempts and self.config.retry_delay > 0:
-                    self._sleep(self.config.retry_delay)
+            deadline = self._now() + max(0.5, per_attempt_timeout)
+            unknown_since: Optional[float] = None
+            while self._now() < deadline:
+                cur_scene, _ = self.bot.detect_current_scene()
+                if cur_scene == Scene.EXPLORATION_CHAPTER:
+                    return True
+                if cur_scene == Scene.UNKNOWN:
+                    if unknown_since is None:
+                        unknown_since = self._now()
+                    elif (
+                        (self._now() - unknown_since) >= 2.0
+                        and hasattr(self.bot, "recover_from_unknown_scene")
+                    ):
+                        logger.warning("点击探索章节入口后误入未知界面，自动退出并重试")
+                        self.bot.recover_from_unknown_scene()
+                        break
+                else:
+                    unknown_since = None
+                self._sleep(self.config.poll_interval)
+            if attempt + 1 < attempts and self.config.retry_delay > 0:
+                self._sleep(self.config.retry_delay)
         return False
 
     def _walk_one_step(self, direction: Literal["right", "left"]) -> None:
@@ -1372,6 +1414,20 @@ class ExplorationRunner:
                     self._sleep(self.config.poll_interval)
                     continue
 
+                # 结算连点多次仍未退出且画面出现明确退出按钮（× / 左上角倒三角），说明误入未知界面
+                if (
+                    scene == Scene.UNKNOWN
+                    and settlement_taps >= 6
+                    and settlement_taps % 2 == 0
+                    and isinstance(screen, np.ndarray)
+                    and screen.size > 0
+                    and hasattr(self.bot, "_find_unknown_exit_button")
+                    and hasattr(self.bot, "recover_from_unknown_scene")
+                    and self.bot._find_unknown_exit_button(screen) is not None
+                ):
+                    logger.warning("探索结算期间检测到未知界面退出按钮，自动退出恢复")
+                    return self.bot.recover_from_unknown_scene()
+
                 if (
                     not reward_tickets_counted
                     and stats is not None
@@ -1500,6 +1556,19 @@ class ExplorationRunner:
 
             idle_ticks += 1
             elapsed = self._now() - start
+            # 长时间未检测到战斗界面且出现明确退出按钮（× / 倒三角），直接脱离未知界面
+            if (
+                scene == Scene.UNKNOWN
+                and not battle_started
+                and elapsed >= min(self.config.battle_enter_timeout, 8.0)
+                and isinstance(screen, np.ndarray)
+                and screen.size > 0
+                and hasattr(self.bot, "_find_unknown_exit_button")
+                and hasattr(self.bot, "recover_from_unknown_scene")
+                and self.bot._find_unknown_exit_button(screen) is not None
+            ):
+                logger.warning("探索战斗等待期间检测到未知界面退出按钮，自动退出恢复")
+                return self.bot.recover_from_unknown_scene()
             reached_expected = elapsed >= adaptive_threshold
             # 达到预期战斗时长后 1 帧即可切入快速结算，未达预期时仍按 min_idle 防误触
             required_idle = 1 if reached_expected else min_idle
@@ -1781,6 +1850,21 @@ class ExplorationRunner:
                 return stop_reason, scene
 
             if scene != Scene.EXPLORATION_STAGE:
+                if (
+                    hasattr(self.bot, "navigate_to")
+                    and getattr(self, "_task_recovery_count", 0) < 3
+                ):
+                    self._task_recovery_count = getattr(self, "_task_recovery_count", 0) + 1
+                    logger.warning(
+                        "探索副本中意外落入 %s，尝试自动导航回探索大地图并续刷 (%d/3)",
+                        scene.name,
+                        self._task_recovery_count,
+                    )
+                    try:
+                        self.bot.navigate_to(Scene.EXPLORATION_MAP)
+                        return None, Scene.EXPLORATION_MAP
+                    except Exception:
+                        pass
                 stats.detail = f"unexpected_scene:{scene.name}"
                 return StopReason.UNSUPPORTED_SCENE, scene
 
@@ -1876,6 +1960,7 @@ class ExplorationRunner:
         self._preset_team_applied = False
         self._battle_prepare_preset_applied = False
         self._stamina_drop_streak = 0
+        self._task_recovery_count = 0
 
         while True:
             scene = self._wait_for_scenes(
@@ -1937,6 +2022,22 @@ class ExplorationRunner:
                     stats.stopped_scene = end_scene
                     return stats
                 continue
+
+            if (
+                hasattr(self.bot, "navigate_to")
+                and self._task_recovery_count < 3
+            ):
+                self._task_recovery_count += 1
+                logger.warning(
+                    "探索主循环处于意外场景 %s，尝试自动恢复并导航回探索大地图 (%d/3)",
+                    scene.name,
+                    self._task_recovery_count,
+                )
+                try:
+                    self.bot.navigate_to(Scene.EXPLORATION_MAP)
+                    continue
+                except Exception:
+                    pass
 
             stats.stop_reason = StopReason.UNSUPPORTED_SCENE
             stats.stopped_scene = scene

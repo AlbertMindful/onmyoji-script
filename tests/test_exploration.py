@@ -1129,6 +1129,159 @@ def test_battle_timer_locks_sleeps_through_combat_and_persists_cache(tmp_path) -
     assert fresh_runner.expected_battle_duration == pytest.approx(7.15)
 
 
+def test_default_chapter_entry_point_centered_in_card() -> None:
+    """默认第28章入口坐标应落在半透明卡片正中 (1450, 635)，远离底部秘闻/百战。"""
+    from onmyoji.tui.runner import build_default_exploration_config
+
+    cfg = build_default_exploration_config()
+    assert cfg.chapter_entry_point == Point(1450, 635)
+
+
+def test_exploration_reopen_chapter_recovers_from_misclick_unknown() -> None:
+    """点击章节入口若误入 UNKNOWN 界面，应自动退出并重试而非空等 25s。"""
+    from unittest.mock import MagicMock
+
+    class _Clock:
+        def __init__(self) -> None:
+            self.t = 0.0
+
+        def time(self) -> float:
+            return self.t
+
+        def sleep(self, s: float) -> None:
+            self.t += max(0.0, s)
+
+    clock = _Clock()
+    dummy = np.zeros((900, 1600, 3), dtype=np.uint8)
+    state = {"scene": Scene.EXPLORATION_MAP, "clicks": 0, "recovered": 0}
+
+    bot = MagicMock()
+
+    def _click(pt, size):
+        state["clicks"] += 1
+        assert size == Size(40, 120)
+        # 第 1 次点击模拟误点到秘闻（UNKNOWN），第 2 次正常打开章节弹窗
+        state["scene"] = (
+            Scene.UNKNOWN if state["clicks"] == 1 else Scene.EXPLORATION_CHAPTER
+        )
+        return pt
+
+    def _recover():
+        state["recovered"] += 1
+        state["scene"] = Scene.EXPLORATION_MAP
+        return Scene.EXPLORATION_MAP
+
+    bot.controller.click.side_effect = _click
+    bot.detect_current_scene.side_effect = lambda: (state["scene"], dummy)
+    bot.recover_from_unknown_scene.side_effect = _recover
+
+    cfg = ExplorationConfig(
+        chapter_entry_point=Point(1450, 635),
+        poll_interval=0.5,
+        retry_delay=0.2,
+        enter_timeout=25.0,
+        action_delay_range=(0.0, 0.0),
+    )
+    runner = ExplorationRunner(bot, cfg, sleep_fn=clock.sleep, time_fn=clock.time)
+    assert runner._reopen_chapter_from_map() is True
+    assert state["recovered"] == 1
+    assert state["clicks"] == 2
+    assert clock.t < 8.0
+
+
+def test_exploration_in_task_unknown_recovery_and_renavigate() -> None:
+    """探索任务中意外进入 UNKNOWN 时，应先退出未知界面并自动导航回探索地图继续。"""
+    from unittest.mock import MagicMock
+
+    class _Clock:
+        def __init__(self) -> None:
+            self.t = 0.0
+
+        def time(self) -> float:
+            return self.t
+
+        def sleep(self, s: float) -> None:
+            self.t += max(0.0, s)
+
+    clock = _Clock()
+    dummy = np.zeros((900, 1600, 3), dtype=np.uint8)
+    state = {"scene": Scene.UNKNOWN, "recovered": 0, "navigated": []}
+
+    bot = MagicMock()
+    bot.detect_current_scene.side_effect = lambda: (state["scene"], dummy)
+
+    def _recover():
+        state["recovered"] += 1
+        state["scene"] = Scene.COURTYARD
+        return Scene.COURTYARD
+
+    def _navigate(target: Scene):
+        state["navigated"].append(target)
+        state["scene"] = target
+
+    bot.recover_from_unknown_scene.side_effect = _recover
+    bot.navigate_to.side_effect = _navigate
+
+    cfg = ExplorationConfig(
+        check_stamina=False,
+        stop_on_realm_tickets_full=False,
+        unknown_recovery_delay=1.0,
+        poll_interval=0.5,
+        scene_wait_timeout=10.0,
+        max_chapters=1,
+        repeat_chapter=False,
+        chapter_entry_point=Point(1450, 635),
+        action_delay_range=(0.0, 0.0),
+    )
+    runner = ExplorationRunner(bot, cfg, sleep_fn=clock.sleep, time_fn=clock.time)
+    scene, _ = runner._wait_for_scenes_with_frame((Scene.EXPLORATION_STAGE,))
+    assert state["recovered"] == 1
+    assert scene == Scene.COURTYARD
+
+
+def test_exploration_handle_battle_exits_unknown_when_exit_button_present() -> None:
+    """战斗等待期间若画面出现未知场景退出按钮（× / 左上角倒三角），应立即退出恢复。"""
+    from unittest.mock import MagicMock
+
+    class _Clock:
+        def __init__(self) -> None:
+            self.t = 0.0
+
+        def time(self) -> float:
+            return self.t
+
+        def sleep(self, s: float) -> None:
+            self.t += max(0.0, s)
+
+    clock = _Clock()
+    dummy = np.zeros((900, 1600, 3), dtype=np.uint8)
+
+    bot = MagicMock()
+    bot.detect_current_scene.return_value = (Scene.UNKNOWN, dummy)
+    bot.exists_scene_element.return_value = False
+    bot.get_current_text_on_scene_element.return_value = ""
+    bot._find_unknown_exit_button.return_value = (
+        SceneElement.BTN_RETURN,
+        Point(60, 70),
+        Size(40, 40),
+    )
+    bot.recover_from_unknown_scene.return_value = Scene.EXPLORATION_MAP
+
+    cfg = ExplorationConfig(
+        ensure_team_locked=False,
+        battle_enter_timeout=20.0,
+        expected_battle_duration=15.0,
+        poll_interval=1.0,
+        action_delay_range=(0.0, 0.0),
+        settle_delay_range=(0.0, 0.0),
+    )
+    runner = ExplorationRunner(bot, cfg, sleep_fn=clock.sleep, time_fn=clock.time)
+    end_scene = runner._handle_battle()
+    assert end_scene == Scene.EXPLORATION_MAP
+    bot.recover_from_unknown_scene.assert_called_once()
+
+
+
 
 
 

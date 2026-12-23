@@ -206,9 +206,7 @@ class Bot:
             if waited:
                 screen = recovered_screen
         else:
-            waited, recovered_screen = self.wait_for_reconnect()
-            if waited:
-                screen = recovered_screen
+            _, screen = self.wait_for_reconnect()
 
         if text is not None:
             center = self._click_text_on_current_screen(
@@ -320,7 +318,7 @@ class Bot:
         self,
         *,
         max_taps: int = 5,
-        interval: float = 0.25,
+        interval: float = 0.16,
     ) -> Scene:
         """从战斗失败界面（含「是否再次挑战？」弹窗）点击安全区域退出并返回退出后的场景。"""
         curr_scene, screen = self.detect_current_scene()
@@ -336,7 +334,8 @@ class Bot:
             else:
                 logger.info("检测到战斗失败界面，点击空白安全区退出")
                 self.controller.click(Point(1440, 640), Size(140, 110))
-            time.sleep(interval)
+            if interval > 0:
+                self._sleep(interval)
             curr_scene, screen = self.detect_current_scene()
         return curr_scene
 
@@ -384,7 +383,7 @@ class Bot:
         self,
         *,
         max_steps: int = 4,
-        step_delay: float = 0.65,
+        step_delay: float = 0.35,
     ) -> Scene:
         """当前处于 UNKNOWN 场景时，依次尝试点击右上角 × / 左上角倒三角 / 空白区返回已知场景。"""
         curr_scene, screen = self.detect_current_scene()
@@ -418,7 +417,7 @@ class Bot:
                 self.controller.click(zone_center, zone_size)
 
             if step_delay > 0:
-                time.sleep(step_delay)
+                self._sleep(step_delay)
 
             curr_scene, screen = self.detect_current_scene()
             if curr_scene == Scene.BATTLE_DEFEAT:
@@ -437,20 +436,23 @@ class Bot:
             curr_scene, curr_screen = self.detect_current_scene()
             if curr_scene == Scene.BATTLE_DEFEAT:
                 curr_scene = self.dismiss_battle_defeat()
-                wait_deadline = time.monotonic() + 5.0
-                while curr_scene == Scene.UNKNOWN and time.monotonic() < wait_deadline:
-                    time.sleep(0.18)
+                wait_deadline = self._now() + 5.0
+                while curr_scene == Scene.UNKNOWN and self._now() < wait_deadline:
+                    self._sleep(0.10)
+                    curr_scene, curr_screen = self.detect_current_scene()
+                if curr_scene != Scene.UNKNOWN:
                     curr_scene, curr_screen = self.detect_current_scene()
             elif curr_scene == Scene.MAIL and target != Scene.MAIL:
                 logger.info("当前位于邮箱弹窗，先关闭邮箱再导航至 %s", target.name)
                 try:
                     self.click_scene_element(SceneElement.BTN_MAIL_CLOSE, screen=curr_screen)
-                    time.sleep(0.25)
-                    curr_scene, _ = self.detect_current_scene()
+                    self._sleep(0.14)
+                    curr_scene, curr_screen = self.detect_current_scene()
                 except TemplateNotExistedError:
                     pass
             if curr_scene == Scene.UNKNOWN:
                 curr_scene = self.recover_from_unknown_scene()
+                curr_screen = None
             logger.info("Navigating from %s to %s", curr_scene.name, target.name)
              
             if curr_scene == target:
@@ -464,14 +466,26 @@ class Bot:
             while limit != 0 and curr_scene != target:
                 try:
                     next_page = path[1]
-                    self._goto_next_scene(next_page)
-                    path.pop(0)
-                    curr_scene = next_page
+                    reached_scene, curr_screen = self._goto_next_scene(
+                        next_page,
+                        current_scene=curr_scene if curr_screen is not None else None,
+                        screenshot=curr_screen,
+                        remaining_path=tuple(path[1:]),
+                    )
+                    curr_scene = reached_scene
+                    if curr_scene == target:
+                        return
+                    if curr_scene in path:
+                        idx = path.index(curr_scene)
+                        path = path[idx:]
+                    else:
+                        path = self._route_path(curr_scene, target)
                 except TargetNotNavigatedError:
                     # 跳转失败，检查当前在哪里，然后重新规划路线
-                    curr_scene, _  = self.detect_current_scene()
+                    curr_scene, curr_screen = self.detect_current_scene()
                     if curr_scene == Scene.UNKNOWN:
                         curr_scene = self.recover_from_unknown_scene()
+                        curr_screen = None
                     if curr_scene == target:
                         return
                     path = self._route_path(curr_scene, target)
@@ -494,18 +508,62 @@ class Bot:
             raise TargetNotNavigatedError
         return path
 
-    def _goto_next_scene(self, target: Scene) -> None:
-        """跳转到相邻的scene
+    def _wait_for_navigation_step(
+        self,
+        target: Scene,
+        *,
+        start_scene: Scene,
+        acceptable_ahead: Sequence[Scene] = (),
+        timeout: float = 6.5,
+        interval: float = 0.10,
+    ) -> tuple[Scene, np.ndarray]:
+        """等待单步导航完成；若直接跳到路径更靠后的节点（如御魂详情直返探索地图），立即接续免白等超时。"""
+        ahead_set = set(acceptable_ahead)
+        ahead_set.add(target)
+        deadline = self._now() + timeout
+        unexpected_scene: Optional[Scene] = None
+        unexpected_streak = 0
+        while self._now() < deadline:
+            t_check = self._now()
+            curr_scene, frame = self.detect_current_scene()
+            if curr_scene in ahead_set:
+                return curr_scene, frame
+            if curr_scene not in (start_scene, Scene.UNKNOWN):
+                if curr_scene == unexpected_scene:
+                    unexpected_streak += 1
+                else:
+                    unexpected_scene = curr_scene
+                    unexpected_streak = 1
+                if unexpected_streak >= 2:
+                    return curr_scene, frame
+            else:
+                unexpected_scene = None
+                unexpected_streak = 0
+            elapsed_check = self._now() - t_check
+            if elapsed_check > max(interval * 3.0, 1.0):
+                deadline += elapsed_check
+            self._sleep(interval)
+        raise TimeoutError
 
-        Args:
-            neighbor: 待跳转的scene
-        
+    def _goto_next_scene(
+        self,
+        target: Scene,
+        *,
+        current_scene: Optional[Scene] = None,
+        screenshot: Optional[np.ndarray] = None,
+        remaining_path: Sequence[Scene] = (),
+    ) -> tuple[Scene, Optional[np.ndarray]]:
+        """跳转到相邻的scene，返回实际到达的场景与最新帧。
+
         Raises:
             TargetNotNavigatedError: 未能跳转到neighbor则抛出
         """
-        curr_scene, screenshot = self.detect_current_scene()
+        if current_scene is not None and screenshot is not None:
+            curr_scene = current_scene
+        else:
+            curr_scene, screenshot = self.detect_current_scene()
         if target == curr_scene:
-            return
+            return curr_scene, screenshot
 
         if target not in SCENE_GRAPH.neighbors(curr_scene):
             raise TargetNotNavigatedError
@@ -529,11 +587,11 @@ class Bot:
                 if not popup_open:
                     self.click_scene_element(to_click, screen=screenshot)
                 # 点击返回后会弹出「确认退出探索吗？」，需再点「确认」
-                deadline = time.monotonic() + 3.0
-                while time.monotonic() < deadline:
+                deadline = self._now() + 3.0
+                while self._now() < deadline:
                     cur, cur_screen = self.detect_current_scene()
                     if cur == target:
-                        return
+                        return cur, cur_screen
                     if (
                         isinstance(confirm_tmpl, Template)
                         and confirm_tmpl.path.exists()
@@ -542,12 +600,19 @@ class Bot:
                         logger.info("检测到退出探索确认弹窗，点击「确认」")
                         self.click_scene_element(SceneElement.BTN_EXPLORE_EXIT_CONFIRM, screen=cur_screen)
                         break
-                    time.sleep(0.15)
-                self.wait_for_scene(target)
-                return
+                    self._sleep(0.10)
+                return self._wait_for_navigation_step(
+                    target,
+                    start_scene=curr_scene,
+                    acceptable_ahead=remaining_path,
+                )
 
             self.click_scene_element(to_click, screen=screenshot)
-            self.wait_for_scene(target)
+            return self._wait_for_navigation_step(
+                target,
+                start_scene=curr_scene,
+                acceptable_ahead=remaining_path,
+            )
         except Exception:
             raise TargetNotNavigatedError
 
@@ -557,8 +622,8 @@ class Bot:
         target_element: Optional[SceneElement] = None,
         *,
         retries: int = 3,
-        wait_timeout: float = 3.0,
-        interval: float = 0.18,
+        wait_timeout: float = 2.5,
+        interval: float = 0.10,
     ) -> np.ndarray:
         """展开庭院底部卷轴（支持重试点击并在目标入口已可见时直接放行），返回展开后的最新帧。"""
 
@@ -588,12 +653,12 @@ class Bot:
                 if _is_expanded(latest):
                     return latest
 
-            deadline = time.monotonic() + wait_timeout
-            while time.monotonic() < deadline:
+            deadline = self._now() + wait_timeout
+            while self._now() < deadline:
                 frame = self.capturer.capture()
                 if _is_expanded(frame):
                     return frame
-                time.sleep(interval)
+                self._sleep(interval)
 
             if attempt + 1 < attempts:
                 logger.warning(

@@ -37,16 +37,16 @@ class ADBController:
             min(click_y, x.y + clickable_area.height // 2)
         )
 
-        # 模拟真实手指按压时长：熟练玩家轻快触控大约持续 45 ~ 95 毫秒
-        press_duration = random.randint(45, 95)
+        # 模拟真实手指按压时长：熟练玩家轻快触控大约持续 40 ~ 80 毫秒
+        press_duration = random.randint(40, 80)
 
         # 原位滑动技巧：起点与终点相同，即为“带按压时长的真实点击”
         self.device.shell(
             f"input swipe {click_x} {click_y} {click_x} {click_y} {press_duration}"
         )
 
-        # 极短硬件抬手缓冲（0.03 ~ 0.07 秒），动作间自然节奏由任务层与拟人守卫统一控制
-        time.sleep(random.uniform(0.03, 0.07))
+        # 极短硬件抬手缓冲（0.02 ~ 0.05 秒），动作间自然节奏由任务层统一控制
+        time.sleep(random.uniform(0.02, 0.05))
         return Point(click_x, click_y)
 
     def swipe(self, start: Point, end: Point, duration: float = 0.5):
@@ -57,5 +57,5 @@ class ADBController:
         ey = int(round(end.y + random.gauss(0.0, 4.0)))
         dur_ms = max(80, int(round(duration * 1000.0 * random.uniform(0.9, 1.12))))
         self.device.shell(f"input swipe {sx} {sy} {ex} {ey} {dur_ms}")
-        time.sleep(random.uniform(0.10, 0.22))
+        time.sleep(random.uniform(0.06, 0.14))
 

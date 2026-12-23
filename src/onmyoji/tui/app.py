@@ -2760,7 +2760,7 @@ class OnmyojiTUI(App[None]):
                                     with Horizontal(classes="form-row"):
                                         yield Label("入口 Y", classes="field-label")
                                         yield Input(
-                                            value="680",
+                                            value="635",
                                             compact=True,
                                             id="exp-entry-y",
                                             classes="field-input",
@@ -3589,7 +3589,7 @@ class OnmyojiTUI(App[None]):
                     self.query_one("#exp-entry-x", Input).value, 1450, minimum=0
                 )
                 entry_y = _parse_int(
-                    self.query_one("#exp-entry-y", Input).value, 680, minimum=0
+                    self.query_one("#exp-entry-y", Input).value, 635, minimum=0
                 )
                 max_battles = _parse_int(
                     self.query_one("#exp-max-battles", Input).value, 0, minimum=0

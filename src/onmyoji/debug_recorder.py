@@ -236,18 +236,17 @@ class DebugFlightRecorder:
                     self._scene_since = now
 
                 if isinstance(frame, np.ndarray) and frame.size > 0:
-                    copied = frame.copy()
-                    item = _BufferedFrame(
-                        wall_time=wall,
-                        mono_time=now,
-                        scene_name=scene_name,
-                        image=copied,
-                    )
-                    self._latest_frame = item
                     should_buffer = (
                         scene_name != self._last_buffered_scene
                         or (now - self._last_buffered_mono) >= self._min_frame_interval
                     )
+                    item = _BufferedFrame(
+                        wall_time=wall,
+                        mono_time=now,
+                        scene_name=scene_name,
+                        image=frame.copy() if should_buffer else frame,
+                    )
+                    self._latest_frame = item
                     if should_buffer:
                         self._frames.append(item)
                         self._last_buffered_scene = scene_name

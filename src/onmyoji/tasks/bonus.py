@@ -323,7 +323,7 @@ def _dismiss_bonus_popup(
         if not is_bonus_popup_open(frame):
             return
         bot.controller.click(BONUS_DISMISS_POINT, BONUS_DISMISS_SIZE)
-        sleep_fn(0.28)
+        sleep_fn(0.15)
 
 
 def apply_bonus_changes(
@@ -335,7 +335,7 @@ def apply_bonus_changes(
     action_retries: int = 3,
     open_timeout: float = 3.0,
     toggle_confirm_timeout: float = 2.0,
-    toggle_poll_interval: float = 0.15,
+    toggle_poll_interval: float = 0.10,
     sleep_fn: Callable[[float], None] = time.sleep,
     time_fn: Callable[[], float] = time.monotonic,
 ) -> BonusApplyResult:
@@ -367,7 +367,7 @@ def apply_bonus_changes(
                 retries,
             )
             bot.controller.click(entry_center, entry_size)
-            sleep_fn(0.25)
+            sleep_fn(0.15)
             deadline = time_fn() + max(0.5, open_timeout)
             while True:
                 frame = bot.capturer.capture()
@@ -376,7 +376,7 @@ def apply_bonus_changes(
                     break
                 if time_fn() >= deadline:
                     break
-                sleep_fn(0.18)
+                sleep_fn(0.10)
             if rows:
                 break
 
@@ -422,7 +422,7 @@ def apply_bonus_changes(
                 )
                 bot.controller.click(click_pt, BONUS_SWITCH_CLICK_SIZE)
                 # 点击后轮询等待网络回包与开关滑动动画稳定，避免未落地时重复点击导致反复开关
-                sleep_fn(0.35)
+                sleep_fn(0.20)
                 confirm_deadline = time_fn() + max(0.0, toggle_confirm_timeout)
                 while True:
                     after = bot.capturer.capture()

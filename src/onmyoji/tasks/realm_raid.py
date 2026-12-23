@@ -120,16 +120,17 @@ class RealmRaidConfig:
 
     # --- 弱网容错：延长等待与重复重试 ---
     action_retries: int = 3
-    retry_delay: float = 0.8
+    retry_delay: float = 0.45
     scene_wait_timeout: float = 25.0
+    unknown_recovery_delay: float = 4.0
     attack_popup_timeout: float = 10.0
     battle_enter_timeout: float = 20.0
     battle_timeout: float = 300.0
     settlement_idle_ticks: int = 2
 
-    poll_interval: float = 0.15
-    action_delay_range: tuple[float, float] = (0.08, 0.20)
-    settle_delay_range: tuple[float, float] = (0.10, 0.22)
+    poll_interval: float = 0.10
+    action_delay_range: tuple[float, float] = (0.04, 0.12)
+    settle_delay_range: tuple[float, float] = (0.05, 0.12)
 
 
 @dataclass
@@ -348,20 +349,41 @@ class RealmRaidRunner:
     def _wait_for_realm_scene(
         self, timeout: Optional[float] = None
     ) -> tuple[Scene, np.ndarray]:
-        """在网络卡顿或过场（Scene.UNKNOWN）时持续等待，并自动关闭误触主页或 3/6/9 胜奖励弹窗。"""
+        """在网络卡顿或过场（Scene.UNKNOWN）时持续等待，并自动关闭误触主页、未知界面或 3/6/9 胜奖励弹窗。"""
         limit = self.config.scene_wait_timeout if timeout is None else timeout
         deadline = self._now() + max(0.0, limit)
+        unknown_since: Optional[float] = None
+        recovered_unknown = False
         scene, screen = self.bot.detect_current_scene()
         while scene in (Scene.UNKNOWN, Scene.BATTLE_DEFEAT) and self._now() < deadline:
             if scene == Scene.BATTLE_DEFEAT:
+                unknown_since = None
                 if hasattr(self.bot, "dismiss_battle_defeat"):
                     self.bot.dismiss_battle_defeat()
                 else:
                     self._tap_settlement_area()
             else:
                 dismissed, screen = self._dismiss_player_profile_if_present(screen)
-                if not dismissed:
-                    self._sleep(self.config.poll_interval)
+                if dismissed:
+                    unknown_since = None
+                else:
+                    now = self._now()
+                    if unknown_since is None:
+                        unknown_since = now
+                    if (
+                        not recovered_unknown
+                        and hasattr(self.bot, "recover_from_unknown_scene")
+                        and (now - unknown_since) >= self.config.unknown_recovery_delay
+                    ):
+                        logger.warning(
+                            "结界突破持续滞留未知场景 %.1fs，尝试通过退出按钮/空白区自动恢复...",
+                            now - unknown_since,
+                        )
+                        self.bot.recover_from_unknown_scene()
+                        recovered_unknown = True
+                        unknown_since = None
+                    else:
+                        self._sleep(self.config.poll_interval)
             scene, screen = self.bot.detect_current_scene()
         if scene == Scene.REALM_RAID:
             _, screen = self._dismiss_milestone_reward_if_present(screen)
@@ -554,6 +576,21 @@ class RealmRaidRunner:
 
             idle_ticks += 1
             elapsed = self._now() - start
+            if (
+                scene == Scene.UNKNOWN
+                and idle_ticks >= min_idle
+                and (
+                    (not battle_started and elapsed >= min(self.config.battle_enter_timeout, 8.0))
+                    or (battle_started and idle_ticks >= max(6, min_idle + 4) and idle_ticks % 2 == 0)
+                )
+                and isinstance(screen, np.ndarray)
+                and screen.size > 0
+                and hasattr(self.bot, "_find_unknown_exit_button")
+                and hasattr(self.bot, "recover_from_unknown_scene")
+                and self.bot._find_unknown_exit_button(screen) is not None
+            ):
+                logger.warning("结界突破战斗期间检测到未知界面退出按钮，自动退出恢复")
+                return self.bot.recover_from_unknown_scene()
             if (battle_started and idle_ticks >= min_idle) or (
                 not battle_started
                 and elapsed >= self.config.battle_enter_timeout
@@ -693,6 +730,7 @@ class RealmRaidRunner:
         max_attempts = max(1, self.config.max_attempts_per_target)
         team_lock_checked = False
         self._preset_team_applied = False
+        recovery_count = 0
 
         if self.config.auto_navigate:
             self._navigate_to_realm_with_retry()
@@ -700,6 +738,18 @@ class RealmRaidRunner:
         while True:
             scene, screen = self._wait_for_realm_scene()
             if scene != Scene.REALM_RAID:
+                if hasattr(self.bot, "navigate_to") and recovery_count < 3:
+                    recovery_count += 1
+                    logger.warning(
+                        "结界突破意外处于 %s，尝试自动恢复并导航回结界突破 (%d/3)",
+                        scene.name,
+                        recovery_count,
+                    )
+                    try:
+                        self._navigate_to_realm_with_retry()
+                        continue
+                    except Exception:
+                        pass
                 stats.stopped_scene = scene
                 stats.stop_reason = RealmRaidStopReason.UNSUPPORTED_SCENE
                 return stats

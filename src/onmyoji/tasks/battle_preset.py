@@ -336,7 +336,7 @@ def _search_scrollable_roi(
         # 滑动后等待列表惯性回弹彻底静止，避免点击到滚动途中的临时 y 坐标
         cur_screen, cur_pt, cur_label = hit_screen, hit_found[0], hit_found[1]
         for _ in range(2):
-            sleep_fn(0.22)
+            sleep_fn(0.14)
             re_screen, re_found, _ = _scan()
             if re_found is None:
                 continue
@@ -365,7 +365,7 @@ def _search_scrollable_roi(
         bot.controller.swipe(
             swipe_down_start, swipe_down_end, duration=swipe_duration
         )
-        sleep_fn(0.75)
+        sleep_fn(0.38)
         screen, found, cur_sig = _scan()
         if found is not None:
             return _settle_hit(screen, found), tuple(seen_ordered)
@@ -387,7 +387,7 @@ def _search_scrollable_roi(
         bot.controller.swipe(
             swipe_down_end, swipe_down_start, duration=swipe_duration
         )
-        sleep_fn(0.75)
+        sleep_fn(0.38)
         screen, found, cur_sig = _scan()
         if found is not None:
             return _settle_hit(screen, found), tuple(seen_ordered)
@@ -420,7 +420,7 @@ def _confirm_soul_equip_dialog(
         )
         # Size 参数顺序为 (height, width)
         bot.controller.click(confirm_pt, Size(40, 130))
-        sleep_fn(0.45)
+        sleep_fn(0.22)
         after = bot.capturer.capture()
         next_pt = inspect_battle_preset_confirm(after)
         if next_pt is None:
@@ -447,7 +447,7 @@ def _dismiss_popup_if_open(
     screen = bot.capturer.capture()
     if is_battle_preset_popup_open(screen, scene, target_group=target_group):
         bot.controller.click(layout.dismiss_point, Size(40, 40))
-        sleep_fn(0.25)
+        sleep_fn(0.14)
 
 
 def apply_battle_preset(

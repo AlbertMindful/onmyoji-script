@@ -1124,8 +1124,8 @@ class QueueExecutor:
                     )
                     explore_kwargs: dict[str, Any] = {"sleep_fn": _live_sleep}
                     if _supports_kwarg(self._explore_factory, "on_battle_prepare"):
-                        explore_kwargs["on_battle_prepare"] = lambda _b: _sync_bonuses(
-                            effective_exp_cfg.bonuses,
+                        explore_kwargs["on_battle_prepare"] = lambda _b=effective_exp_cfg.bonuses: _sync_bonuses(
+                            _b,
                             task_kind="explore",
                             allow_battle_prepare=True,
                         )
@@ -1329,8 +1329,8 @@ class QueueExecutor:
                     self._emit_snapshot(snapshot)
                     soul_kwargs: dict[str, Any] = {"sleep_fn": _live_sleep}
                     if _supports_kwarg(self._soul_zone_factory, "on_battle_prepare"):
-                        soul_kwargs["on_battle_prepare"] = lambda _b: _sync_bonuses(
-                            soul_cfg.bonuses,
+                        soul_kwargs["on_battle_prepare"] = lambda _b=soul_cfg.bonuses: _sync_bonuses(
+                            _b,
                             task_kind="soul_zone",
                             allow_battle_prepare=True,
                         )
@@ -1574,7 +1574,7 @@ def build_default_exploration_config(
     stop_on_realm_tickets_full: bool = True,
     max_stamina_consume: Optional[int] = None,
     buff_match_mode: Literal["any", "all"] = "any",
-    chapter_entry_point: Optional[Point] = Point(1450, 680),
+    chapter_entry_point: Optional[Point] = Point(1450, 635),
     max_battles: int = 0,
     min_stamina: int = 3,
     repeat_chapter: bool = True,

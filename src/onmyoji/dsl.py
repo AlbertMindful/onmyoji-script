@@ -435,7 +435,7 @@ class _ExploreTaskAPI:
         repeat: bool = True,
         buffs: Any = None,
         buff_mode: str = "any",
-        entry: Optional[tuple[int, int]] = (1450, 680),
+        entry: Optional[tuple[int, int]] = (1450, 635),
         exit_no_target: bool = True,
         retries: int = 3,
         enter_timeout: float = 25.0,
@@ -2844,7 +2844,7 @@ _EXPLORE_PARAMS: tuple[CompletionItem, ...] = (
     CompletionItem("max_stamina=", "max_stamina=", "param", "None", "Max stamina to spend (None = unlimited)"),
     CompletionItem("min_stamina=", "min_stamina=", "param", "3", "Minimum stamina threshold to stop"),
     CompletionItem("repeat=", "repeat=", "param", "True", "Re-enter chapter automatically"),
-    CompletionItem("entry=", "entry=", "param", "(1450, 680)", "Chapter entry coordinates (x, y)"),
+    CompletionItem("entry=", "entry=", "param", "(1450, 635)", "Chapter entry coordinates (x, y)"),
 )
 
 _REALM_PARAMS: tuple[CompletionItem, ...] = (

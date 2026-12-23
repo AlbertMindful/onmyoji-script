@@ -798,3 +798,91 @@ def test_bot_recover_from_unknown_scene_clicks_exit_button_and_blank_fallback() 
         Bot._UNKNOWN_BLANK_DISMISS_ZONES[0][0],
         Bot._UNKNOWN_BLANK_DISMISS_ZONES[0][1],
     )
+
+
+def test_bot_click_scene_element_single_capture() -> None:
+    """click_scene_element 未传入 screen 时应复用 wait_for_reconnect 截图，仅截屏 1 次。"""
+    from unittest.mock import MagicMock
+    from onmyoji.bot import Bot
+
+    bot = object.__new__(Bot)
+    dummy = np.zeros((900, 1600, 3), dtype=np.uint8)
+    bot.capturer = MagicMock()
+    bot.capturer.capture.return_value = dummy
+    bot.controller = MagicMock()
+    bot.controller.click.return_value = Point(100, 100)
+    bot.wait_for_reconnect = MagicMock(return_value=(False, dummy))
+    bot._click_template = MagicMock(return_value=Point(100, 100))
+
+    pt = bot.click_scene_element(SceneElement.BTN_RETURN)
+    assert pt == Point(100, 100)
+    bot.wait_for_reconnect.assert_called_once_with()
+    assert bot._click_template.call_args.kwargs["screen"] is dummy
+    bot.capturer.capture.assert_not_called()
+
+
+def test_bot_wait_for_navigation_step_accepts_skipped_scene() -> None:
+    """导航路径跳过中间节点（如御魂详情直接退回探索地图）时应立即接续而非空等超时。"""
+    from unittest.mock import MagicMock
+    from onmyoji.bot import Bot
+
+    bot = object.__new__(Bot)
+    dummy = np.zeros((900, 1600, 3), dtype=np.uint8)
+    t = [0.0]
+    bot._now = lambda: t[0]
+    bot._sleep = lambda s: t.__setitem__(0, t[0] + s)
+    bot.detect_current_scene = MagicMock(
+        return_value=(Scene.EXPLORATION_MAP, dummy)
+    )
+
+    reached, _ = bot._wait_for_navigation_step(
+        Scene.SOUL_ZONE,
+        start_scene=Scene.SOUL_ZONE_DETAIL,
+        acceptable_ahead=(Scene.SOUL_ZONE, Scene.EXPLORATION_MAP, Scene.COURTYARD),
+        timeout=6.5,
+        interval=0.1,
+    )
+    assert reached == Scene.EXPLORATION_MAP
+    assert t[0] == 0.0
+
+
+def test_realm_raid_in_task_unknown_recovery_resumes() -> None:
+    """结界突破等待期间滞留 UNKNOWN 超过阈值时，应触发 recover_from_unknown_scene 并回到突破界面。"""
+    from unittest.mock import MagicMock
+
+    class _Clock:
+        def __init__(self) -> None:
+            self.t = 0.0
+
+        def time(self) -> float:
+            return self.t
+
+        def sleep(self, s: float) -> None:
+            self.t += max(0.0, s)
+
+    clock = _Clock()
+    dummy = np.zeros((900, 1600, 3), dtype=np.uint8)
+    state = {"scene": Scene.UNKNOWN, "recovered": 0}
+
+    bot = MagicMock()
+    bot.detect_current_scene.side_effect = lambda: (state["scene"], dummy)
+
+    def _recover():
+        state["recovered"] += 1
+        state["scene"] = Scene.REALM_RAID
+        return Scene.REALM_RAID
+
+    bot.recover_from_unknown_scene.side_effect = _recover
+    cfg = RealmRaidConfig(
+        unknown_recovery_delay=1.0,
+        poll_interval=0.5,
+        scene_wait_timeout=10.0,
+        action_delay_range=(0.0, 0.0),
+    )
+    runner = RealmRaidRunner(bot, cfg, sleep_fn=clock.sleep, time_fn=clock.time)
+    runner._dismiss_player_profile_if_present = lambda s: (False, s)
+    runner._dismiss_milestone_reward_if_present = lambda s: (False, s)
+    scene, _ = runner._wait_for_realm_scene()
+    assert state["recovered"] == 1
+    assert scene == Scene.REALM_RAID
+
