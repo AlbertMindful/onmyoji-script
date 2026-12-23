@@ -1,7 +1,8 @@
 """加成（Buff）自动开关与跨任务智能复用管理模块。
 
-支持在庭院（Scene.COURTYARD）和战斗准备界面（Scene.BATTLE_PREPARE）识别并切换
-分割线上方的 5 种可开关加成：
+支持按就近原则在庭院（Scene.COURTYARD）、探索大地图（Scene.EXPLORATION_MAP）、
+御魂详情页（Scene.SOUL_ZONE_DETAIL）、探索副本内（Scene.EXPLORATION_STAGE）
+及战斗准备界面（Scene.BATTLE_PREPARE）识别并切换分割线上方的 5 种可开关加成：
 - 觉醒材料加成（awakening）
 - 御魂掉落加成（soul）
 - 金币100%加成（coin_100）
@@ -9,7 +10,8 @@
 - 经验50%加成（exp_50）
 
 注意：
-1. 庭院可以看到并切换全部 5 种加成；战斗准备界面只显示当前副本相关的加成。
+1. 庭院与探索大地图可以看到并切换全部 5 种加成；御魂详情页可见御魂/金币100%/经验100%/经验50%；
+   探索副本内仅可见金币100%/经验100%/经验50%；战斗准备界面只显示当前副本相关的加成。
 2. 结界突破的战斗准备界面虽然有「加成」按钮，但游戏会提示不能开启加成，
    因此结界突破及相关场景的加成切换必须回到庭院执行。
 3. 开关开启时右侧图标会持续旋转，因此状态识别仅采样开关左侧纯色条区域
@@ -111,13 +113,24 @@ TASK_PREPARE_VISIBLE_BONUSES: dict[str, frozenset[BonusType]] = {
     "raid": REALM_RAID_PREPARE_BONUSES,
 }
 
+# 非战斗准备场景各自弹窗中可见且可操作的加成集合
+SCENE_VISIBLE_BONUSES: dict[Scene, frozenset[BonusType]] = {
+    Scene.COURTYARD: COURTYARD_VISIBLE_BONUSES,
+    Scene.EXPLORATION_MAP: COURTYARD_VISIBLE_BONUSES,
+    Scene.SOUL_ZONE_DETAIL: SOUL_ZONE_PREPARE_BONUSES,
+    Scene.EXPLORATION_STAGE: EXPLORATION_PREPARE_BONUSES,
+}
+
 # 入口按钮坐标（1600×900 实测）
 BONUS_ENTRY_BUTTONS: dict[Scene, tuple[Point, Size]] = {
     Scene.COURTYARD: (Point(473, 68), Size(56, 56)),
+    Scene.EXPLORATION_MAP: (Point(531, 57), Size(56, 56)),
+    Scene.SOUL_ZONE_DETAIL: (Point(550, 63), Size(56, 56)),
+    Scene.EXPLORATION_STAGE: (Point(793, 55), Size(56, 56)),
     Scene.BATTLE_PREPARE: (Point(170, 854), Size(54, 62)),
 }
 
-# 加成弹窗 ROI（庭院与战斗准备界面完全一致）
+# 加成弹窗 ROI（各场景完全一致）
 BONUS_POPUP_ROI: tuple[Point, Point] = (Point(445, 135), Point(1155, 675))
 BONUS_TEXT_ROI: tuple[Point, Point] = (Point(530, 150), Point(960, 620))
 BONUS_RIGHT_ROI: tuple[Point, Point] = (Point(960, 150), Point(1120, 620))
@@ -129,6 +142,12 @@ BONUS_BAR_HALF_H = 12
 BONUS_SWITCH_CLICK_X = 1038
 BONUS_SWITCH_CLICK_SIZE = Size(28, 100)
 BONUS_DISMISS_POINT = Point(250, 450)
+BONUS_DISMISS_POINTS: dict[Scene, Point] = {
+    # 御魂详情页左侧 x=110..310 是层数列表（玖层在 y≈423），点击右侧空白避免误触切层
+    Scene.SOUL_ZONE_DETAIL: Point(1380, 580),
+    # 探索大地图左下角有结界突破等入口，点击左上天空空白区域更安全
+    Scene.EXPLORATION_MAP: Point(250, 200),
+}
 BONUS_DISMISS_SIZE = Size(40, 40)
 
 BonusInput = Union[None, BonusType, str, Iterable[Union[BonusType, str]]]
@@ -314,15 +333,17 @@ def is_bonus_popup_open(screen: np.ndarray) -> bool:
 def _dismiss_bonus_popup(
     bot: Bot,
     *,
+    scene: Optional[Scene] = None,
     retries: int = 2,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> None:
-    """若加成弹窗仍处于打开状态，点击弹窗外空白区域将其关闭。"""
+    """若加成弹窗仍处于打开状态，点击当前场景的安全空白区域将其关闭。"""
+    dismiss_pt = BONUS_DISMISS_POINTS.get(scene, BONUS_DISMISS_POINT) if scene is not None else BONUS_DISMISS_POINT
     for _ in range(max(1, retries)):
         frame = bot.capturer.capture()
         if not is_bonus_popup_open(frame):
             return
-        bot.controller.click(BONUS_DISMISS_POINT, BONUS_DISMISS_SIZE)
+        bot.controller.click(dismiss_pt, BONUS_DISMISS_SIZE)
         sleep_fn(0.15)
 
 
@@ -492,7 +513,7 @@ def apply_bonus_changes(
             observed_all=observed_all,
         )
     finally:
-        _dismiss_bonus_popup(bot, sleep_fn=sleep_fn)
+        _dismiss_bonus_popup(bot, scene=scene, sleep_fn=sleep_fn)
 
 
 class BonusManager:
@@ -504,10 +525,11 @@ class BonusManager:
        - `to_on = desired - active`
        - `to_off = active - desired`
        若差集为空，直接复用现有加成，不打开任何弹窗（0 点击）。
-    3. 仅当需要变更时才打开弹窗：
-       - 若当前位于战斗准备界面且该任务允许在准备界面切加成（非结界突破）
-         且所有待变更项均在当前界面可见，则直接就地切换。
-       - 否则导航至庭院一次性完成全部差集切换（庭院可见全部 5 种加成）。
+    3. 就近原则切换：
+       - 若当前场景（庭院、探索大地图、御魂详情页、探索副本内或非结界突破的战斗准备界面）
+         可以直接打开加成弹窗且包含全部待变更的加成，则直接就地切换，不回庭院。
+       - 否则（如结界突破准备界面、或当前场景缺少某项待切换加成）才导航回庭院一次性完成切换。
+       - 若就地切换时实际弹窗缺少某些项，自动兜底回庭院补齐剩余项。
     4. 整个队列或脚本结束时调用 `cleanup()`，自动关闭本次会话开启的所有加成。
     """
 
@@ -594,6 +616,47 @@ class BonusManager:
             return False
         return changed.issubset(visible)
 
+    def _can_apply_in_scene(
+        self,
+        scene: Scene,
+        changed: set[BonusType],
+        *,
+        task_kind: str = "",
+        allow_battle_prepare: bool = True,
+    ) -> bool:
+        """就近原则判定：当前场景能否直接打开加成弹窗并覆盖所有待变更项。"""
+        if scene is Scene.COURTYARD:
+            return True
+        if scene is Scene.BATTLE_PREPARE:
+            return self._can_apply_in_battle_prepare(
+                changed,
+                task_kind=task_kind,
+                allow_battle_prepare=allow_battle_prepare,
+            )
+        if scene not in BONUS_ENTRY_BUTTONS:
+            return False
+        visible = SCENE_VISIBLE_BONUSES.get(scene)
+        if visible is None:
+            return False
+        return changed.issubset(visible)
+
+    def _record_apply_result(
+        self,
+        res: BonusApplyResult,
+        to_on: set[BonusType],
+        to_off: set[BonusType],
+    ) -> None:
+        observed_on_set = set(res.observed_on)
+        observed_all_set = set(res.observed_all)
+        for b in to_on:
+            if b in observed_on_set or b in res.turned_on or (res.success and not observed_all_set):
+                self._active.add(b)
+                self._managed.add(b)
+        for b in to_off:
+            if (b in observed_all_set and b not in observed_on_set) or b in res.turned_off or (res.success and not observed_all_set):
+                self._active.discard(b)
+                self._managed.discard(b)
+
     def sync_for_task(
         self,
         bot: Bot,
@@ -628,12 +691,13 @@ class BonusManager:
             changed = set(desired_set)
 
         scene = self._detect_scene(bot)
-        if scene is Scene.BATTLE_PREPARE and self._can_apply_in_battle_prepare(
+        if self._can_apply_in_scene(
+            scene,
             changed,
             task_kind=task_kind,
             allow_battle_prepare=allow_battle_prepare,
         ):
-            target_scene = Scene.BATTLE_PREPARE
+            target_scene = scene
         else:
             if scene is not Scene.COURTYARD:
                 if not self._ensure_courtyard(bot):
@@ -654,18 +718,42 @@ class BonusManager:
             turn_off=tuple(b for b in BONUS_ORDER if b in to_off),
             action_retries=self._action_retries,
         )
+        self._record_apply_result(res, to_on, to_off)
 
-        # 更新受管理状态：以弹窗实际观测 + 切换结果为准
-        observed_on_set = set(res.observed_on)
-        observed_all_set = set(res.observed_all)
-        for b in to_on:
-            if b in observed_on_set or b in res.turned_on or (res.success and not observed_all_set):
-                self._active.add(b)
-                self._managed.add(b)
-        for b in to_off:
-            if (b in observed_all_set and b not in observed_on_set) or b in res.turned_off or (res.success and not observed_all_set):
-                self._active.discard(b)
-                self._managed.discard(b)
+        # 运行期兜底：若就近场景弹窗未显示部分加成，则回庭院补齐剩余项
+        if target_scene is not Scene.COURTYARD and res.missing:
+            missing_set = set(res.missing)
+            rem_on = to_on & missing_set
+            rem_off = to_off & missing_set
+            if rem_on or rem_off:
+                logger.info(
+                    "当前场景 %s 缺少加成 %s，回庭院补齐剩余切换",
+                    target_scene.name,
+                    format_bonuses(missing_set),
+                )
+                if self._ensure_courtyard(bot):
+                    fallback = self._apply_fn(
+                        bot,
+                        Scene.COURTYARD,
+                        turn_on=tuple(b for b in BONUS_ORDER if b in rem_on),
+                        turn_off=tuple(b for b in BONUS_ORDER if b in rem_off),
+                        action_retries=self._action_retries,
+                    )
+                    self._record_apply_result(fallback, rem_on, rem_off)
+                    res = BonusApplyResult(
+                        success=fallback.success,
+                        scene=Scene.COURTYARD,
+                        turned_on=tuple(
+                            b for b in BONUS_ORDER if b in set(res.turned_on) | set(fallback.turned_on)
+                        ),
+                        turned_off=tuple(
+                            b for b in BONUS_ORDER if b in set(res.turned_off) | set(fallback.turned_off)
+                        ),
+                        missing=fallback.missing,
+                        observed_on=fallback.observed_on,
+                        observed_all=fallback.observed_all,
+                    )
+
         if res.success:
             self._synced = True
         return res
@@ -701,12 +789,13 @@ class BonusManager:
             return BonusApplyResult(success=True)
 
         scene = self._detect_scene(bot)
-        if scene is Scene.BATTLE_PREPARE and self._can_apply_in_battle_prepare(
+        if self._can_apply_in_scene(
+            scene,
             targets,
             task_kind=task_kind,
             allow_battle_prepare=allow_battle_prepare,
         ):
-            target_scene = Scene.BATTLE_PREPARE
+            target_scene = scene
         else:
             if scene is not Scene.COURTYARD:
                 if not self._ensure_courtyard(bot):
@@ -723,6 +812,31 @@ class BonusManager:
             if b not in res.missing:
                 self._active.discard(b)
                 self._managed.discard(b)
+
+        if target_scene is not Scene.COURTYARD and res.missing:
+            missing_targets = targets & set(res.missing)
+            if missing_targets and self._ensure_courtyard(bot):
+                fallback = self._apply_fn(
+                    bot,
+                    Scene.COURTYARD,
+                    turn_off=tuple(b for b in BONUS_ORDER if b in missing_targets),
+                    action_retries=self._action_retries,
+                )
+                for b in missing_targets:
+                    if b not in fallback.missing:
+                        self._active.discard(b)
+                        self._managed.discard(b)
+                res = BonusApplyResult(
+                    success=fallback.success,
+                    scene=Scene.COURTYARD,
+                    turned_on=res.turned_on,
+                    turned_off=tuple(
+                        b for b in BONUS_ORDER if b in set(res.turned_off) | set(fallback.turned_off)
+                    ),
+                    missing=fallback.missing,
+                    observed_on=fallback.observed_on,
+                    observed_all=fallback.observed_all,
+                )
         return res
 
     def cleanup(self, bot: Bot) -> BonusApplyResult:

@@ -690,3 +690,69 @@ def test_apply_battle_preset_exploration_scroll_settles_before_clicking() -> Non
     equip_clicks = [pt for pt in bot.clicks if pt.x == layout.equip_icon_x]
     assert equip_clicks, "Expected an equip-icon click"
     assert abs(equip_clicks[0].y - 654) <= 10
+
+
+def test_soul_zone_preset_without_deploy_button_uses_equip_icon_and_safe_dismiss() -> None:
+    """御魂预设不满 5 人时无「出战」按钮且显示提示语，应忽略提示语、点击御魂图标并安全关闭弹窗。"""
+    from onmyoji.tasks.battle_preset import inspect_battle_preset_deploy
+    from onmyoji.tasks.equip_souls import EquipSoulsStopReason
+
+    layout = BATTLE_PRESET_LAYOUTS[Scene.SOUL_ZONE_DETAIL]
+    # 关闭弹窗坐标必须避开左侧层数列表（x<=310 含玖层）
+    assert layout.dismiss_point.x >= 400
+
+    # inspect_battle_preset_deploy 不得误匹配“预设队伍中式神数量必须满5人才能出战”
+    with patch(
+        "onmyoji.tasks.battle_preset._ocr_roi",
+        return_value=[_FakeOCRItem("预设队伍中式神数量必须满5人才能出战", _box(10, 20))],
+    ):
+        assert inspect_battle_preset_deploy(_dummy_screen(1), Scene.SOUL_ZONE_DETAIL) is None
+
+    state = {"equipped": False, "closed": False}
+
+    class _UnderFiveBot(_FakeBot):
+        def _click(self, pt: Point, *args, **kwargs) -> None:
+            super()._click(pt, *args, **kwargs)
+            if pt.x == layout.equip_icon_x:
+                state["equipped"] = True
+            elif pt == layout.dismiss_point:
+                state["closed"] = True
+
+    bot = _UnderFiveBot([_dummy_screen(0)] + [_dummy_screen(1)] * 12)
+
+    def fake_ocr(screen: np.ndarray, roi: tuple[Point, Point]):
+        tag = int(screen[0, 0, 0])
+        if tag != 1 or state["closed"]:
+            return []
+        if roi == layout.group_roi:
+            return [_FakeOCRItem("御魂", _box(20, 40)), _FakeOCRItem("日常", _box(20, 120))]
+        if roi == layout.team_roi:
+            return [_FakeOCRItem("魂土20s", _box(40, 80))]
+        if roi == layout.deploy_roi:
+            return [_FakeOCRItem("预设队伍中式神数量必须满5人才能出战", _box(10, 20))]
+        return []
+
+    with (
+        patch("onmyoji.tasks.battle_preset._ocr_roi", side_effect=fake_ocr),
+        patch(
+            "onmyoji.tasks.battle_preset.inspect_equip_toast",
+            side_effect=lambda _: (
+                EquipSoulsStopReason.ALREADY_EQUIPPED if state["equipped"] else None
+            ),
+        ),
+    ):
+        res = apply_battle_preset(
+            bot,
+            Scene.SOUL_ZONE_DETAIL,
+            "御魂/魂土20s",
+            sleep_fn=lambda _: None,
+        )
+
+    assert res.applied is True
+    assert res.matched_team == "魂土20s"
+    assert state["equipped"] is True
+    # 必须点击了御魂切换图标，且最后点击安全 dismiss_point 而非 (300, 450)
+    assert any(pt.x == layout.equip_icon_x for pt in bot.clicks)
+    assert bot.clicks[-1] == layout.dismiss_point
+    assert Point(300, 450) not in bot.clicks
+

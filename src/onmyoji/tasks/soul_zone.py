@@ -663,8 +663,26 @@ class SoulZoneRunner:
                 return current
         return current
 
+    @staticmethod
+    def _is_stage_highlighted(screen: Optional[np.ndarray], pt: Point) -> Optional[bool]:
+        """检测左侧层数条是否处于红色笔刷选中高亮态（仅对真实 1600×900 彩色画面生效）。"""
+        if screen is None or screen.ndim != 3:
+            return None
+        h, w = screen.shape[:2]
+        if h < 880 or w < 310:
+            return None
+        y0 = max(0, int(pt.y) - 18)
+        y1 = min(h, int(pt.y) + 18)
+        if y1 - y0 < 10:
+            return None
+        patch = screen[y0:y1, 120:260]
+        if float(patch.std()) < 1.0:
+            return None
+        mean_b, mean_g, mean_r = patch.reshape(-1, 3).mean(axis=0)
+        return bool((mean_r - mean_g) >= 35.0 and (mean_r - mean_b) >= 45.0)
+
     def _select_stage(self, screen: np.ndarray) -> tuple[bool, np.ndarray]:
-        """在左侧层数列表中定位并点击目标层数（支持八岐大蛇上下滑动查找）。"""
+        """在左侧层数列表中定位并点击目标层数（支持八岐大蛇上下滑动查找与选中态校验）。"""
         target = self.config.resolved_stage
         current = screen
 
@@ -675,6 +693,7 @@ class SoulZoneRunner:
             return None
 
         pt = _find_in_frame(current)
+        scrolled = False
         if pt is None and hasattr(self.bot.controller, "swipe"):
             # 八岐大蛇有 12 层：先向下滑到底部（悲鸣/神罚），找不到再向上滑到顶部（壹层~陆层）
             scrolls = max(0, self.config.max_stage_scrolls)
@@ -688,7 +707,8 @@ class SoulZoneRunner:
                         self.bot.controller.swipe(
                             Point(200, 260), Point(200, 700), duration=0.35
                         )
-                    self._human_pause(self.config.action_delay_range)
+                    scrolled = True
+                    self._sleep(0.28)
                     _, current = self.bot.detect_current_scene()
                     pt = _find_in_frame(current)
                     if pt is not None:
@@ -704,16 +724,48 @@ class SoulZoneRunner:
             )
             return False, current
 
-        logger.info(
-            "选择御魂层数「%s·%s」(%d, %d)",
-            self.config.dungeon.label,
-            target,
-            pt.x,
-            pt.y,
-        )
-        self.bot.controller.click(pt, Size(34, 90))
-        self._human_pause(self.config.action_delay_range)
-        _, current = self.bot.detect_current_scene()
+        # 滑动后等待列表惯性彻底静止，防止点击到滚动途中的偏移坐标
+        if scrolled:
+            for _ in range(2):
+                self._sleep(0.14)
+                _, re_frame = self.bot.detect_current_scene()
+                re_pt = _find_in_frame(re_frame)
+                if re_pt is None:
+                    continue
+                dy = abs(re_pt.y - pt.y)
+                current, pt = re_frame, re_pt
+                if dy <= 6:
+                    break
+
+        if self._is_stage_highlighted(current, pt) is True:
+            return True, current
+
+        click_attempts = max(1, min(3, self.config.action_retries))
+        for attempt in range(click_attempts):
+            logger.info(
+                "选择御魂层数「%s·%s」(%d, %d)",
+                self.config.dungeon.label,
+                target,
+                pt.x,
+                pt.y,
+            )
+            self.bot.controller.click(pt, Size(34, 90))
+            self._human_pause(self.config.action_delay_range)
+            _, current = self.bot.detect_current_scene()
+            refreshed_pt = _find_in_frame(current)
+            if refreshed_pt is not None:
+                pt = refreshed_pt
+            highlighted = self._is_stage_highlighted(current, pt)
+            if highlighted is not False:
+                return True, current
+            if attempt + 1 < click_attempts:
+                logger.warning(
+                    "点击「%s·%s」后未检测到红底选中高亮，重试 (%d/%d)",
+                    self.config.dungeon.label,
+                    target,
+                    attempt + 1,
+                    click_attempts,
+                )
         return True, current
 
     def _ensure_team_locked(self, screen: np.ndarray) -> np.ndarray:
@@ -1111,6 +1163,13 @@ class SoulZoneRunner:
             raise_if_preset_not_found(preset_res, self.config.preset_team)
             self._preset_team_applied = True
             _, screen = self.bot.detect_current_scene()
+            # 切预设收起弹窗后复核目标层数高亮态，防止意外偏层
+            ok, screen = self._select_stage(screen)
+            if not ok:
+                stats.stop_reason = SoulZoneStopReason.STAGE_NOT_FOUND
+                stats.stopped_scene = Scene.SOUL_ZONE_DETAIL
+                stats.detail = f"stage_not_found:{stats.stage}"
+                return stats
         screen = self._ensure_team_locked(screen)
 
         while True:

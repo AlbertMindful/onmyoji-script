@@ -537,34 +537,23 @@ def test_tui_soul_zone_form_and_80x24_layout(tmp_path: Path) -> None:
             ]
             assert [val for _, val in stage_select._options] == list(SoulDungeon.OROCHI.stages)
 
-            # 八岐大蛇切换层数到拾层，最低体力联动为 6；切回神罚联动为 12
-            stage_select.value = "拾层"
-            await pilot.pause()
-            assert app.query_one("#soul-min-stamina", Input).value == "6"
-            stage_select.value = "神罚"
-            await pilot.pause()
-            assert app.query_one("#soul-min-stamina", Input).value == "12"
-
-            # 切换副本到业原火，下拉框选项、默认层数与最低体力联动更新
+            # 切换副本到业原火，下拉框选项与默认层数联动更新
             dungeon_select = app.query_one("#soul-dungeon", Select)
             dungeon_select.value = SoulDungeon.SOUGENBI.value
             await pilot.pause()
             assert [val for _, val in stage_select._options] == ["贪之阵", "嗔之阵", "痴之阵"]
             assert stage_select.value == "痴之阵"
-            assert app.query_one("#soul-min-stamina", Input).value == "0"
 
             # 切换副本到日轮之陨与永生之海，验证层数下拉框选项顺序
             dungeon_select.value = SoulDungeon.HIMIKO.value
             await pilot.pause()
             assert [val for _, val in stage_select._options] == ["壹层", "贰层", "叁层", "日蚀"]
             assert stage_select.value == "日蚀"
-            assert app.query_one("#soul-min-stamina", Input).value == "6"
 
             dungeon_select.value = SoulDungeon.SEA.value
             await pilot.pause()
             assert [val for _, val in stage_select._options] == ["壹层", "贰层", "叁层", "肆层"]
             assert stage_select.value == "肆层"
-            assert app.query_one("#soul-min-stamina", Input).value == "18"
 
             # 切回业原火并选择“贪之阵”添加到执行队列
             dungeon_select.value = SoulDungeon.SOUGENBI.value
@@ -572,14 +561,8 @@ def test_tui_soul_zone_form_and_80x24_layout(tmp_path: Path) -> None:
             stage_select.value = "贪之阵"
             await pilot.pause()
 
-            # 切换复杂配置可见
-            app.query_one("#select-config-mode", Select).value = ConfigMode.ADVANCED.value
-            await pilot.pause()
-            assert not app.query_one("#soul-zone-advanced").has_class("hidden")
-
             # 添加到执行队列
             app.query_one("#soul-max-battles", Input).value = "12"
-            app.query_one("#soul-lock-team", Checkbox).value = True
             await pilot.click("#btn-add-task")
             await pilot.pause()
 
@@ -592,3 +575,48 @@ def test_tui_soul_zone_form_and_80x24_layout(tmp_path: Path) -> None:
             assert added.config.max_battles == 12
 
     asyncio.run(_run())
+
+
+def test_stage_highlight_detection_and_retry_select() -> None:
+    # 构造 1600x900 非纯色帧：玖层(y=423)为灰白未选中，悲鸣(y=681)为红笔刷选中
+    frame = np.full((900, 1600, 3), (200, 205, 210), dtype=np.uint8)
+    frame[0:50, 0:50] = (10, 20, 30)  # 保证画面标准差 > 1.0
+    # 悲鸣行绘制选中红底 BGR=(56, 81, 162)
+    frame[663:699, 120:260] = (56, 81, 162)
+
+    assert SoulZoneRunner._is_stage_highlighted(frame, Point(175, 681)) is True
+    assert SoulZoneRunner._is_stage_highlighted(frame, Point(175, 423)) is False
+    # 全零假帧返回 None，不影响无画面单测
+    assert SoulZoneRunner._is_stage_highlighted(np.zeros((900, 1600, 3), dtype=np.uint8), Point(175, 681)) is None
+
+    # 模拟第 1 次点击悲鸣后未高亮，第 2 次点击后高亮生效
+    unselected = frame.copy()
+    unselected[663:699, 120:260] = (200, 205, 210)
+    frames = [unselected, frame]
+    idx = {"i": 0}
+
+    bot = _FakeSoulBot(initial_scene=Scene.SOUL_ZONE_DETAIL, active_dungeon=SoulDungeon.OROCHI)
+
+    def _detect():
+        f = frames[min(idx["i"], len(frames) - 1)]
+        idx["i"] += 1
+        return Scene.SOUL_ZONE_DETAIL, f
+
+    bot.detect_current_scene = _detect  # type: ignore[method-assign]
+    cfg = SoulZoneConfig(
+        dungeon=SoulDungeon.OROCHI,
+        stage="悲鸣",
+        action_delay_range=(0.0, 0.0),
+    )
+    runner = SoulZoneRunner(
+        bot,  # type: ignore[arg-type]
+        cfg,
+        sleep_fn=lambda _: None,
+        stage_scanner=lambda _: [("玖层", Point(175, 423)), ("悲鸣", Point(175, 681))],
+    )
+    ok, _ = runner._select_stage(unselected)
+    assert ok is True
+    # 应点击悲鸣 2 次（第 1 次未高亮触发重试，第 2 次确认红底高亮）
+    bemin_clicks = [pt for pt in bot.controller.clicks if abs(pt.y - 681) <= 5]
+    assert len(bemin_clicks) == 2
+

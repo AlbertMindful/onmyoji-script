@@ -66,7 +66,7 @@ BATTLE_PRESET_LAYOUTS: dict[Scene, BattlePresetLayout] = {
         group_swipe_end=Point(580, 260),
         team_swipe_start=Point(910, 530),
         team_swipe_end=Point(910, 250),
-        dismiss_point=Point(300, 450),
+        dismiss_point=Point(420, 450),
         has_deploy_button=True,
         equip_icon_x=1109,
     ),
@@ -227,11 +227,15 @@ def inspect_battle_preset_deploy(
 ) -> Optional[Point]:
     """检测「队伍预设」弹窗底部的「出战」按钮，存在时返回按钮中心坐标。"""
     layout = BATTLE_PRESET_LAYOUTS.get(scene, _DEFAULT_LAYOUT)
+    if not layout.has_deploy_button:
+        return None
     results = _ocr_roi(screen, layout.deploy_roi)
     if not results:
         return None
     for item in results:
-        if "出战" in item.text or "出戰" in item.text:
+        # 严格匹配独立「出战」按钮，避免误匹配底部提示语「预设队伍中式神数量必须满5人才能出战」
+        norm = _normalize_label(item.text)
+        if norm in ("出战", "出戰"):
             return _ocr_box_center(item.box, layout.deploy_roi[0])
     return None
 
@@ -633,8 +637,8 @@ def apply_battle_preset(
         _, team_pt, matched_team = team_hit
         result.matched_team = matched_team
 
-        # 探索副本等无底部「出战」栏的场景：直接在卡片右侧点击「一键装备御魂」图标切换御魂
-        if not layout.has_deploy_button and layout.equip_icon_x is not None:
+        def _equip_via_card_icon() -> BattlePresetResult:
+            assert layout.equip_icon_x is not None
             cur_team_pt = team_pt
             for attempt in range(retries):
                 if attempt > 0:
@@ -740,11 +744,25 @@ def apply_battle_preset(
             logger.info("已完成预设「%s」御魂切换点击（未检测到确认弹窗）", matched_team)
             return result
 
+        # 探索副本等无底部「出战」栏的场景：直接在卡片右侧点击「一键装备御魂」图标切换御魂
+        if not layout.has_deploy_button and layout.equip_icon_x is not None:
+            return _equip_via_card_icon()
+
         logger.info("选中预设阵容「%s」@ (%d, %d)", matched_team, team_pt.x, team_pt.y)
         bot.controller.click(team_pt, Size(44, 240))
         sleep_fn(0.28)
         after_select = bot.capturer.capture()
         detected_deploy = inspect_battle_preset_deploy(after_select, scene)
+
+        # 御魂详情等场景下，若预设队伍不满 5 人，底部不显示「出战」按钮而显示提示语；
+        # 此时以选中该阵容后的实际画面为准，改点卡片右侧「一键切换御魂」图标并收起弹窗。
+        if detected_deploy is None and layout.equip_icon_x is not None:
+            logger.info(
+                "在 %s 预设「%s」无底部「出战」按钮，改用卡片右侧一键切换御魂",
+                scene.name,
+                matched_team,
+            )
+            return _equip_via_card_icon()
 
         # 3. 点击「出战」，并处理可能出现的御魂不一致确认弹窗
         for attempt in range(retries):

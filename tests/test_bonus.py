@@ -486,3 +486,121 @@ def test_preset_not_found_raises_runtime_error() -> None:
             ),
             "不存在分组/魂土",
         )
+
+
+# ---------------------------------------------------------------------------
+# 9. BonusManager proximity principle (就近原则) & safe dismiss per scene
+# ---------------------------------------------------------------------------
+def test_bonus_manager_proximity_in_local_scenes_and_fallback() -> None:
+    calls: list[tuple[Scene, tuple[BonusType, ...], tuple[BonusType, ...]]] = []
+
+    def fake_apply(bot, scene, *, turn_on=(), turn_off=(), action_retries=3):
+        on_t = normalize_bonuses(turn_on)
+        off_t = normalize_bonuses(turn_off)
+        calls.append((scene, on_t, off_t))
+        return BonusApplyResult(
+            success=True,
+            scene=scene,
+            turned_on=on_t,
+            turned_off=off_t,
+            observed_on=on_t,
+            observed_all=tuple(set(on_t) | set(off_t)),
+        )
+
+    bot = MagicMock()
+    bot.navigate_to.return_value = True
+    mgr = BonusManager(apply_fn=fake_apply)
+
+    # 1) 在御魂详情页直接开御魂加成 -> 就地切换，不回庭院
+    bot.detect_current_scene.return_value = (Scene.SOUL_ZONE_DETAIL, None)
+    r1 = mgr.sync_for_task(bot, [BonusType.SOUL], task_kind="soul_zone")
+    assert r1.success
+    assert calls[-1] == (Scene.SOUL_ZONE_DETAIL, (BonusType.SOUL,), ())
+    bot.navigate_to.assert_not_called()
+
+    # 2) 在探索大地图切换为金币100%+经验100%（需关闭御魂）-> 探索大地图可见全部5种，就地切换
+    bot.detect_current_scene.return_value = (Scene.EXPLORATION_MAP, None)
+    r2 = mgr.sync_for_task(bot, [BonusType.COIN_100, BonusType.EXP_100], task_kind="exploration")
+    assert r2.success
+    assert calls[-1] == (
+        Scene.EXPLORATION_MAP,
+        (BonusType.COIN_100, BonusType.EXP_100),
+        (BonusType.SOUL,),
+    )
+    bot.navigate_to.assert_not_called()
+
+    # 3) 在探索副本内仅关闭经验100% -> 探索副本可见经验100%，就地关闭
+    bot.detect_current_scene.return_value = (Scene.EXPLORATION_STAGE, None)
+    r3 = mgr.sync_for_task(bot, [BonusType.COIN_100], task_kind="exploration")
+    assert r3.success
+    assert calls[-1] == (Scene.EXPLORATION_STAGE, (), (BonusType.EXP_100,))
+    bot.navigate_to.assert_not_called()
+
+    # 4) 在探索副本内想开启御魂加成（探索副本不可见御魂）-> 导航回庭院切换
+    r4 = mgr.sync_for_task(bot, [BonusType.SOUL, BonusType.COIN_100], task_kind="soul_zone")
+    assert r4.success
+    assert calls[-1] == (Scene.COURTYARD, (BonusType.SOUL,), ())
+    bot.navigate_to.assert_called_once_with(Scene.COURTYARD)
+
+    # 5) 在结界突破主界面想关闭御魂 -> 无加成入口，导航回庭院
+    bot.navigate_to.reset_mock()
+    bot.detect_current_scene.return_value = (Scene.REALM_RAID, None)
+    r5 = mgr.sync_for_task(bot, [BonusType.COIN_100], task_kind="realm_raid")
+    assert r5.success
+    assert calls[-1] == (Scene.COURTYARD, (), (BonusType.SOUL,))
+    bot.navigate_to.assert_called_once_with(Scene.COURTYARD)
+
+
+def test_bonus_manager_runtime_missing_falls_back_to_courtyard() -> None:
+    calls: list[tuple[Scene, tuple[BonusType, ...], tuple[BonusType, ...]]] = []
+
+    def fake_apply(bot, scene, *, turn_on=(), turn_off=(), action_retries=3):
+        on_t = normalize_bonuses(turn_on)
+        off_t = normalize_bonuses(turn_off)
+        calls.append((scene, on_t, off_t))
+        if scene is Scene.SOUL_ZONE_DETAIL:
+            # 模拟实机弹窗临时未识别到御魂行
+            return BonusApplyResult(
+                success=False,
+                scene=scene,
+                missing=(BonusType.SOUL,),
+            )
+        return BonusApplyResult(
+            success=True,
+            scene=scene,
+            turned_on=on_t,
+            turned_off=off_t,
+            observed_on=on_t,
+            observed_all=tuple(set(on_t) | set(off_t)),
+        )
+
+    bot = MagicMock()
+    bot.detect_current_scene.return_value = (Scene.SOUL_ZONE_DETAIL, None)
+    bot.navigate_to.return_value = True
+    mgr = BonusManager(apply_fn=fake_apply)
+
+    res = mgr.sync_for_task(bot, [BonusType.SOUL], task_kind="soul_zone")
+    assert res.success is True
+    assert calls == [
+        (Scene.SOUL_ZONE_DETAIL, (BonusType.SOUL,), ()),
+        (Scene.COURTYARD, (BonusType.SOUL,), ()),
+    ]
+    bot.navigate_to.assert_called_once_with(Scene.COURTYARD)
+    assert mgr.active_bonuses == (BonusType.SOUL,)
+
+
+def test_bonus_dismiss_uses_scene_safe_point(monkeypatch) -> None:
+    from onmyoji.tasks import bonus as bonus_mod
+    from onmyoji.tasks.bonus import BONUS_DISMISS_POINTS, _dismiss_bonus_popup
+
+    bot = MagicMock()
+    bot.capturer.capture.return_value = np.zeros((900, 1600, 3), dtype=np.uint8)
+    states = [True, False]
+    monkeypatch.setattr(bonus_mod, "is_bonus_popup_open", lambda _img: states.pop(0) if states else False)
+
+    _dismiss_bonus_popup(bot, scene=Scene.SOUL_ZONE_DETAIL, sleep_fn=lambda _: None)
+    bot.controller.click.assert_called_once()
+    clicked_pt = bot.controller.click.call_args.args[0]
+    assert clicked_pt == BONUS_DISMISS_POINTS[Scene.SOUL_ZONE_DETAIL]
+    assert clicked_pt.x >= 1200  # 远离左侧玖层
+
