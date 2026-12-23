@@ -7,10 +7,12 @@ import enum
 import logging
 import threading
 import time
+import traceback
 from typing import Any, Callable, Literal, Optional, Union
 import uuid
 
 from onmyoji.bot import Bot
+from onmyoji.debug_recorder import ABNORMAL_STOP_REASONS, DebugFlightRecorder
 from onmyoji.device import shutdown_emulator
 from onmyoji.dsl import (
     ScriptInterpreter,
@@ -580,10 +582,39 @@ class TUILogHandler(logging.Handler):
             self.handleError(record)
 
 
+class _LiveControllerProxy:
+    """透明代理 Controller，静默记录点击与滑动坐标到调试黑匣子。"""
+
+    def __init__(self, controller: Any, recorder: DebugFlightRecorder) -> None:
+        self._controller = controller
+        self._recorder = recorder
+
+    def click(self, point: Any, size: Any = None, *args: Any, **kwargs: Any) -> Any:
+        res = (
+            self._controller.click(point, size, *args, **kwargs)
+            if size is not None
+            else self._controller.click(point, *args, **kwargs)
+        )
+        pt = res if hasattr(res, "x") and hasattr(res, "y") else point
+        x = getattr(pt, "x", None)
+        y = getattr(pt, "y", None)
+        self._recorder.record_event("click", f"({x}, {y})", x=x, y=y)
+        return res
+
+    def swipe(self, *args: Any, **kwargs: Any) -> Any:
+        self._recorder.record_event("swipe", str(args[:2]))
+        return self._controller.swipe(*args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._controller, name)
+
+
 class _LiveBotProxy:
     """透明代理 Bot，实时捕获场景识别与导航事件并触发状态同步。"""
 
-    _PROXY_ATTRS = frozenset({"_bot", "_on_scene", "_on_navigate"})
+    _PROXY_ATTRS = frozenset(
+        {"_bot", "_on_scene", "_on_navigate", "_recorder", "_on_nav_error"}
+    )
 
     def __init__(
         self,
@@ -591,10 +622,14 @@ class _LiveBotProxy:
         *,
         on_scene: Callable[[Scene, Any], None],
         on_navigate: Callable[[Scene], None],
+        recorder: Optional[DebugFlightRecorder] = None,
+        on_nav_error: Optional[Callable[[Scene, Exception], None]] = None,
     ) -> None:
         object.__setattr__(self, "_bot", bot)
         object.__setattr__(self, "_on_scene", on_scene)
         object.__setattr__(self, "_on_navigate", on_navigate)
+        object.__setattr__(self, "_recorder", recorder)
+        object.__setattr__(self, "_on_nav_error", on_nav_error)
 
     def detect_current_scene(self) -> tuple[Scene, Any]:
         scene, screen = self._bot.detect_current_scene()
@@ -603,12 +638,20 @@ class _LiveBotProxy:
 
     def navigate_to(self, target: Scene) -> Any:
         self._on_navigate(target)
-        res = self._bot.navigate_to(target)
+        try:
+            res = self._bot.navigate_to(target)
+        except Exception as exc:
+            if self._on_nav_error is not None:
+                self._on_nav_error(target, exc)
+            raise
         self._on_scene(target, None)
         return res
 
     def __getattr__(self, name: str) -> Any:
-        return getattr(self._bot, name)
+        attr = getattr(self._bot, name)
+        if name == "controller" and self._recorder is not None and attr is not None:
+            return _LiveControllerProxy(attr, self._recorder)
+        return attr
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name in self._PROXY_ATTRS:
@@ -696,6 +739,7 @@ class QueueExecutor:
         human_guard: Optional[HumanBehaviorGuard] = None,
         mail_claimer: Optional[MailClaimer] = None,
         shutdown_emulator_fn: Optional[Callable[[Any], bool]] = None,
+        debug_recorder: Optional[DebugFlightRecorder] = None,
     ) -> None:
         self._bot_factory = bot_factory
         self.controller = controller
@@ -711,6 +755,7 @@ class QueueExecutor:
         self._shutdown_emulator_fn = (
             shutdown_emulator_fn if shutdown_emulator_fn is not None else shutdown_emulator
         )
+        self._debug_recorder = debug_recorder
 
     def _emit_snapshot(self, snapshot: RuntimeSnapshot) -> None:
         if self._on_snapshot is not None:
@@ -755,6 +800,43 @@ class QueueExecutor:
         in_mail_claim = False
         emulator_shut_down = False
         raw_bot_ref: list[Any] = []
+        current_task_ref: list[Optional[QueuedTask]] = [None]
+        recorder = self._debug_recorder
+
+        def _debug_snapshot_dict() -> dict[str, Any]:
+            return {
+                "run_state": snapshot.run_state.value,
+                "current_index": snapshot.current_index,
+                "total_tasks": snapshot.total_tasks,
+                "current_task_name": snapshot.current_task_name,
+                "current_scene": snapshot.current_scene,
+                "progress_text": snapshot.progress_text,
+                "last_stop_reason": snapshot.last_stop_reason,
+                "total_battles": snapshot.total_battles,
+                "total_wins": snapshot.total_wins,
+                "total_losses": snapshot.total_losses,
+                "current_stamina": snapshot.current_stamina,
+                "stamina_consumed": snapshot.stamina_consumed,
+                "realm_tickets": snapshot.realm_tickets,
+            }
+
+        def _debug_task_dict() -> dict[str, Any]:
+            t = current_task_ref[0]
+            if t is None:
+                return {}
+            info: dict[str, Any] = {
+                "task_type": t.task_type.value,
+                "summary": t.config_summary(),
+                "status": t.status.value,
+            }
+            if isinstance(t.config, CustomScriptConfig):
+                info["script_name"] = t.config.name
+                info["script_code"] = t.config.code
+            return info
+
+        if recorder is not None:
+            recorder.reset()
+            recorder.attach_logger()
 
         def _sync_live_stats() -> None:
             stats = getattr(active_runner, "stats", None)
@@ -790,6 +872,10 @@ class QueueExecutor:
             )
             if est_sps is not None:
                 snapshot.estimated_sec_per_stamina = est_sps
+            if recorder is not None:
+                recorder.record_progress(
+                    snapshot.total_battles, snapshot.stamina_consumed
+                )
 
         def _on_live_scene(scene: Scene, screen: Any = None) -> None:
             nonlocal last_scene, last_screen
@@ -798,11 +884,31 @@ class QueueExecutor:
             snapshot.current_scene = format_scene_name(scene)
             _sync_live_stats()
             self._emit_snapshot(snapshot)
+            if recorder is not None:
+                recorder.record_frame(scene.name, screen)
+                recorder.check_stuck(
+                    snapshot=_debug_snapshot_dict(),
+                    task_info=_debug_task_dict(),
+                )
 
         def _on_live_navigate(target: Scene) -> None:
             snapshot.progress_text = f"导航至 {format_scene_name(target)}..."
             _sync_live_stats()
             self._emit_snapshot(snapshot)
+            if recorder is not None:
+                recorder.record_event("navigate", f"-> {target.name}")
+
+        def _on_live_nav_error(target: Scene, exc: Exception) -> None:
+            if recorder is not None:
+                recorder.record_event(
+                    "nav_error", f"-> {target.name}: {type(exc).__name__}: {exc}"
+                )
+                recorder.dump_incident(
+                    "nav_error",
+                    detail=f"导航至 {target.name} 失败: {type(exc).__name__}: {exc}",
+                    snapshot=_debug_snapshot_dict(),
+                    task_info=_debug_task_dict(),
+                )
 
         def _set_rest_status(msg: str) -> None:
             snapshot.progress_text = msg
@@ -816,11 +922,17 @@ class QueueExecutor:
             self.controller.sleep(scaled)
             if last_scene in self._SAFE_BREAK_SCENES:
                 prev_progress = snapshot.progress_text
-                rested = self._human_guard.maybe_take_break(
-                    self.controller.sleep,
-                    on_status=_set_rest_status,
-                    is_safe_point=True,
-                )
+                if recorder is not None:
+                    recorder.set_paused_tracking(True)
+                try:
+                    rested = self._human_guard.maybe_take_break(
+                        self.controller.sleep,
+                        on_status=_set_rest_status,
+                        is_safe_point=True,
+                    )
+                finally:
+                    if recorder is not None:
+                        recorder.set_paused_tracking(False)
                 if rested > 0:
                     snapshot.progress_text = prev_progress
                     self._emit_snapshot(snapshot)
@@ -851,6 +963,12 @@ class QueueExecutor:
             reconnect_prev_progress: list[str] = [""]
 
             def _on_reconnecting(is_waiting: bool, waited: float) -> None:
+                if recorder is not None:
+                    recorder.set_paused_tracking(is_waiting)
+                    recorder.record_event(
+                        "reconnect",
+                        "waiting" if is_waiting else f"recovered ({waited:.1f}s)",
+                    )
                 if is_waiting:
                     reconnect_prev_progress[0] = snapshot.progress_text
                     snapshot.progress_text = "网络波动，等待「正在连接......」恢复..."
@@ -870,6 +988,8 @@ class QueueExecutor:
                 raw_bot,
                 on_scene=_on_live_scene,
                 on_navigate=_on_live_navigate,
+                recorder=recorder,
+                on_nav_error=_on_live_nav_error,
             )
             logger.info("已连接设备，开始按顺序执行 %d 个任务", len(tasks))
 
@@ -879,9 +999,15 @@ class QueueExecutor:
                     self._human_guard.task_transition_pause(
                         self.controller.sleep, on_status=_set_rest_status
                     )
+                current_task_ref[0] = task
                 task.status = TaskStatus.RUNNING
                 task.result_summary = ""
                 self._emit_task(idx, task)
+                if recorder is not None:
+                    recorder.record_event(
+                        "task_start",
+                        f"[{idx + 1}/{len(tasks)}] {task.task_type.label}: {task.config_summary()}",
+                    )
 
                 snapshot.current_index = idx
                 snapshot.current_task_name = (
@@ -989,6 +1115,13 @@ class QueueExecutor:
                     )
                     snapshot.last_stop_reason = format_stop_reason(raw_reason)
                     self._emit_snapshot(snapshot)
+                    if recorder is not None and raw_reason in ABNORMAL_STOP_REASONS:
+                        recorder.dump_incident(
+                            f"abnormal_{raw_reason}",
+                            detail=f"探索异常停止: {raw_reason}",
+                            snapshot=_debug_snapshot_dict(),
+                            task_info=_debug_task_dict(),
+                        )
                     return estats
 
                 def _script_run_realm(
@@ -1052,6 +1185,13 @@ class QueueExecutor:
                     )
                     snapshot.last_stop_reason = format_stop_reason(raw_reason)
                     self._emit_snapshot(snapshot)
+                    if recorder is not None and raw_reason in ABNORMAL_STOP_REASONS:
+                        recorder.dump_incident(
+                            f"abnormal_{raw_reason}",
+                            detail=f"结界突破异常停止: {raw_reason}",
+                            snapshot=_debug_snapshot_dict(),
+                            task_info=_debug_task_dict(),
+                        )
                     return rstats_local
 
                 def _script_run_equip_souls(
@@ -1091,6 +1231,13 @@ class QueueExecutor:
                     )
                     snapshot.last_stop_reason = format_stop_reason(raw_reason)
                     self._emit_snapshot(snapshot)
+                    if recorder is not None and raw_reason in ABNORMAL_STOP_REASONS:
+                        recorder.dump_incident(
+                            f"abnormal_{raw_reason}",
+                            detail=f"装备御魂异常停止: {raw_reason}",
+                            snapshot=_debug_snapshot_dict(),
+                            task_info=_debug_task_dict(),
+                        )
                     return estats_local
 
                 def _script_run_soul_zone(
@@ -1154,6 +1301,13 @@ class QueueExecutor:
                     )
                     snapshot.last_stop_reason = format_stop_reason(raw_reason)
                     self._emit_snapshot(snapshot)
+                    if recorder is not None and raw_reason in ABNORMAL_STOP_REASONS:
+                        recorder.dump_incident(
+                            f"abnormal_{raw_reason}",
+                            detail=f"御魂副本异常停止: {raw_reason}",
+                            snapshot=_debug_snapshot_dict(),
+                            task_info=_debug_task_dict(),
+                        )
                     return sstats_local
 
                 def _script_return_courtyard() -> None:
@@ -1271,6 +1425,13 @@ class QueueExecutor:
         except ExecutionStopped:
             logger.info("收到停止信号，任务队列已安全停止")
             _sync_live_stats()
+            if recorder is not None and recorder.should_dump_manual_stop():
+                recorder.dump_incident(
+                    "manual_stop",
+                    detail="用户手动停止（静默保留现场供排查）",
+                    snapshot=_debug_snapshot_dict(),
+                    task_info=_debug_task_dict(),
+                )
             for idx, task in enumerate(tasks):
                 if task.status in (TaskStatus.RUNNING, TaskStatus.PAUSED):
                     task.status = TaskStatus.STOPPED
@@ -1285,6 +1446,15 @@ class QueueExecutor:
         except Exception as exc:
             logger.exception("任务队列执行异常: %s", exc)
             _sync_live_stats()
+            if recorder is not None:
+                recorder.dump_incident(
+                    "exception",
+                    detail=f"{type(exc).__name__}: {exc}",
+                    tb=traceback.format_exc(),
+                    snapshot=_debug_snapshot_dict(),
+                    task_info=_debug_task_dict(),
+                    force=True,
+                )
             for idx, task in enumerate(tasks):
                 if task.status in (TaskStatus.RUNNING, TaskStatus.PAUSED):
                     task.status = TaskStatus.FAILED
@@ -1298,6 +1468,10 @@ class QueueExecutor:
             )
             self._emit_snapshot(snapshot)
             return snapshot
+
+        finally:
+            if recorder is not None:
+                recorder.detach_logger()
 
 
 def build_default_exploration_config(

@@ -50,6 +50,7 @@ from textual.widgets.text_area import Selection
 from onmyoji.bot import Bot
 from onmyoji.capturer import ADBCapturer
 from onmyoji.controller import ADBController
+from onmyoji.debug_recorder import DebugFlightRecorder
 from onmyoji.dsl import (
     CompletionItem,
     DEFAULT_SCRIPTS_FILE,
@@ -3819,6 +3820,10 @@ class OnmyojiTUI(App[None]):
             kwargs["soul_zone_runner_factory"] = self._soul_zone_factory
         if self._equip_souls_factory is not None:
             kwargs["equip_souls_runner_factory"] = self._equip_souls_factory
+        if self._log_file is not None:
+            kwargs["debug_recorder"] = DebugFlightRecorder(
+                base_dir=Path(self._log_file).parent / "incidents"
+            )
 
         executor = QueueExecutor(
             self._bot_factory,
