@@ -218,9 +218,12 @@ def test_realm_raid_retries_same_target_twice_then_refreshes() -> None:
     assert stats.battles_lost == 2
     assert stats.battles_won == 0
     assert stats.refreshes == 1
-    # 两次都应点在同一个玩家 (0,0) 上，且第2次失败后触发了刷新按钮
-    target_clicks = [pt for pt, _ in bot.controller.clicks if pt in (Point(387, 256), Point(387, 422))]
-    assert target_clicks == [Point(387, 256), Point(387, 256)]
+    # 两次都应点在同一个玩家 (0,0) 右侧安全区（避开左侧头像），且第2次失败后触发了刷新按钮
+    from onmyoji.tasks.realm_raid import _CARD_CLICK_OFFSET_X
+    c0 = Point(387 + _CARD_CLICK_OFFSET_X, 256)
+    c1 = Point(387 + _CARD_CLICK_OFFSET_X, 422)
+    target_clicks = [pt for pt, _ in bot.controller.clicks if pt in (c0, c1)]
+    assert target_clicks == [c0, c0]
     assert (SceneElement.BTN_REALM_REFRESH, None) in bot.clicked_elements
 
 
@@ -659,8 +662,12 @@ def test_realm_raid_skips_failed_target_on_cooldown_then_refreshes_when_ready() 
     assert stats.battles_won == 2
     assert stats.refreshes == 1
     assert stats.stop_reason == RealmRaidStopReason.MAX_BATTLES_REACHED
-    target_clicks = [pt for pt, _ in bot.controller.clicks if pt in (p0, p1, p_new)]
-    assert target_clicks == [p0, p1, p_new]
+    from onmyoji.tasks.realm_raid import _CARD_CLICK_OFFSET_X
+    c0 = Point(p0.x + _CARD_CLICK_OFFSET_X, p0.y)
+    c1 = Point(p1.x + _CARD_CLICK_OFFSET_X, p1.y)
+    c_new = Point(p_new.x + _CARD_CLICK_OFFSET_X, p_new.y)
+    target_clicks = [pt for pt, _ in bot.controller.clicks if pt in (c0, c1, c_new)]
+    assert target_clicks == [c0, c1, c_new]
 
 
 def test_realm_raid_skips_failed_target_beats_rest_then_stops_if_still_on_cooldown() -> None:
@@ -718,7 +725,76 @@ def test_realm_raid_skips_failed_target_beats_rest_then_stops_if_still_on_cooldo
     assert stats.battles_won == 1
     assert stats.refreshes == 0
     assert stats.stop_reason == RealmRaidStopReason.REFRESH_ON_COOLDOWN
-    target_clicks = [pt for pt, _ in bot.controller.clicks if pt in (p0, p1)]
-    assert target_clicks == [p0, p1]
+    from onmyoji.tasks.realm_raid import _CARD_CLICK_OFFSET_X
+    c0 = Point(p0.x + _CARD_CLICK_OFFSET_X, p0.y)
+    c1 = Point(p1.x + _CARD_CLICK_OFFSET_X, p1.y)
+    target_clicks = [pt for pt, _ in bot.controller.clicks if pt in (c0, c1)]
+    assert target_clicks == [c0, c1]
 
 
+
+
+def test_realm_raid_dismisses_player_profile_popup_on_unknown_scene(monkeypatch) -> None:
+    """误点头像弹出玩家个人主页时，应识别并点击弹窗外侧空白处关闭恢复至结界突破。"""
+    import onmyoji.tasks.realm_raid as rr
+
+    bot = FakeRealmBot()
+    bot.scene_queue = [
+        Scene.UNKNOWN,     # 初始处于个人主页弹窗
+        Scene.REALM_RAID,  # 点击空白处后恢复到结界突破
+    ]
+    profile_calls = {"n": 0}
+
+    def fake_detect_profile(_screen) -> bool:
+        profile_calls["n"] += 1
+        return profile_calls["n"] == 1
+
+    monkeypatch.setattr(rr, "detect_player_profile_popup", fake_detect_profile)
+
+    runner = RealmRaidRunner(
+        bot,  # type: ignore[arg-type]
+        _fast_realm_config(),
+        sleep_fn=lambda _: None,
+    )
+    scene, _ = runner._wait_for_realm_scene(timeout=2.0)
+    assert scene == Scene.REALM_RAID
+    dismiss_points = {pt for pt, _ in rr._PROFILE_DISMISS_ZONES}
+    assert any(pt in dismiss_points for pt, _ in bot.controller.clicks)
+
+
+def test_bot_recover_from_unknown_scene_clicks_exit_button_and_blank_fallback() -> None:
+    """Bot.recover_from_unknown_scene 应优先点退出按钮，未匹配时点空白处关闭浮窗。"""
+    from unittest.mock import MagicMock
+    from onmyoji.bot import Bot
+
+    bot = object.__new__(Bot)
+    bot.controller = MagicMock()
+
+    dummy_frame = np.zeros((900, 1600, 3), dtype=np.uint8)
+    bot.detect_current_scene = MagicMock(
+        side_effect=[
+            (Scene.UNKNOWN, dummy_frame),
+            (Scene.COURTYARD, dummy_frame),
+        ]
+    )
+    bot._find_unknown_exit_button = MagicMock(
+        return_value=(SceneElement.BTN_RETURN, Point(50, 50), Size(40, 40))
+    )
+    res = bot.recover_from_unknown_scene(max_steps=3, step_delay=0.0)
+    assert res == Scene.COURTYARD
+    bot.controller.click.assert_called_once_with(Point(50, 50), Size(40, 40))
+
+    bot.controller.reset_mock()
+    bot.detect_current_scene = MagicMock(
+        side_effect=[
+            (Scene.UNKNOWN, dummy_frame),
+            (Scene.REALM_RAID, dummy_frame),
+        ]
+    )
+    bot._find_unknown_exit_button = MagicMock(return_value=None)
+    res2 = bot.recover_from_unknown_scene(max_steps=3, step_delay=0.0)
+    assert res2 == Scene.REALM_RAID
+    bot.controller.click.assert_called_once_with(
+        Bot._UNKNOWN_BLANK_DISMISS_ZONES[0][0],
+        Bot._UNKNOWN_BLANK_DISMISS_ZONES[0][1],
+    )

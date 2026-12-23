@@ -15,6 +15,7 @@ from onmyoji.logger import get_logger
 from onmyoji.mapping import TEMPLATES
 from onmyoji.tasks.battle_preset import apply_battle_preset
 from onmyoji.tasks.bonus import BonusType
+from onmyoji.tasks.equip_souls import _ocr_roi
 from onmyoji.tasks.exploration import parse_realm_tickets
 from onmyoji.types.scene import Scene, SceneElement
 from onmyoji.types.template import Template
@@ -51,6 +52,25 @@ _REWARD_DISMISS_ZONES: tuple[tuple[Point, Size], ...] = (
     (Point(800, 862), Size(36, 260)),
     (Point(1220, 860), Size(36, 180)),
 )
+
+# 误点结界突破玩家头像后弹出的个人主页/名片弹窗（1600x900）
+_PROFILE_BUTTON_ROI: tuple[Point, Point] = (Point(200, 280), Point(380, 660))
+_PROFILE_BUTTON_KEYWORDS: tuple[str, ...] = (
+    "发送消息",
+    "加为好友",
+    "个人空间",
+    "邀请入会",
+    "友人帐",
+)
+# 个人主页弹窗外侧空白暗色背景安全关闭区
+_PROFILE_DISMISS_ZONES: tuple[tuple[Point, Size], ...] = (
+    (Point(95, 115), Size(50, 70)),
+    (Point(800, 862), Size(32, 220)),
+)
+
+# 结界卡片安全点击偏移：头像在卡片左侧约 125px，向右偏移 65px 落到右侧名称/勋章区
+_CARD_CLICK_OFFSET_X: int = 65
+_CARD_CLICK_AREA: Size = Size(76, 130)
 
 
 class RealmRaidStopReason(enum.Enum):
@@ -185,6 +205,25 @@ def detect_realm_reward_popup(
     return float(res.max()) >= threshold
 
 
+def detect_player_profile_popup(screen: np.ndarray) -> bool:
+    """检测是否误点结界玩家头像弹出了个人主页/名片弹窗。"""
+    if screen is None or getattr(screen, "ndim", 0) < 2:
+        return False
+    h, w = screen.shape[:2]
+    if h < 660 or w < 380:
+        return False
+    try:
+        items = _ocr_roi(screen, _PROFILE_BUTTON_ROI)
+    except Exception:
+        return False
+    hits = 0
+    for item in items:
+        txt = (item.text or "").strip()
+        if any(kw in txt for kw in _PROFILE_BUTTON_KEYWORDS):
+            hits += 1
+    return hits >= 2
+
+
 class RealmRaidRunner:
     """阴阳师个人结界突破拟人自动化模块（含弱网等待与重试容错）。"""
 
@@ -288,10 +327,28 @@ class RealmRaidRunner:
             _, current = self.bot.detect_current_scene()
         return dismissed, current
 
+    def _dismiss_player_profile_if_present(
+        self, screen: np.ndarray, *, max_taps: int = 3
+    ) -> tuple[bool, np.ndarray]:
+        """若误点玩家头像弹出了个人主页/名片弹窗，点击弹窗外侧空白处关闭。"""
+        dismissed = False
+        current = screen
+        for tap_idx in range(max_taps):
+            if not detect_player_profile_popup(current):
+                break
+            if tap_idx == 0:
+                logger.warning("检测到误点头像弹出的玩家个人主页弹窗，点击空白处关闭")
+            dismissed = True
+            center, area = self._rng.choice(_PROFILE_DISMISS_ZONES)
+            self.bot.controller.click(center, area)
+            self._human_pause(self.config.settle_delay_range)
+            _, current = self.bot.detect_current_scene()
+        return dismissed, current
+
     def _wait_for_realm_scene(
         self, timeout: Optional[float] = None
     ) -> tuple[Scene, np.ndarray]:
-        """在网络卡顿或过场（Scene.UNKNOWN）时持续等待，并自动关闭 3/6/9 胜奖励弹窗。"""
+        """在网络卡顿或过场（Scene.UNKNOWN）时持续等待，并自动关闭误触主页或 3/6/9 胜奖励弹窗。"""
         limit = self.config.scene_wait_timeout if timeout is None else timeout
         deadline = self._now() + max(0.0, limit)
         scene, screen = self.bot.detect_current_scene()
@@ -302,7 +359,9 @@ class RealmRaidRunner:
                 else:
                     self._tap_settlement_area()
             else:
-                self._sleep(self.config.poll_interval)
+                dismissed, screen = self._dismiss_player_profile_if_present(screen)
+                if not dismissed:
+                    self._sleep(self.config.poll_interval)
             scene, screen = self.bot.detect_current_scene()
         if scene == Scene.REALM_RAID:
             _, screen = self._dismiss_milestone_reward_if_present(screen)
@@ -509,8 +568,9 @@ class RealmRaidRunner:
         """点击目标卡片 -> 等待弹窗「进攻」-> 确认进入战斗，弱网时自动重试。"""
         logger.info("发起结界突破进攻：格子 %s", target.slot)
         attempts = max(1, self.config.action_retries)
+        click_point = Point(target.center.x + _CARD_CLICK_OFFSET_X, target.center.y)
         for attempt in range(attempts):
-            self.bot.controller.click(target.center, Size(90, 220))
+            self.bot.controller.click(click_point, _CARD_CLICK_AREA)
             self._human_pause(self.config.action_delay_range)
 
             try:
@@ -521,8 +581,13 @@ class RealmRaidRunner:
                 )
                 self._human_pause(self.config.action_delay_range)
             except (TimeoutError, TemplateNotExistedError):
-                # 若刚弹出延迟到达的 3/6/9 胜奖励弹窗，先关掉再重试进攻
-                self._dismiss_milestone_reward_if_present(self.bot.capturer.capture())
+                # 若误点头像弹出了个人主页或刚弹出 3/6/9 胜奖励弹窗，先关掉再重试进攻
+                curr_frame = self.bot.capturer.capture()
+                dismissed_profile, curr_frame = self._dismiss_player_profile_if_present(
+                    curr_frame
+                )
+                if not dismissed_profile:
+                    self._dismiss_milestone_reward_if_present(curr_frame)
                 if attempt + 1 < attempts:
                     logger.warning(
                         "等待结界进攻弹窗超时，重试 (%d/%d)",

@@ -340,6 +340,98 @@ class Bot:
             curr_scene, screen = self.detect_current_scene()
         return curr_scene
 
+    # 未知场景兜底退出顺序：(SceneElement, threshold, 可选限定角区 ROI)
+    # 1. 右上角 × 关闭弹窗（覆盖常规红底 ×、邮件 × 及寮办情报屋发光 ×）；
+    # 2. 确认/取消弹窗；
+    # 3. 左上角倒三角返回（阈值 0.72 兼顾常规与花合战等深色主题皮肤）
+    _UNKNOWN_EXIT_RULES: tuple[
+        tuple[SceneElement, float, Optional[tuple[Point, Point]]], ...
+    ] = (
+        (SceneElement.BTN_MAIL_CLOSE, 0.78, (Point(900, 0), Point(1600, 320))),
+        (SceneElement.BTN_WANHUA_CLOSE, 0.78, (Point(900, 0), Point(1600, 320))),
+        (SceneElement.BTN_REALM_CLOSE, 0.78, (Point(900, 0), Point(1600, 320))),
+        (SceneElement.BTN_BATTLE_RETRY_CANCEL, 0.82, None),
+        (SceneElement.BTN_EXPLORE_EXIT_CONFIRM, 0.82, None),
+        (SceneElement.BTN_RETURN, 0.72, (Point(0, 0), Point(220, 200))),
+    )
+    # 无 × / 无倒三角的全屏浮窗（如玩家个人主页名片、奖励弹窗）安全空白点击区
+    _UNKNOWN_BLANK_DISMISS_ZONES: tuple[tuple[Point, Size], ...] = (
+        (Point(95, 115), Size(44, 64)),
+        (Point(800, 862), Size(30, 180)),
+    )
+
+    def _find_unknown_exit_button(
+        self, screen: np.ndarray
+    ) -> Optional[tuple[SceneElement, Point, Size]]:
+        """在未知场景截图中按角区 ROI 查找右上角 × / 弹窗按钮 / 左上角倒三角返回按钮。"""
+        if screen is None or getattr(screen, "ndim", 0) < 2:
+            return None
+        for elem, threshold, roi in self._UNKNOWN_EXIT_RULES:
+            tmpl = TEMPLATES.get(elem)
+            if not isinstance(tmpl, Template):
+                continue
+            try:
+                tmpl_img = tmpl.image
+            except Exception:
+                continue
+            effective_roi = roi if roi is not None else tmpl.roi
+            center = find_image(screen, tmpl_img, threshold=threshold, roi=effective_roi)
+            if center is not None:
+                return elem, center, tmpl.size
+        return None
+
+    def recover_from_unknown_scene(
+        self,
+        *,
+        max_steps: int = 4,
+        step_delay: float = 0.65,
+    ) -> Scene:
+        """当前处于 UNKNOWN 场景时，依次尝试点击右上角 × / 左上角倒三角 / 空白区返回已知场景。"""
+        curr_scene, screen = self.detect_current_scene()
+        if curr_scene == Scene.BATTLE_DEFEAT:
+            curr_scene = self.dismiss_battle_defeat()
+        if curr_scene != Scene.UNKNOWN:
+            return curr_scene
+
+        for step in range(max(1, max_steps)):
+            matched = self._find_unknown_exit_button(screen)
+            if matched is not None:
+                elem, center, area = matched
+                logger.info(
+                    "未知场景自动恢复 (%d/%d)：点击退出按钮 %s @ %s",
+                    step + 1,
+                    max_steps,
+                    elem.name,
+                    center,
+                )
+                self.controller.click(center, area)
+            else:
+                zone_center, zone_size = self._UNKNOWN_BLANK_DISMISS_ZONES[
+                    step % len(self._UNKNOWN_BLANK_DISMISS_ZONES)
+                ]
+                logger.info(
+                    "未知场景自动恢复 (%d/%d)：未发现 ×/返回按钮，点击空白区 %s 尝试关闭浮窗",
+                    step + 1,
+                    max_steps,
+                    zone_center,
+                )
+                self.controller.click(zone_center, zone_size)
+
+            if step_delay > 0:
+                time.sleep(step_delay)
+
+            curr_scene, screen = self.detect_current_scene()
+            if curr_scene == Scene.BATTLE_DEFEAT:
+                curr_scene = self.dismiss_battle_defeat()
+                if curr_scene == Scene.UNKNOWN:
+                    curr_scene, screen = self.detect_current_scene()
+            if curr_scene != Scene.UNKNOWN:
+                logger.info("未知场景已成功恢复至 %s", curr_scene.name)
+                return curr_scene
+
+        logger.warning("未知场景自动恢复 %d 步后仍为 UNKNOWN", max_steps)
+        return curr_scene
+
     def navigate_to(self, target: Scene) -> None:
             """导航到target, 未能到达则抛出TargetNotNavigatedError"""
             curr_scene, curr_screen = self.detect_current_scene()
@@ -357,6 +449,8 @@ class Bot:
                     curr_scene, _ = self.detect_current_scene()
                 except TemplateNotExistedError:
                     pass
+            if curr_scene == Scene.UNKNOWN:
+                curr_scene = self.recover_from_unknown_scene()
             logger.info("Navigating from %s to %s", curr_scene.name, target.name)
              
             if curr_scene == target:
@@ -376,6 +470,8 @@ class Bot:
                 except TargetNotNavigatedError:
                     # 跳转失败，检查当前在哪里，然后重新规划路线
                     curr_scene, _  = self.detect_current_scene()
+                    if curr_scene == Scene.UNKNOWN:
+                        curr_scene = self.recover_from_unknown_scene()
                     if curr_scene == target:
                         return
                     path = self._route_path(curr_scene, target)

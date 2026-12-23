@@ -2503,6 +2503,15 @@ class OnmyojiTUI(App[None]):
         margin-right: 1;
     }
 
+    /* 避开底部四枚操作按钮，防止 Textual 合成层在按钮边界处切碎 Toast 中的宽字符 */
+    ToastRack {
+        margin-bottom: 3;
+    }
+
+    Toast {
+        max-width: 65%;
+    }
+
     /* 日志页签（默认隐藏） */
     #log-toolbar {
         height: 1;
