@@ -1799,50 +1799,54 @@ class ScriptEditorModal(ModalScreen[Optional[tuple[str, str, str]]]):
     }
 
     #script-dialog {
-        width: 94%;
-        max-width: 112;
-        height: 90%;
+        width: 98%;
+        max-width: 140;
+        height: 98%;
         background: #161b22;
         border: round #d4a373;
-        padding: 1 2;
-    }
-
-    #script-dialog-title {
-        height: 1;
-        color: #d4a373;
-        text-style: bold;
-        margin-bottom: 1;
+        padding: 0 1;
     }
 
     #script-name-row {
         height: 1;
-        margin-bottom: 1;
+        margin: 0;
         align: left middle;
     }
 
-    #script-name-label {
-        width: 10;
-        color: #c9d1d9;
+    #script-dialog-title {
+        width: auto;
+        height: 1;
+        color: #d4a373;
+        text-style: bold;
+        margin-right: 1;
     }
 
     #script-name-input {
         width: 1fr;
     }
 
+    #script-shortcuts {
+        width: auto;
+        height: 1;
+        color: #8b949e;
+        margin-left: 1;
+    }
+
     #script-hint-bar {
-        height: auto;
+        height: 1;
         color: #79c0ff;
         background: #0d1117;
         border-left: thick #d4a373;
         padding: 0 1;
-        margin-bottom: 1;
+        margin: 0;
     }
 
     #script-code-editor {
         height: 1fr;
-        min-height: 5;
+        min-height: 8;
         background: #0d1117;
-        border: solid #2d3643;
+        border: none;
+        padding: 0;
     }
 
     #script-completions {
@@ -1855,7 +1859,7 @@ class ScriptEditorModal(ModalScreen[Optional[tuple[str, str, str]]]):
 
     #script-docs-scroll {
         height: 1fr;
-        min-height: 6;
+        min-height: 8;
         background: #0d1117;
         border: solid #58a6ff;
         padding: 0 1;
@@ -1865,7 +1869,7 @@ class ScriptEditorModal(ModalScreen[Optional[tuple[str, str, str]]]):
 
     #script-status-row {
         height: 1;
-        margin-top: 1;
+        margin: 0;
         align: left middle;
     }
 
@@ -1881,7 +1885,7 @@ class ScriptEditorModal(ModalScreen[Optional[tuple[str, str, str]]]):
 
     #script-dialog-actions {
         height: 1;
-        margin-top: 1;
+        margin: 0;
         align: right middle;
     }
 
@@ -1921,20 +1925,17 @@ class ScriptEditorModal(ModalScreen[Optional[tuple[str, str, str]]]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="script-dialog"):
-            yield Static(
-                "◈ 自定义脚本编辑器 (Ctrl+S 保存 / F1 帮助文档 / F2 Vim / Ctrl+Space 补全)",
-                id="script-dialog-title",
-            )
             with Horizontal(id="script-name-row"):
-                yield Label("配置名称", id="script-name-label")
+                yield Static("◈ 脚本:", id="script-dialog-title")
                 yield Input(
                     value=self._initial_name,
-                    placeholder="如：daily_explore_realm",
+                    placeholder="配置名称，如 daily_explore_realm",
                     compact=True,
                     id="script-name-input",
                 )
+                yield Static("^S保存 F1文档 F2Vim", id="script-shortcuts")
             yield Static(
-                "提示: 输入自动补全 (Tab/Enter 确认, ↑↓ 选择, Ctrl+Space 触发, F1 帮助文档)",
+                "提示: Tab/Enter 补全 · ↑↓ 选择 · Ctrl+Space 触发 · F1 文档",
                 id="script-hint-bar",
             )
             yield CodeEditorArea(
