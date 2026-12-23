@@ -169,11 +169,7 @@ class TaskQueueItem(ListItem):
 
         line = Text()
         line.append(f"{self.task_index + 1:02d} ", style="bold #d4a373")
-        line.append(f"{self.queued_task.task_type.label}", style="bold #e6edf3")
-        if self.queued_task.task_type is not TaskType.CUSTOM_SCRIPT:
-            line.append(f"[{self.queued_task.config_mode.label}] ", style="#8b949e")
-        else:
-            line.append(" ", style="#8b949e")
+        line.append(f"{self.queued_task.task_type.label} ", style="bold #e6edf3")
         line.append(self.queued_task.config_summary(), style="#c9d1d9")
         line.append(" ")
         line.append(f"●{self.queued_task.status.value}", style=badge_style)
@@ -2373,11 +2369,6 @@ class OnmyojiTUI(App[None]):
     }
 
     #select-task-type {
-        width: 1.2fr;
-        margin-right: 1;
-    }
-
-    #select-config-mode {
         width: 1fr;
     }
 
@@ -2391,7 +2382,7 @@ class OnmyojiTUI(App[None]):
         padding-right: 1;
     }
 
-    #form-explore, #form-realm, #form-soul-zone, #form-equip-souls, #form-script, #explore-advanced, #realm-advanced, #soul-zone-advanced, #equip-souls-advanced {
+    #form-explore, #form-realm, #form-soul-zone, #form-equip-souls, #form-script {
         height: auto;
         width: auto;
         min-width: 100%;
@@ -2655,7 +2646,7 @@ class OnmyojiTUI(App[None]):
                         yield Static("耗体:—", id="metric-eta")
 
                 with Horizontal(id="workspace"):
-                    # 左侧：任务配置（内置简单/复杂 + 自定义脚本）
+                    # 左侧：任务配置（内置玩家常用参数 + 自定义脚本）
                     with Vertical(id="config-card"):
                         with Horizontal(classes="card-header"):
                             yield Static("配置", classes="card-title")
@@ -2665,16 +2656,6 @@ class OnmyojiTUI(App[None]):
                                 allow_blank=False,
                                 compact=True,
                                 id="select-task-type",
-                            )
-                            yield Select(
-                                [
-                                    ("简单配置", ConfigMode.SIMPLE.value),
-                                    ("复杂配置", ConfigMode.ADVANCED.value),
-                                ],
-                                value=ConfigMode.SIMPLE.value,
-                                allow_blank=False,
-                                compact=True,
-                                id="select-config-mode",
                             )
 
                         with ScrollableContainer(id="config-scroll"):
@@ -2736,83 +2717,7 @@ class OnmyojiTUI(App[None]):
                                         id="exp-stop-full-tickets",
                                     )
 
-                                # 探索复杂配置区（默认隐藏）
-                                with Vertical(id="explore-advanced", classes="hidden"):
-                                    yield Static("— 高级参数 —", classes="section-divider")
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("Buff模式", classes="field-label")
-                                        yield Select(
-                                            [("任一命中", "any"), ("全部满足", "all")],
-                                            value="any",
-                                            allow_blank=False,
-                                            compact=True,
-                                            id="exp-buff-mode",
-                                            classes="field-input",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("入口 X", classes="field-label")
-                                        yield Input(
-                                            value="1450",
-                                            compact=True,
-                                            id="exp-entry-x",
-                                            classes="field-input",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("入口 Y", classes="field-label")
-                                        yield Input(
-                                            value="635",
-                                            compact=True,
-                                            id="exp-entry-y",
-                                            classes="field-input",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("最大战斗", classes="field-label")
-                                        yield Input(
-                                            value="0",
-                                            compact=True,
-                                            id="exp-max-battles",
-                                            classes="field-input",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("最低体力", classes="field-label")
-                                        yield Input(
-                                            value="3",
-                                            compact=True,
-                                            id="exp-min-stamina",
-                                            classes="field-input",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("重复刷章", classes="field-label")
-                                        yield Checkbox(
-                                            "自动重进",
-                                            value=True,
-                                            compact=True,
-                                            id="exp-repeat",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("无目标怪", classes="field-label")
-                                        yield Checkbox(
-                                            "退出重进",
-                                            value=True,
-                                            compact=True,
-                                            id="exp-exit-no-target",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("重试次数", classes="field-label")
-                                        yield Input(
-                                            value="4",
-                                            compact=True,
-                                            id="exp-retries",
-                                            classes="field-input",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("等待超时", classes="field-label")
-                                        yield Input(
-                                            value="30",
-                                            compact=True,
-                                            id="exp-timeout",
-                                            classes="field-input",
-                                        )
+
 
                             # --- 结界突破配置表单 ---
                             with Vertical(id="form-realm", classes="hidden"):
@@ -2864,57 +2769,7 @@ class OnmyojiTUI(App[None]):
                                     yield Checkbox("经验100%", value=False, compact=True, id="realm-bonus-exp100")
                                     yield Checkbox("经验50%", value=False, compact=True, id="realm-bonus-exp50")
 
-                                # 结界突破复杂配置区（默认隐藏）
-                                with Vertical(id="realm-advanced", classes="hidden"):
-                                    yield Static("— 高级参数 —", classes="section-divider")
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("最大战斗", classes="field-label")
-                                        yield Input(
-                                            value="0",
-                                            compact=True,
-                                            id="realm-max-battles",
-                                            classes="field-input",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("允许刷新", classes="field-label")
-                                        yield Checkbox(
-                                            "自动刷新面板",
-                                            value=True,
-                                            compact=True,
-                                            id="realm-auto-refresh",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("跳过失败", classes="field-label")
-                                        yield Checkbox(
-                                            "不刷时跳过",
-                                            value=True,
-                                            compact=True,
-                                            id="realm-skip-failed",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("重试次数", classes="field-label")
-                                        yield Input(
-                                            value="4",
-                                            compact=True,
-                                            id="realm-retries",
-                                            classes="field-input",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("弹窗超时", classes="field-label")
-                                        yield Input(
-                                            value="12",
-                                            compact=True,
-                                            id="realm-popup-timeout",
-                                            classes="field-input",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("等待超时", classes="field-label")
-                                        yield Input(
-                                            value="30",
-                                            compact=True,
-                                            id="realm-timeout",
-                                            classes="field-input",
-                                        )
+
 
                             # --- 御魂副本配置表单 ---
                             with Vertical(id="form-soul-zone", classes="hidden"):
@@ -2985,49 +2840,7 @@ class OnmyojiTUI(App[None]):
                                         id="soul-stop-storage-full",
                                     )
 
-                                # 御魂副本复杂配置区（默认隐藏）
-                                with Vertical(id="soul-zone-advanced", classes="hidden"):
-                                    yield Static("— 高级参数 —", classes="section-divider")
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("最低体力", classes="field-label")
-                                        yield Input(
-                                            value="12",
-                                            compact=True,
-                                            id="soul-min-stamina",
-                                            classes="field-input",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("固定阵容", classes="field-label")
-                                        yield Checkbox(
-                                            "未锁自动锁",
-                                            value=True,
-                                            compact=True,
-                                            id="soul-lock-team",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("自动战斗", classes="field-label")
-                                        yield Checkbox(
-                                            "手动切自动",
-                                            value=True,
-                                            compact=True,
-                                            id="soul-auto-battle",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("重试次数", classes="field-label")
-                                        yield Input(
-                                            value="4",
-                                            compact=True,
-                                            id="soul-retries",
-                                            classes="field-input",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("等待超时", classes="field-label")
-                                        yield Input(
-                                            value="25",
-                                            compact=True,
-                                            id="soul-timeout",
-                                            classes="field-input",
-                                        )
+
 
                             # --- 装备御魂配置表单 ---
                             with Vertical(id="form-equip-souls", classes="hidden"):
@@ -3050,49 +2863,7 @@ class OnmyojiTUI(App[None]):
                                         classes="field-input",
                                     )
 
-                                # 装备御魂复杂配置区（默认隐藏）
-                                with Vertical(id="equip-souls-advanced", classes="hidden"):
-                                    yield Static("— 高级参数 —", classes="section-divider")
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("完后返回", classes="field-label")
-                                        yield Checkbox(
-                                            "退回原场景",
-                                            value=True,
-                                            compact=True,
-                                            id="equip-return-after",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("分组滑页", classes="field-label")
-                                        yield Input(
-                                            value="4",
-                                            compact=True,
-                                            id="equip-max-group-scrolls",
-                                            classes="field-input",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("阵容滑页", classes="field-label")
-                                        yield Input(
-                                            value="6",
-                                            compact=True,
-                                            id="equip-max-team-scrolls",
-                                            classes="field-input",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("重试次数", classes="field-label")
-                                        yield Input(
-                                            value="3",
-                                            compact=True,
-                                            id="equip-retries",
-                                            classes="field-input",
-                                        )
-                                    with Horizontal(classes="form-row"):
-                                        yield Label("等待超时", classes="field-label")
-                                        yield Input(
-                                            value="15",
-                                            compact=True,
-                                            id="equip-timeout",
-                                            classes="field-input",
-                                        )
+
 
                             # --- 自定义脚本预览区（选中已保存脚本时显示） ---
                             with Vertical(id="form-script", classes="hidden"):
@@ -3436,7 +3207,7 @@ class OnmyojiTUI(App[None]):
         self.action_open_script_editor()
 
     # ------------------------------------------------------------------
-    # 配置切换（任务类型 / 简单 vs 复杂模式 / 自定义脚本）
+    # 配置切换（任务类型 / 自定义脚本）
     # ------------------------------------------------------------------
     def _apply_task_type_visibility(self, value: str) -> None:
         is_explore = value == TaskType.EXPLORATION.value
@@ -3450,7 +3221,6 @@ class OnmyojiTUI(App[None]):
         self.query_one("#form-soul-zone", Vertical).set_class(not is_soul_zone, "hidden")
         self.query_one("#form-equip-souls", Vertical).set_class(not is_equip, "hidden")
         self.query_one("#form-script", Vertical).set_class(not is_script, "hidden")
-        self.query_one("#select-config-mode", Select).set_class(is_script, "hidden")
 
         if is_script:
             script_name = value[len(_SCRIPT_SELECT_PREFIX) :]
@@ -3475,40 +3245,6 @@ class OnmyojiTUI(App[None]):
         stage_select = self.query_one("#soul-stage", Select)
         stage_select.set_options(list(dungeon.stage_options))
         stage_select.value = dungeon.default_stage
-        default_cost = stamina_cost_for_stage(dungeon, dungeon.default_stage)
-        self.query_one("#soul-min-stamina", Input).value = str(default_cost)
-
-    @on(Select.Changed, "#soul-stage")
-    def _handle_soul_stage_changed(self, event: Select.Changed) -> None:
-        if not self.is_mounted:
-            return
-        try:
-            dungeon = SoulDungeon(str(self.query_one("#soul-dungeon", Select).value))
-        except ValueError:
-            return
-        stage = str(event.value).strip() if event.value is not Select.BLANK else ""
-        if not stage or stage not in dungeon.stages:
-            return
-        cost = stamina_cost_for_stage(dungeon, stage)
-        self.query_one("#soul-min-stamina", Input).value = str(cost)
-
-    @on(Select.Changed, "#select-config-mode")
-    def _handle_config_mode_changed(self, event: Select.Changed) -> None:
-        if not self.is_mounted:
-            return
-        is_advanced = event.value == ConfigMode.ADVANCED.value
-        self.query_one("#explore-advanced", Vertical).set_class(
-            not is_advanced, "hidden"
-        )
-        self.query_one("#realm-advanced", Vertical).set_class(
-            not is_advanced, "hidden"
-        )
-        self.query_one("#soul-zone-advanced", Vertical).set_class(
-            not is_advanced, "hidden"
-        )
-        self.query_one("#equip-souls-advanced", Vertical).set_class(
-            not is_advanced, "hidden"
-        )
 
     @on(Select.Changed, "#select-log-level")
     def _handle_log_level_changed(self, event: Select.Changed) -> None:
@@ -3538,9 +3274,7 @@ class OnmyojiTUI(App[None]):
                 config_mode=ConfigMode.SIMPLE,
             )
 
-        mode_val = self.query_one("#select-config-mode", Select).value
         task_type = TaskType(task_type_val)
-        mode = ConfigMode(mode_val)
 
         if task_type is TaskType.EXPLORATION:
             diff_raw = self.query_one("#exp-difficulty", Select).value
@@ -3570,62 +3304,19 @@ class OnmyojiTUI(App[None]):
             if self.query_one("#exp-bonus-exp50", Checkbox).value:
                 exp_bonuses.append(BonusType.EXP_50)
 
-            if mode is ConfigMode.SIMPLE:
-                cfg = build_default_exploration_config(
-                    difficulty=difficulty,
-                    max_chapters=max_chapters,
-                    target_buffs=tuple(buffs) if buffs else None,
-                    stop_on_realm_tickets_full=stop_full,
-                    max_stamina_consume=max_stamina,
-                    preset_team=preset_team,
-                    bonuses=tuple(exp_bonuses),
-                )
-            else:
-                buff_mode_raw = self.query_one("#exp-buff-mode", Select).value
-                buff_mode: Literal["any", "all"] = (
-                    "all" if buff_mode_raw == "all" else "any"
-                )
-                entry_x = _parse_int(
-                    self.query_one("#exp-entry-x", Input).value, 1450, minimum=0
-                )
-                entry_y = _parse_int(
-                    self.query_one("#exp-entry-y", Input).value, 635, minimum=0
-                )
-                max_battles = _parse_int(
-                    self.query_one("#exp-max-battles", Input).value, 0, minimum=0
-                )
-                min_stamina = _parse_int(
-                    self.query_one("#exp-min-stamina", Input).value, 3, minimum=0
-                )
-                repeat = self.query_one("#exp-repeat", Checkbox).value
-                exit_no_target = self.query_one("#exp-exit-no-target", Checkbox).value
-                retries = _parse_int(
-                    self.query_one("#exp-retries", Input).value, 4, minimum=1
-                )
-                timeout = _parse_float(
-                    self.query_one("#exp-timeout", Input).value, 30.0, minimum=1.0
-                )
-                cfg = build_default_exploration_config(
-                    difficulty=difficulty,
-                    max_chapters=max_chapters,
-                    target_buffs=tuple(buffs) if buffs else None,
-                    stop_on_realm_tickets_full=stop_full,
-                    max_stamina_consume=max_stamina,
-                    buff_match_mode=buff_mode,
-                    chapter_entry_point=Point(entry_x, entry_y),
-                    max_battles=max_battles,
-                    min_stamina=min_stamina,
-                    repeat_chapter=repeat,
-                    exit_when_no_target_monsters=exit_no_target,
-                    action_retries=retries,
-                    scene_wait_timeout=timeout,
-                    preset_team=preset_team,
-                    bonuses=tuple(exp_bonuses),
-                )
+            cfg = build_default_exploration_config(
+                difficulty=difficulty,
+                max_chapters=max_chapters,
+                target_buffs=tuple(buffs) if buffs else None,
+                stop_on_realm_tickets_full=stop_full,
+                max_stamina_consume=max_stamina,
+                preset_team=preset_team,
+                bonuses=tuple(exp_bonuses),
+            )
             return QueuedTask(
                 task_type=TaskType.EXPLORATION,
                 config=cfg,
-                config_mode=mode,
+                config_mode=ConfigMode.SIMPLE,
             )
 
         if task_type is TaskType.REALM_RAID:
@@ -3648,48 +3339,18 @@ class OnmyojiTUI(App[None]):
             if self.query_one("#realm-bonus-exp50", Checkbox).value:
                 realm_bonuses.append(BonusType.EXP_50)
 
-            if mode is ConfigMode.SIMPLE:
-                cfg = build_default_realm_config(
-                    max_rounds=max_rounds,
-                    max_attempts_per_target=max_attempts,
-                    refresh_on_target_failed=refresh_on_fail,
-                    min_tickets=min_tickets,
-                    preset_team=preset_team,
-                    bonuses=tuple(realm_bonuses),
-                )
-            else:
-                max_battles = _parse_int(
-                    self.query_one("#realm-max-battles", Input).value, 0, minimum=0
-                )
-                auto_refresh = self.query_one("#realm-auto-refresh", Checkbox).value
-                skip_failed = self.query_one("#realm-skip-failed", Checkbox).value
-                retries = _parse_int(
-                    self.query_one("#realm-retries", Input).value, 4, minimum=1
-                )
-                popup_timeout = _parse_float(
-                    self.query_one("#realm-popup-timeout", Input).value, 12.0, minimum=1.0
-                )
-                timeout = _parse_float(
-                    self.query_one("#realm-timeout", Input).value, 30.0, minimum=1.0
-                )
-                cfg = build_default_realm_config(
-                    max_rounds=max_rounds,
-                    max_attempts_per_target=max_attempts,
-                    refresh_on_target_failed=refresh_on_fail,
-                    min_tickets=min_tickets,
-                    max_battles=max_battles,
-                    auto_refresh=auto_refresh,
-                    skip_failed_targets=skip_failed,
-                    action_retries=retries,
-                    attack_popup_timeout=popup_timeout,
-                    scene_wait_timeout=timeout,
-                    preset_team=preset_team,
-                    bonuses=tuple(realm_bonuses),
-                )
+            cfg = build_default_realm_config(
+                max_rounds=max_rounds,
+                max_attempts_per_target=max_attempts,
+                refresh_on_target_failed=refresh_on_fail,
+                min_tickets=min_tickets,
+                preset_team=preset_team,
+                bonuses=tuple(realm_bonuses),
+            )
             return QueuedTask(
                 task_type=TaskType.REALM_RAID,
                 config=cfg,
-                config_mode=mode,
+                config_mode=ConfigMode.SIMPLE,
             )
 
         if task_type is TaskType.SOUL_ZONE:
@@ -3721,87 +3382,34 @@ class OnmyojiTUI(App[None]):
             if self.query_one("#soul-bonus-exp50", Checkbox).value:
                 soul_bonuses.append(BonusType.EXP_50)
 
-            if mode is ConfigMode.SIMPLE:
-                scfg = build_default_soul_zone_config(
-                    dungeon=dungeon,
-                    stage=stage,
-                    max_battles=max_battles,
-                    max_stamina_consume=max_stamina,
-                    min_stamina=stamina_cost_for_stage(dungeon, stage),
-                    stop_on_storage_full=stop_storage_full,
-                    preset_team=preset_team,
-                    bonuses=tuple(soul_bonuses),
-                )
-            else:
-                min_stamina = _parse_int(
-                    self.query_one("#soul-min-stamina", Input).value,
-                    stamina_cost_for_stage(dungeon, stage),
-                    minimum=0,
-                )
-                lock_team = self.query_one("#soul-lock-team", Checkbox).value
-                auto_battle = self.query_one("#soul-auto-battle", Checkbox).value
-                retries = _parse_int(
-                    self.query_one("#soul-retries", Input).value, 4, minimum=1
-                )
-                timeout = _parse_float(
-                    self.query_one("#soul-timeout", Input).value, 25.0, minimum=1.0
-                )
-                scfg = build_default_soul_zone_config(
-                    dungeon=dungeon,
-                    stage=stage,
-                    max_battles=max_battles,
-                    max_stamina_consume=max_stamina,
-                    min_stamina=min_stamina,
-                    stop_on_storage_full=stop_storage_full,
-                    ensure_team_locked=lock_team,
-                    ensure_auto_battle=auto_battle,
-                    action_retries=retries,
-                    scene_wait_timeout=timeout,
-                    preset_team=preset_team,
-                    bonuses=tuple(soul_bonuses),
-                )
+            scfg = build_default_soul_zone_config(
+                dungeon=dungeon,
+                stage=stage,
+                max_battles=max_battles,
+                max_stamina_consume=max_stamina,
+                min_stamina=stamina_cost_for_stage(dungeon, stage),
+                stop_on_storage_full=stop_storage_full,
+                preset_team=preset_team,
+                bonuses=tuple(soul_bonuses),
+            )
             return QueuedTask(
                 task_type=TaskType.SOUL_ZONE,
                 config=scfg,
-                config_mode=mode,
+                config_mode=ConfigMode.SIMPLE,
             )
 
         group_name = self.query_one("#equip-group-name", Input).value.strip()
         team_name = self.query_one("#equip-team-name", Input).value.strip()
         if not team_name:
             raise ValueError("请先填写目标阵容名称")
-        if mode is ConfigMode.SIMPLE:
-            ecfg = build_default_equip_souls_config(
-                team_name=team_name,
-                group_name=group_name,
-            )
-        else:
-            return_after = self.query_one("#equip-return-after", Checkbox).value
-            max_group_scrolls = _parse_int(
-                self.query_one("#equip-max-group-scrolls", Input).value, 4, minimum=0
-            )
-            max_team_scrolls = _parse_int(
-                self.query_one("#equip-max-team-scrolls", Input).value, 6, minimum=0
-            )
-            retries = _parse_int(
-                self.query_one("#equip-retries", Input).value, 3, minimum=1
-            )
-            timeout = _parse_float(
-                self.query_one("#equip-timeout", Input).value, 15.0, minimum=1.0
-            )
-            ecfg = build_default_equip_souls_config(
-                team_name=team_name,
-                group_name=group_name,
-                return_after_equip=return_after,
-                max_group_scrolls=max_group_scrolls,
-                max_team_scrolls=max_team_scrolls,
-                action_retries=retries,
-                scene_wait_timeout=timeout,
-            )
+        ecfg = build_default_equip_souls_config(
+            team_name=team_name,
+            group_name=group_name,
+        )
         return QueuedTask(
             task_type=TaskType.EQUIP_SOULS,
             config=ecfg,
-            config_mode=mode,
+            config_mode=ConfigMode.SIMPLE,
         )
 
     def _refresh_queue_view(self, select_index: Optional[int] = None) -> None:

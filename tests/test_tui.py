@@ -182,31 +182,29 @@ def test_tui_default_hides_logs_supports_simple_advanced_queue_and_run_pause() -
         )
 
         async with app.run_test(size=(120, 40)) as pilot:
-            # 1. 默认停留在概览页签，日志页签隐藏不显示
+            # 1. 默认停留在概览页签，不区分简单/复杂配置，无底层高级参数区
             tabs = app.query_one("#main-tabs", TabbedContent)
             assert tabs.active == "tab-dashboard"
-            assert app.query_one("#explore-advanced").has_class("hidden")
+            assert len(app.query("#select-config-mode")) == 0
+            assert len(app.query("#explore-advanced")) == 0
 
-            # 2. 添加一个探索（简单配置：勾选经验 buff）
+            # 2. 添加一个探索（勾选经验 buff）
             app.query_one("#exp-buff-exp", Checkbox).value = True
             await pilot.click("#btn-add-task")
             await pilot.pause()
             assert len(app._tasks) == 1
             assert app._tasks[0].task_type is TaskType.EXPLORATION
-            assert app._tasks[0].config_mode is ConfigMode.SIMPLE
             assert app._tasks[0].config.target_buffs == (MonsterBuff.EXP,)
 
-            # 3. 切换为结界突破 + 复杂配置，确认高级区展开并添加到队列
+            # 3. 切换为结界突破并添加到队列
             app.query_one("#select-task-type", Select).value = TaskType.REALM_RAID.value
-            app.query_one("#select-config-mode", Select).value = ConfigMode.ADVANCED.value
             await pilot.pause()
-            assert not app.query_one("#realm-advanced").has_class("hidden")
+            assert len(app.query("#realm-advanced")) == 0
             app.query_one("#realm-max-attempts", Input).value = "2"
             await pilot.click("#btn-add-task")
             await pilot.pause()
             assert len(app._tasks) == 2
             assert app._tasks[1].task_type is TaskType.REALM_RAID
-            assert app._tasks[1].config_mode is ConfigMode.ADVANCED
 
             # 4. 测试执行顺序上移
             q_list = app.query_one("#queue-list", ListView)
@@ -294,11 +292,9 @@ def test_tui_compact_80x24_terminal_keeps_all_controls_visible() -> None:
             await pilot.pause()
             assert len(app._tasks) == 1
 
-            # 切换到复杂配置后，#config-scroll 必须具备可向下滚动的虚拟高度
-            app.query_one("#select-config-mode", Select).value = ConfigMode.ADVANCED.value
-            await pilot.pause()
+            # 80×24 终端下，精简后的配置表单应完整渲染在 #config-scroll 内
             scroll = app.query_one("#config-scroll")
-            assert scroll.virtual_size.height > scroll.size.height
+            assert scroll.virtual_size.height >= 1
 
     asyncio.run(_run())
 
@@ -584,9 +580,8 @@ def test_tui_queue_persistence_restores_tasks_and_return_courtyard(tmp_path) -> 
             await pilot.click("#btn-add-task")
             await pilot.pause()
 
-            # 2. 添加结界突破（复杂配置，同人最多试 3 次）
+            # 2. 添加结界突破（同人最多试 3 次）
             app1.query_one("#select-task-type", Select).value = TaskType.REALM_RAID.value
-            app1.query_one("#select-config-mode", Select).value = ConfigMode.ADVANCED.value
             await pilot.pause()
             app1.query_one("#realm-max-attempts", Input).value = "3"
             await pilot.click("#btn-add-task")
@@ -632,7 +627,6 @@ def test_tui_queue_persistence_restores_tasks_and_return_courtyard(tmp_path) -> 
             assert app2._tasks[0].config.max_chapters == 3
             assert app2._tasks[0].config.target_buffs == (MonsterBuff.EXP, MonsterBuff.DROP)
             assert app2._tasks[1].config.name == "daily_loop"
-            assert app2._tasks[2].config_mode is ConfigMode.ADVANCED
             assert app2._tasks[2].config.max_attempts_per_target == 3
             assert all(t.status is TaskStatus.PENDING for t in app2._tasks)
             # 队列列表已渲染且隐藏空提示
