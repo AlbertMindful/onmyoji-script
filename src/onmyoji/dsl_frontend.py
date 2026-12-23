@@ -59,9 +59,20 @@ _HIGH_LEVEL_TOP_PREFIXES: tuple[str, ...] = (
     "equip ",
     "run ",
     "return courtyard",
+    "shutdown",
 )
 _HIGH_LEVEL_EXACT_LINES: frozenset[str] = frozenset(
-    {"explore", "raid", "orochi", "himiko", "sea", "sougenbi", "return courtyard"}
+    {
+        "explore",
+        "raid",
+        "orochi",
+        "himiko",
+        "sea",
+        "sougenbi",
+        "return courtyard",
+        "shutdown",
+        "shutdown emulator",
+    }
 )
 
 _TIME_LITERAL_RE = re.compile(r"\b(\d+(?:\.\d+)?)(ms|h|m|s)\b")
@@ -584,6 +595,8 @@ class _Compiler:
         """
         if text == "return courtyard":
             return ["return_courtyard()"], False
+        if text in ("shutdown", "shutdown emulator"):
+            return ["shutdown_emulator()"], False
         if text == "stop":
             return ["stop()" if in_func else "hl_done = True"], False
         if text.startswith("stop("):
@@ -620,8 +633,7 @@ class _Compiler:
 
         # Simple control / helper statements without inline fallbacks
         if (
-            txt == "return courtyard"
-            or txt == "stop"
+            txt in ("return courtyard", "shutdown", "shutdown emulator", "stop")
             or txt.startswith(("stop ", "stop(", "wait ", "wait(", "log ", "log(", "equip "))
         ):
             if node.children:

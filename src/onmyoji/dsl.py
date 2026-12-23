@@ -1158,6 +1158,7 @@ _BUILTIN_CALL_SPECS: dict[
 ] = {
     "param": (1, 2, frozenset({"name", "default"}), ("name", "default")),
     "return_courtyard": (0, 0, frozenset(), ()),
+    "shutdown_emulator": (0, 0, frozenset(), ()),
     "wait": (0, 1, frozenset({"seconds"}), ("seconds",)),
     "stop": (0, 1, frozenset({"reason"}), ("reason",)),
     "log": (0, None, frozenset(), ()),
@@ -1581,6 +1582,7 @@ class ScriptInterpreter:
         run_soul_zone: Optional[Callable[[SoulZoneConfig], SoulZoneStats]] = None,
         run_equip_souls: Optional[Callable[[EquipSoulsConfig], EquipSoulsStats]] = None,
         return_courtyard: Optional[Callable[[], None]] = None,
+        shutdown_emulator: Optional[Callable[[], Any]] = None,
         script_resolver: Optional[Callable[[str], Optional[str]]] = None,
         sleep_fn: Callable[[float], None] = lambda _: None,
         checkpoint_fn: Callable[[], None] = lambda: None,
@@ -1637,6 +1639,12 @@ class ScriptInterpreter:
         def _go_courtyard() -> None:
             if return_courtyard is not None:
                 return_courtyard()
+
+        def _shutdown_emulator() -> Any:
+            logger.info("[script] shutting down emulator")
+            if shutdown_emulator is not None:
+                return shutdown_emulator()
+            return False
 
         def _stop_script(reason: str = "") -> None:
             raise _StopSignal(str(reason))
@@ -1729,6 +1737,7 @@ class ScriptInterpreter:
             "params": {},
             "run_script": _run_named_script,
             "return_courtyard": _go_courtyard,
+            "shutdown_emulator": _shutdown_emulator,
             "wait": _wait_seconds,
             "log": _log_msg,
             "stop": _stop_script,
@@ -2946,6 +2955,8 @@ _HIGH_LEVEL_TOP_COMPLETIONS: tuple[CompletionItem, ...] = (
     CompletionItem("equip", "equip ", "task", "action", "切换御魂预设：equip '分组/阵容'"),
     CompletionItem("run", "run ", "task", "action", "执行已定义 task、soul 参数或外部 .oas 脚本"),
     CompletionItem("return courtyard", "return courtyard", "func", "action", "返回庭院"),
+    CompletionItem("shutdown", "shutdown", "func", "action", "关闭安卓模拟器（ADB 关机 + MuMu 优雅退出兜底）"),
+    CompletionItem("shutdown emulator", "shutdown emulator", "func", "action", "关闭安卓模拟器（等同 shutdown）"),
     CompletionItem("wait", "wait ", "func", "action", "等待时长，如 wait 3s 或 wait 500ms"),
     CompletionItem("log", "log ", "func", "action", "输出日志，如 log f'已耗体力 {stamina_spent}'"),
     CompletionItem("stop", "stop", "keyword", "control", "提前安全结束脚本（可选附带原因文本）"),
@@ -3088,6 +3099,8 @@ _HL_CLAUSE_HINTS: dict[str, str] = {
     "equip": "语法: equip \"分组/阵容\"  切换御魂预设（当前已是该阵容时自动跳过）",
     "run": "语法: run <soul参数|task名|脚本名> [with \"分组/阵容\"] [for N battles|chapters|rounds]",
     "return courtyard": "语法: return courtyard  导航返回庭院",
+    "shutdown": "语法: shutdown / shutdown emulator  关闭安卓模拟器（常写在 finally: 收尾块中）",
+    "shutdown emulator": "语法: shutdown emulator  关闭安卓模拟器（等同 shutdown）",
     "wait": "语法: wait <时长>  例: wait 3s 或 wait 500ms",
     "log": "语法: log <消息>  例: log f\"完成 {battles} 场, 耗体 {stamina_spent}\"",
 }
@@ -3120,6 +3133,7 @@ _CALL_SIGNATURES: dict[str, str] = {
     "log": "log(*args) — Log custom text, or current status summary when empty",
     "stop": "stop(reason='') — Cleanly stop script execution early",
     "return_courtyard": "return_courtyard() — Navigate back to Courtyard",
+    "shutdown_emulator": "shutdown_emulator() — Shut down Android emulator (ADB + macOS graceful quit fallback)",
     "range": "range(stop) or range(start, stop)",
 }
 
@@ -3579,6 +3593,8 @@ def get_code_hint(code: str, row: int, col: int) -> str:
         return _HL_CLAUSE_HINTS["stop when"]
     if stripped.startswith("return courtyard"):
         return _HL_CLAUSE_HINTS["return courtyard"]
+    if stripped.startswith("shutdown emulator"):
+        return _HL_CLAUSE_HINTS["shutdown emulator"]
     first_word_m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)", stripped)
     if first_word_m:
         fw = first_word_m.group(1)
@@ -3655,8 +3671,8 @@ repeat:
 - **行内兜底**：在动作下方缩进一行 `on <事件> -> <动作>`（如 `on storage_full -> explore ...`）。
 - **顶层事件**：`on stamina_low:` 体力触及 `keep` 保底线后自动转入低耗/零耗体收尾（如突破、业原火）。
 - **复用子任务**：`task clear_tickets:` 定义子任务，正文中直接写 `clear_tickets` 或 `run clear_tickets`。
-- **收尾块**：`finally:` 脚本结束前始终执行，常用 `log ...` 与 `return courtyard`。
-- **辅助指令**：`wait 3s`、`log f"耗体 {stamina_spent}"`、`stop "原因"`、`return courtyard`。
+- **收尾块**：`finally:` 脚本结束前始终执行，常用 `log ...`、`return courtyard` 与 `shutdown`。
+- **辅助指令**：`wait 3s`、`log f"耗体 {stamina_spent}"`、`stop "原因"`、`return courtyard`、`shutdown`（或 `shutdown emulator`，关闭模拟器）。
 
 ## 5. 常用实时状态与条件
 

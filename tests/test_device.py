@@ -144,3 +144,81 @@ def test_discover_mumu_addresses_deduplicates_and_preserves_order() -> None:
     )
     assert addrs == ["127.0.0.1:16384", "127.0.0.1:5555"]
     assert DEFAULT_MUMU_PORTS[0] == 16384
+
+
+class _FakeShutdownDevice:
+    def __init__(self, serial: str, replies: dict[str, str | Exception]) -> None:
+        self.serial = serial
+        self._replies = replies
+        self.commands: list[str] = []
+
+    def shell(self, cmd: str) -> str:
+        self.commands.append(cmd)
+        reply = self._replies.get(cmd, "")
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+def test_shutdown_emulator_sends_reboot_p_and_succeeds() -> None:
+    from onmyoji.device import shutdown_emulator
+
+    dev = _FakeShutdownDevice("127.0.0.1:16384", {"reboot -p": ""})
+    client = _FakeAdbClient([])  # 设备立即离线
+    ran_cmds: list[list[str]] = []
+
+    ok = shutdown_emulator(
+        dev,
+        adb_client=client,
+        wait_seconds=0.5,
+        sleep_fn=lambda _: None,
+        run_cmd=lambda cmd, **kw: ran_cmds.append(list(cmd)),
+        platform="linux",
+    )
+
+    assert ok is True
+    assert dev.commands == ["reboot -p"]
+    assert ran_cmds == []
+
+
+def test_shutdown_emulator_falls_back_to_svc_power_shutdown_on_permission_denied() -> None:
+    from onmyoji.device import shutdown_emulator
+
+    dev = _FakeShutdownDevice(
+        "127.0.0.1:16384",
+        {"reboot -p": "reboot: Permission denied", "svc power shutdown": ""},
+    )
+    client = _FakeAdbClient([])
+
+    ok = shutdown_emulator(
+        dev,
+        adb_client=client,
+        wait_seconds=0.0,
+        sleep_fn=lambda _: None,
+        platform="linux",
+    )
+
+    assert ok is True
+    assert dev.commands == ["reboot -p", "svc power shutdown"]
+
+
+def test_shutdown_emulator_macos_osascript_fallback_when_no_device() -> None:
+    from types import SimpleNamespace
+    from onmyoji.device import shutdown_emulator
+
+    ran_cmds: list[list[str]] = []
+
+    def fake_run(cmd, **kw):
+        ran_cmds.append(list(cmd))
+        return SimpleNamespace(returncode=0)
+
+    ok = shutdown_emulator(
+        None,
+        wait_seconds=0.0,
+        run_cmd=fake_run,
+        platform="darwin",
+    )
+
+    assert ok is True
+    assert any(cmd[0] == "osascript" and "MuMuPlayer" in cmd[2] for cmd in ran_cmds)
+

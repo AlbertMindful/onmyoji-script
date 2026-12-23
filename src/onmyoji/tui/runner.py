@@ -11,6 +11,7 @@ from typing import Any, Callable, Literal, Optional, Union
 import uuid
 
 from onmyoji.bot import Bot
+from onmyoji.device import shutdown_emulator
 from onmyoji.dsl import (
     ScriptInterpreter,
     ScriptState,
@@ -694,6 +695,7 @@ class QueueExecutor:
         return_to_courtyard_on_finish: bool = False,
         human_guard: Optional[HumanBehaviorGuard] = None,
         mail_claimer: Optional[MailClaimer] = None,
+        shutdown_emulator_fn: Optional[Callable[[Any], bool]] = None,
     ) -> None:
         self._bot_factory = bot_factory
         self.controller = controller
@@ -706,6 +708,9 @@ class QueueExecutor:
         self._return_to_courtyard = return_to_courtyard_on_finish
         self._human_guard = human_guard if human_guard is not None else HumanBehaviorGuard()
         self._mail_claimer = mail_claimer if mail_claimer is not None else MailClaimer()
+        self._shutdown_emulator_fn = (
+            shutdown_emulator_fn if shutdown_emulator_fn is not None else shutdown_emulator
+        )
 
     def _emit_snapshot(self, snapshot: RuntimeSnapshot) -> None:
         if self._on_snapshot is not None:
@@ -748,6 +753,7 @@ class QueueExecutor:
         last_scene: Scene = Scene.UNKNOWN
         last_screen: Any = None
         in_mail_claim = False
+        emulator_shut_down = False
         raw_bot_ref: list[Any] = []
 
         def _sync_live_stats() -> None:
@@ -1155,12 +1161,29 @@ class QueueExecutor:
                         bot, Scene.COURTYARD, self.controller
                     )
 
+                def _script_shutdown_emulator() -> bool:
+                    nonlocal emulator_shut_down
+                    snapshot.progress_text = "正在关闭模拟器..."
+                    self._emit_snapshot(snapshot)
+                    device = getattr(
+                        getattr(raw_bot, "controller", None), "device", None
+                    ) or getattr(
+                        getattr(raw_bot, "capturer", None), "device", None
+                    )
+                    ok = bool(self._shutdown_emulator_fn(device))
+                    emulator_shut_down = True
+                    snapshot.current_scene = "已关机"
+                    snapshot.last_stop_reason = "模拟器已关机"
+                    self._emit_snapshot(snapshot)
+                    return ok
+
                 interp = ScriptInterpreter(
                     run_exploration=_script_run_explore,
                     run_realm_raid=_script_run_realm,
                     run_soul_zone=_script_run_soul_zone,
                     run_equip_souls=_script_run_equip_souls,
                     return_courtyard=_script_return_courtyard,
+                    shutdown_emulator=_script_shutdown_emulator,
                     sleep_fn=_live_sleep,
                     checkpoint_fn=self.controller.checkpoint,
                 )
@@ -1220,8 +1243,11 @@ class QueueExecutor:
                     f"已完成 {task.task_type.label}（{task.result_summary}）"
                 )
                 self._emit_snapshot(snapshot)
+                if emulator_shut_down:
+                    logger.info("模拟器已关机，提前结束后续队列任务")
+                    break
 
-            if self._return_to_courtyard:
+            if self._return_to_courtyard and not emulator_shut_down:
                 self.controller.checkpoint()
                 snapshot.progress_text = "正在返回庭院..."
                 self._emit_snapshot(snapshot)
@@ -1230,7 +1256,10 @@ class QueueExecutor:
 
             snapshot.finished_at = time.monotonic()
             snapshot.run_state = RunState.IDLE
-            snapshot.progress_text = f"全部 {len(tasks)} 个任务已执行完成"
+            if emulator_shut_down:
+                snapshot.progress_text = "模拟器已关机，任务队列已结束"
+            else:
+                snapshot.progress_text = f"全部 {len(tasks)} 个任务已执行完成"
             logger.info(
                 "队列执行完成：共完成 %d/%d 个任务",
                 snapshot.completed_tasks,

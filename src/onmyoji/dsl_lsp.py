@@ -251,6 +251,7 @@ _MULTIWORD_PHRASES: tuple[str, ...] = (
     "tickets full",
     "tickets empty",
     "return courtyard",
+    "shutdown emulator",
 )
 
 

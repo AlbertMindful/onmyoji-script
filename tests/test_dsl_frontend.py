@@ -273,3 +273,49 @@ def test_compile_performance_and_lru_cache() -> None:
     # Cold compile should be well under 20ms, cached hit well under 50 microseconds
     assert cold_ms < 20.0
     assert hot_us < 100.0
+
+
+def test_shutdown_and_shutdown_emulator_compile_execute_and_lsp() -> None:
+    from onmyoji.dsl_lsp import compute_hover
+
+    for stmt in ("shutdown", "shutdown emulator"):
+        code = f"""\
+stop when elapsed >= 1m
+
+repeat 5:
+    explore hard (exp) for 1 chapter
+    wait 30s
+
+finally:
+    {stmt}
+"""
+        assert is_high_level_dsl(code)
+        compiled = compile_high_level_dsl(code)
+        assert "shutdown_emulator()" in compiled
+        validate_script(code)
+
+        now = [0.0]
+        events: list[str] = []
+        interp = ScriptInterpreter(
+            run_exploration=lambda cfg: (
+                events.append("explore"),
+                ExplorationStats(chapters_completed=1, battles_completed=1, stamina_consumed=3),
+            )[1],
+            run_realm_raid=lambda cfg: RealmRaidStats(),
+            shutdown_emulator=lambda: events.append("shutdown"),
+            sleep_fn=lambda sec: now.__setitem__(0, now[0] + sec),
+            clock_fn=lambda: now[0],
+        )
+        interp.execute(code)
+        assert events.count("explore") == 2
+        assert events[-1] == "shutdown"
+
+    completions = compute_completions("shut", 0, 4)
+    labels = {item["label"] for item in completions}
+    assert "shutdown" in labels
+    assert "shutdown emulator" in labels
+
+    hover = compute_hover("shutdown emulator", 0, 2)
+    assert hover is not None
+    assert "模拟器" in hover["contents"]["value"]
+

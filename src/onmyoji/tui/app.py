@@ -234,6 +234,8 @@ _DSL_ACTION_NAMES = frozenset(
         "sleep",
         "log",
         "return_courtyard",
+        "shutdown",
+        "shutdown_emulator",
     }
 )
 _DSL_MODIFIER_NAMES = frozenset(
@@ -280,7 +282,7 @@ _DSL_WORD_OPS = frozenset({"and", "or", "not", "in", "is"})
 _OAS_TOKEN_RE = re.compile(
     r"(?P<comment>#[^\n]*)"
     r"|(?P<string>f?(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'))"
-    r"|(?P<phrase>\b(?:stop\s+when|return\s+courtyard|tickets\s+full|tickets\s+empty)\b)"
+    r"|(?P<phrase>\b(?:stop\s+when|return\s+courtyard|shutdown\s+emulator|tickets\s+full|tickets\s+empty)\b)"
     r"|(?P<unit>\b\d+(?:\.\d+)?(?:ms|min|s|m|h|x)\b)"
     r"|(?P<float>\b\d+\.\d+\b)"
     r"|(?P<number>\b\d+\b)"

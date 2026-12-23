@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import subprocess
+import sys
 import time
 from typing import Any, Callable, Iterable, Optional
 
@@ -205,3 +207,146 @@ def connect_adb_device(
         f"未检测到已连接的 ADB 设备，也未发现正在运行的 MuMu 模拟器"
         f"（已探测端口: {ports_desc}）{detail}。请先启动 MuMu 模拟器后重试。"
     )
+
+
+_MUMU_TOOL_PATHS: tuple[str, ...] = (
+    "/Applications/MuMuPlayer.app/Contents/MacOS/mumutool",
+    "/Applications/MuMuPlayer.app/Contents/MacOS/MuMuEmulator.app/Contents/MacOS/mumutool",
+    "/Applications/MuMu模拟器.app/Contents/MacOS/mumutool",
+)
+_MUMU_MAC_APP_NAMES: tuple[str, ...] = (
+    "MuMuPlayer",
+    "MuMuEmulator",
+    "MuMuAndroidDevice",
+    "MuMu模拟器",
+)
+_ADB_SHELL_ERROR_MARKERS: tuple[str, ...] = (
+    "permission denied",
+    "not permitted",
+    "not found",
+    "inaccessible",
+    "error",
+)
+
+
+def _is_device_still_online(adb_client: Any, serial: str) -> bool:
+    if not serial:
+        return False
+    try:
+        return any(
+            getattr(d, "serial", None) == serial
+            and getattr(d, "state", None) == "device"
+            for d in _list_devices_safe(adb_client)
+        )
+    except Exception:
+        return False
+
+
+def shutdown_emulator(
+    device: Any = None,
+    *,
+    adb_client: Any = None,
+    wait_seconds: float = 2.5,
+    poll_interval: float = 0.25,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    time_fn: Callable[[], float] = time.monotonic,
+    run_cmd: Callable[..., Any] = subprocess.run,
+    platform: Optional[str] = None,
+) -> bool:
+    """关闭安卓模拟器：先通过 ADB 优雅关机，必要时在 macOS 上通过 MuMu 工具或 AppleScript 优雅退出窗口。"""
+    plat = sys.platform if platform is None else platform
+    serial = str(getattr(device, "serial", "") or "")
+    adb_sent = False
+
+    # 1. 通过 ADB 触发模拟器内部 Android 系统关机
+    if device is not None:
+        for cmd in ("reboot -p", "svc power shutdown"):
+            try:
+                out = device.shell(cmd)
+                out_str = str(out or "").strip()
+                out_low = out_str.lower()
+                if out_str and any(m in out_low for m in _ADB_SHELL_ERROR_MARKERS):
+                    logger.debug("ADB 关机命令 `%s` 返回提示: %s", cmd, out_str)
+                    continue
+                logger.info("已向模拟器发送 ADB 关机命令: %s", cmd)
+                adb_sent = True
+                break
+            except Exception as exc:
+                # reboot -p 立即断连抛异常通常表示模拟器已开始关机
+                logger.info("ADB 关机命令 `%s` 触发设备断开 (%s)", cmd, exc)
+                adb_sent = True
+                break
+
+    # 2. 短暂等待 ADB 断开；若是原生 AVD (emulator-xxxx) 仍在线则尝试 `adb emu kill`
+    if adb_sent and wait_seconds > 0:
+        deadline = time_fn() + wait_seconds
+        client = adb_client if adb_client is not None else adbutils.adb
+        if serial:
+            while time_fn() < deadline:
+                if not _is_device_still_online(client, serial):
+                    break
+                sleep_fn(poll_interval)
+        else:
+            sleep_fn(min(wait_seconds, 1.5))
+
+    if serial.startswith("emulator-"):
+        client = adb_client if adb_client is not None else adbutils.adb
+        if _is_device_still_online(client, serial):
+            adb_bin = ensure_adb_executable() or "adb"
+            try:
+                run_cmd(
+                    [adb_bin, "-s", serial, "emu", "kill"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5.0,
+                    check=False,
+                )
+                adb_sent = True
+                logger.info("已发送 AVD 关闭命令: %s -s %s emu kill", adb_bin, serial)
+            except Exception as exc:
+                logger.debug("执行 adb emu kill 失败: %s", exc)
+
+    # 3. macOS 兜底：优雅退出仍在运行的 MuMu 外壳窗口（避免安卓已黑屏但外壳常驻）
+    host_closed = False
+    if plat == "darwin":
+        for tool in _MUMU_TOOL_PATHS:
+            try:
+                has_tool = Path(tool).is_file()
+            except OSError:
+                has_tool = False
+            if has_tool:
+                try:
+                    res = run_cmd(
+                        [tool, "close", "all"],
+                        capture_output=True,
+                        text=True,
+                        timeout=5.0,
+                        check=False,
+                    )
+                    if getattr(res, "returncode", 1) == 0:
+                        logger.info("已通过 mumutool 关闭模拟器实例")
+                        host_closed = True
+                        break
+                except Exception as exc:
+                    logger.debug("调用 mumutool 失败: %s", exc)
+
+        for app_name in _MUMU_MAC_APP_NAMES:
+            script = (
+                f'if application "{app_name}" is running then '
+                f'tell application "{app_name}" to quit'
+            )
+            try:
+                res = run_cmd(
+                    ["osascript", "-e", script],
+                    capture_output=True,
+                    text=True,
+                    timeout=5.0,
+                    check=False,
+                )
+                if getattr(res, "returncode", 1) == 0:
+                    host_closed = True
+            except Exception as exc:
+                logger.debug("osascript 优雅退出 %s 失败: %s", app_name, exc)
+
+    return adb_sent or host_closed
+

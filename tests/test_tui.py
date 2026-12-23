@@ -989,6 +989,70 @@ def test_stamina_rate_estimator_priors_and_deviation_correction() -> None:
     assert format_stamina_eta(0, 0.0, sec_per_stamina=9.0) == "1k:2.5h/1w:25.0h"
 
 
+def test_queue_executor_shutdown_emulator_skips_return_courtyard_and_stops_queue() -> None:
+    from onmyoji.tui.runner import CustomScriptConfig
+
+    bot = _FakeBot(Scene.COURTYARD)
+    controller = ExecutionController()
+    shutdown_calls: list[object] = []
+    realm_ran: list[bool] = []
+
+    class StubExplore:
+        def __init__(self, b, cfg, sleep_fn=None) -> None:
+            self.cfg = cfg
+
+        def run(self) -> ExplorationStats:
+            return ExplorationStats(
+                chapters_completed=1,
+                battles_completed=2,
+                stamina_consumed=6,
+                stopped_scene=Scene.EXPLORATION_MAP,
+                stop_reason=StopReason.MAX_CHAPTERS_REACHED,
+            )
+
+    class StubRealm:
+        def __init__(self, b, cfg, sleep_fn=None) -> None:
+            self.cfg = cfg
+
+        def run(self) -> RealmRaidStats:
+            realm_ran.append(True)
+            return RealmRaidStats()
+
+    tasks = [
+        QueuedTask(
+            task_type=TaskType.CUSTOM_SCRIPT,
+            config=CustomScriptConfig(
+                name="timed_shutdown",
+                code="explore hard for 1 chapter\nfinally:\n    shutdown\n",
+            ),
+        ),
+        QueuedTask(
+            task_type=TaskType.REALM_RAID,
+            config=build_default_realm_config(max_rounds=1),
+        ),
+    ]
+
+    executor = QueueExecutor(
+        lambda: bot,  # type: ignore[arg-type]
+        controller,
+        explore_runner_factory=StubExplore,
+        realm_runner_factory=StubRealm,
+        return_to_courtyard_on_finish=True,
+        shutdown_emulator_fn=lambda dev: shutdown_calls.append(dev) or True,
+    )
+    snap = executor.run_queue(tasks)
+
+    assert len(shutdown_calls) == 1
+    assert realm_ran == []
+    assert Scene.COURTYARD not in bot.navigated
+    assert tasks[0].status is TaskStatus.COMPLETED
+    assert tasks[1].status is TaskStatus.PENDING
+    assert snap.current_scene == "已关机"
+    assert snap.last_stop_reason == "模拟器已关机"
+    assert "模拟器已关机" in snap.progress_text
+
+
+
 
 
 
