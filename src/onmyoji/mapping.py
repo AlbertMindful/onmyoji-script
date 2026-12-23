@@ -185,7 +185,7 @@ SCENE_GRAPH = Graph(
 # =============================================================================
 # 3. SceneElement -> Template 映射（除已准备好的旋转灯笼外，全部保持懒加载）
 # =============================================================================
-TEMPLATES: dict[SceneElement, Template | Sequence[np.ndarray] | OcrTemplate] = {
+TEMPLATES: dict[SceneElement, Template | Sequence[Template | np.ndarray] | OcrTemplate] = {
     # 通用 & 启动页
     SceneElement.BTN_RETURN: General.BTN_RETURN,
     SceneElement.BTN_ONMYOJI_MINI: General.BTN_ONMYOJI_MINI,
@@ -193,19 +193,19 @@ TEMPLATES: dict[SceneElement, Template | Sequence[np.ndarray] | OcrTemplate] = {
     SceneElement.LABEL_RECONNECTING: General.LABEL_RECONNECTING,
     SceneElement.BTN_START: TitleScreen.BTN_START,
 
-    # 庭院
-    SceneElement.SCROLL_EXPANDED: Courtyard.SCROLL_EXPANDED,
-    SceneElement.SCROLL_COLLAPSED: Courtyard.SCROLL_COLLAPSED,
+    # 庭院（兼容默认主题与新卷轴主题）
+    SceneElement.SCROLL_EXPANDED: (Courtyard.SCROLL_EXPANDED, Courtyard.SCROLL_EXPANDED_THEME2),
+    SceneElement.SCROLL_COLLAPSED: (Courtyard.SCROLL_COLLAPSED, Courtyard.SCROLL_COLLAPSED_THEME2),
     SceneElement.BTN_SHIKIGAMI_RECORDS: Courtyard.BTN_SHIKIGAMI_RECORDS,
-    SceneElement.BTN_ONMYOJI: Courtyard.BTN_ONMYOJI,
-    SceneElement.BTN_FRIENDS: Courtyard.BTN_FRIENDS,
-    SceneElement.BTN_TALISMAN_PASS: Courtyard.BTN_TALISMAN_PASS,
-    SceneElement.BTN_SHOP: Courtyard.BTN_SHOP,
-    SceneElement.BTN_GUILD: Courtyard.BTN_GUILD,
-    SceneElement.BTN_TEAM: Courtyard.BTN_TEAM,
-    SceneElement.BTN_WAREHOUSE: Courtyard.BTN_WAREHOUSE,
-    SceneElement.BTN_TRAVEL_INN: Courtyard.BTN_TRAVEL_INN,
-    SceneElement.BTN_COLLECTION: Courtyard.BTN_COLLECTION,
+    SceneElement.BTN_ONMYOJI: (Courtyard.BTN_ONMYOJI, Courtyard.BTN_ONMYOJI_THEME2),
+    SceneElement.BTN_FRIENDS: (Courtyard.BTN_FRIENDS, Courtyard.BTN_FRIENDS_THEME2),
+    SceneElement.BTN_TALISMAN_PASS: (Courtyard.BTN_TALISMAN_PASS, Courtyard.BTN_TALISMAN_PASS_THEME2),
+    SceneElement.BTN_SHOP: (Courtyard.BTN_SHOP, Courtyard.BTN_SHOP_THEME2),
+    SceneElement.BTN_GUILD: (Courtyard.BTN_GUILD, Courtyard.BTN_GUILD_THEME2),
+    SceneElement.BTN_TEAM: (Courtyard.BTN_TEAM, Courtyard.BTN_TEAM_THEME2),
+    SceneElement.BTN_WAREHOUSE: (Courtyard.BTN_WAREHOUSE, Courtyard.BTN_WAREHOUSE_THEME2),
+    SceneElement.BTN_TRAVEL_INN: (Courtyard.BTN_TRAVEL_INN, Courtyard.BTN_TRAVEL_INN_THEME2),
+    SceneElement.BTN_COLLECTION: (Courtyard.BTN_COLLECTION, Courtyard.BTN_COLLECTION_THEME2),
     SceneElement.BTN_EXPLORATION: get_list_different_version(
         Template.generate_rotated_templates(
             Courtyard.BTN_EXPLORATION.image,
@@ -238,14 +238,14 @@ TEMPLATES: dict[SceneElement, Template | Sequence[np.ndarray] | OcrTemplate] = {
     SceneElement.BTN_MEMORY_SCROLL: EvokeRoom.BTN_MEMORY_SCROLL,
     SceneElement.STORE_EVOKE: EvokeRoom.STORE_EVOKE,
 
-    # 式神录
+    # 式神录（兼容默认主题与新式神录主题）
     SceneElement.LABEL_SHIKIGAMI_RECORDS: ShikigamiRecords.LABEL_SHIKIGAMI_RECORDS,
-    SceneElement.LABEL_MY_SHIKIGAMI: ShikigamiRecords.LABEL_MY_SHIKIGAMI,
+    SceneElement.LABEL_MY_SHIKIGAMI: (ShikigamiRecords.LABEL_MY_SHIKIGAMI, ShikigamiRecords.LABEL_MY_SHIKIGAMI_THEME2),
     SceneElement.LABEL_PRESET: ShikigamiRecords.LABEL_PRESET,
-    SceneElement.LABEL_PRESET_PANEL: ShikigamiRecords.LABEL_PRESET_PANEL,
-    SceneElement.BTN_PRESET_EQUIP: ShikigamiRecords.BTN_PRESET_EQUIP,
-    SceneElement.BTN_SHIKIGAMI_SEARCH: ShikigamiRecords.BTN_SEARCH,
-    SceneElement.BTN_SHIKIGAMI_FILTER: ShikigamiRecords.BTN_FILTER,
+    SceneElement.LABEL_PRESET_PANEL: (ShikigamiRecords.LABEL_PRESET_PANEL, ShikigamiRecords.LABEL_PRESET_PANEL_THEME2),
+    SceneElement.BTN_PRESET_EQUIP: (ShikigamiRecords.BTN_PRESET_EQUIP, ShikigamiRecords.BTN_PRESET_EQUIP_THEME2),
+    SceneElement.BTN_SHIKIGAMI_SEARCH: (ShikigamiRecords.BTN_SEARCH, ShikigamiRecords.BTN_SEARCH_THEME2),
+    SceneElement.BTN_SHIKIGAMI_FILTER: (ShikigamiRecords.BTN_FILTER, ShikigamiRecords.BTN_FILTER_THEME2),
 
     # 探索地图
     SceneElement.BTN_EVO_MATERIALS: ExplorationMap.BTN_EVO_MATERIALS,

@@ -189,9 +189,17 @@ def find_equip_button_for_row(
     x2 = max(x1 + 1, min(w, EQUIP_ICON_SEARCH_X_RANGE[1]))
 
     tmpl_obj = TEMPLATES.get(SceneElement.BTN_PRESET_EQUIP)
-    if isinstance(tmpl_obj, Template) and tmpl_obj.path.exists():
-        tmpl = tmpl_obj.image
-        band = screen[y1:y2, x1:x2]
+    candidates: list[Template] = []
+    if isinstance(tmpl_obj, Template):
+        candidates.append(tmpl_obj)
+    elif isinstance(tmpl_obj, Sequence):
+        candidates.extend(t for t in tmpl_obj if isinstance(t, Template))
+
+    band = screen[y1:y2, x1:x2]
+    for candidate in candidates:
+        if not candidate.path.exists():
+            continue
+        tmpl = candidate.image
         if (
             band.shape[0] >= tmpl.shape[0]
             and band.shape[1] >= tmpl.shape[1]

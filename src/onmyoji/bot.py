@@ -222,7 +222,10 @@ class Bot:
         if isinstance(template, Sequence):
             frame = self.capturer.capture() if screen is None else screen
             for version in template:
-                center = self._click_template(version, screen=frame)
+                if isinstance(version, Template):
+                    center = self._click_template(version.image, screen=frame, roi=version.roi)
+                else:
+                    center = self._click_template(version, screen=frame)
                 if center:
                     return center
             raise TemplateNotExistedError
@@ -244,7 +247,10 @@ class Bot:
         template = TEMPLATES[element]
         if isinstance(template, Sequence):
             for version in template:
-                center = find_image(screen, version)
+                if isinstance(version, Template):
+                    center = find_image(screen, version.image, roi=version.roi)
+                else:
+                    center = find_image(screen, version)
                 if center:
                     return True
             return False
@@ -265,9 +271,18 @@ class Bot:
             if isinstance(template, OcrTemplate):
                 return False
 
-            # 动态特征，有多个template，匹配任意一个即可。
+            # 动态特征或多主题皮肤模板，匹配任意一个即可。
             if isinstance(template, Sequence):
-                if all(find_image(screen, version) is None for version in template):
+                matched = False
+                for version in template:
+                    if isinstance(version, Template):
+                        if find_image(screen, version.image, roi=version.roi) is not None:
+                            matched = True
+                            break
+                    elif find_image(screen, version) is not None:
+                        matched = True
+                        break
+                if not matched:
                     return False
             else:
                 if find_image(screen, template.image, roi=template.roi) is None:
@@ -628,7 +643,7 @@ class Bot:
         """展开庭院底部卷轴（支持重试点击并在目标入口已可见时直接放行），返回展开后的最新帧。"""
 
         def _is_expanded(frame: np.ndarray) -> bool:
-            if find_image(frame, Courtyard.SCROLL_EXPANDED.image, roi=Courtyard.SCROLL_EXPANDED.roi) is not None:
+            if self.exists_scene_element(SceneElement.SCROLL_EXPANDED, screen=frame):
                 return True
             if target_element is not None and self.exists_scene_element(
                 target_element, screen=frame
@@ -719,9 +734,14 @@ class Bot:
 
             if isinstance(template, Sequence):
                 for version in template:
-                    center = find_image(screen, version)
-                    if center:
-                        return center, Size(*version.shape[0:2])
+                    if isinstance(version, Template):
+                        center = find_image(screen, version.image, roi=version.roi)
+                        if center:
+                            return center, Size(*version.image.shape[0:2])
+                    else:
+                        center = find_image(screen, version)
+                        if center:
+                            return center, Size(*version.shape[0:2])
             else:
                 center = find_image(screen, template.image, roi=template.roi)
                 if center:

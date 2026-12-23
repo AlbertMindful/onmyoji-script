@@ -12,19 +12,30 @@ class AssetsPath:
     # 启动页 (Title Screen)
     BTN_START = ASSETS_DIR / "button_start.png"
 
-    # 庭院 (Courtyard) — 卷轴与场景入口
+    # 庭院 (Courtyard) — 卷轴与场景入口（含多主题皮肤素材）
     SCROLL_EXPANDED = ASSETS_DIR / "scroll_expanded.png"
+    SCROLL_EXPANDED_THEME2 = ASSETS_DIR / "scroll_expanded_theme2.png"
     SCROLL_COLLAPSED = ASSETS_DIR / "scroll_collapsed.png"
+    SCROLL_COLLAPSED_THEME2 = ASSETS_DIR / "scroll_collapsed_theme2.png"
     BTN_SHIKIGAMI_RECORDS = ASSETS_DIR / "button_shikigami_records.png"
     BTN_ONMYOJI = ASSETS_DIR / "button_onmyoji.png"
+    BTN_ONMYOJI_THEME2 = ASSETS_DIR / "button_onmyoji_theme2.png"
     BTN_FRIENDS = ASSETS_DIR / "button_friends.png"
+    BTN_FRIENDS_THEME2 = ASSETS_DIR / "button_friends_theme2.png"
     BTN_TALISMAN_PASS = ASSETS_DIR / "button_talisman_pass.png"
+    BTN_TALISMAN_PASS_THEME2 = ASSETS_DIR / "button_talisman_pass_theme2.png"
     BTN_SHOP = ASSETS_DIR / "button_shop.png"
+    BTN_SHOP_THEME2 = ASSETS_DIR / "button_shop_theme2.png"
     BTN_GUILD = ASSETS_DIR / "button_guild.png"
+    BTN_GUILD_THEME2 = ASSETS_DIR / "button_guild_theme2.png"
     BTN_TEAM = ASSETS_DIR / "button_team.png"
+    BTN_TEAM_THEME2 = ASSETS_DIR / "button_team_theme2.png"
     BTN_WAREHOUSE = ASSETS_DIR / "button_warehouse.png"
+    BTN_WAREHOUSE_THEME2 = ASSETS_DIR / "button_warehouse_theme2.png"
     BTN_TRAVEL_INN = ASSETS_DIR / "button_travel_inn.png"
+    BTN_TRAVEL_INN_THEME2 = ASSETS_DIR / "button_travel_inn_theme2.png"
     BTN_COLLECTION = ASSETS_DIR / "button_collection.png"
+    BTN_COLLECTION_THEME2 = ASSETS_DIR / "button_collection_theme2.png"
     BTN_EVOKE = ASSETS_DIR / "button_evoke.png"
     BTN_EXPLORE = ASSETS_DIR / "button_explore.png"
     BTN_DAILY_TASKS = ASSETS_DIR / "button_daily_tasks.png"
@@ -43,14 +54,19 @@ class AssetsPath:
     BTN_MEMORY_SCROLL = ASSETS_DIR / "button_memory_scroll.png"
     STORE_EVOKE = ASSETS_DIR / "store_evoke.png"
 
-    # 式神录 (Shikigami Records)
+    # 式神录 (Shikigami Records，含多主题皮肤素材)
     LABEL_SHIKIGAMI_RECORDS = ASSETS_DIR / "label_shikigami_records.png"
     LABEL_MY_SHIKIGAMI = ASSETS_DIR / "label_my_shikigami.png"
+    LABEL_MY_SHIKIGAMI_THEME2 = ASSETS_DIR / "label_my_shikigami_theme2.png"
     LABEL_PRESET = ASSETS_DIR / "label_preset.png"
     LABEL_PRESET_PANEL = ASSETS_DIR / "label_preset_panel.png"
+    LABEL_PRESET_PANEL_THEME2 = ASSETS_DIR / "label_preset_panel_theme2.png"
     BTN_PRESET_EQUIP = ASSETS_DIR / "button_preset_equip.png"
+    BTN_PRESET_EQUIP_THEME2 = ASSETS_DIR / "button_preset_equip_theme2.png"
     BTN_SHIKIGAMI_SEARCH = ASSETS_DIR / "button_shikigami_search.png"
+    BTN_SHIKIGAMI_SEARCH_THEME2 = ASSETS_DIR / "button_shikigami_search_theme2.png"
     BTN_SHIKIGAMI_FILTER = ASSETS_DIR / "button_shikigami_filter.png"
+    BTN_SHIKIGAMI_FILTER_THEME2 = ASSETS_DIR / "button_shikigami_filter_theme2.png"
 
     # 探索地图 (Exploration Map)
     BTN_EVO_MATERIALS = ASSETS_DIR / "button_evo_materials.png"
