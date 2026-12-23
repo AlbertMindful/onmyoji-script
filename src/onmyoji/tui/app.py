@@ -89,6 +89,62 @@ from onmyoji.types.types import Point
 logger = get_logger("tui.app")
 
 _SCRIPT_SELECT_PREFIX = "script:"
+_TEXTUAL_CUTS_PATCHED = False
+
+
+def _install_textual_cjk_overlay_fix() -> None:
+    """修复 Textual 合成器被遮挡控件边界切碎顶层中文宽字符的问题。
+
+    Textual 默认会收集同一行上所有控件（包括已被下拉菜单/弹窗完全遮挡的底层控件）
+    的左右 X 坐标作为 `cuts`，并在绘制顶层悬浮层时按这些底层边界切分 `Strip`。
+    一旦切分点恰好落在顶层 2 格宽的中文字符中间，该字符会被直接替换为空格（显示少字）。
+    改为按从前到后的遮挡顺序忽略已被上层完全覆盖的内部切分点，即可彻底避免所有
+    下拉菜单与悬浮层的中文截断。
+    """
+    global _TEXTUAL_CUTS_PATCHED
+    if _TEXTUAL_CUTS_PATCHED:
+        return
+    try:
+        from textual._compositor import Compositor
+        from textual.geometry import Region
+    except Exception:
+        return
+    if not hasattr(Compositor, "cuts"):
+        return
+
+    def _occluded_aware_cuts(self: Compositor) -> list[list[int]]:
+        if self._cuts is not None:
+            return self._cuts
+
+        width, height = self.size
+        cuts: list[list[int]] = [[0, width] for _ in range(height)]
+        covered: list[list[tuple[int, int]]] = [[] for _ in range(height)]
+
+        intersection = Region.intersection
+
+        for region, clip in self.visible_widgets.values():
+            x, y, region_width, region_height = intersection(region, clip)
+            if region_width and region_height:
+                x2 = x + region_width
+                row_start = max(0, y)
+                row_end = min(height, y + region_height)
+                for row in range(row_start, row_end):
+                    row_cov = covered[row]
+                    row_cuts = cuts[row]
+                    if not any(a < x < b for a, b in row_cov):
+                        row_cuts.append(x)
+                    if not any(a < x2 < b for a, b in row_cov):
+                        row_cuts.append(x2)
+                    row_cov.append((x, x2))
+
+        self._cuts = [sorted(set(line_cuts)) for line_cuts in cuts]
+        return self._cuts
+
+    Compositor.cuts = property(_occluded_aware_cuts)  # type: ignore[assignment]
+    _TEXTUAL_CUTS_PATCHED = True
+
+
+_install_textual_cjk_overlay_fix()
 
 
 def _default_bot_factory() -> Bot:

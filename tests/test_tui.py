@@ -1046,6 +1046,29 @@ def test_queue_executor_shutdown_emulator_skips_return_courtyard_and_stops_queue
     assert "模拟器已关机" in snap.progress_text
 
 
+def test_tui_select_overlay_preserves_full_cjk_option_labels() -> None:
+    """展开任务下拉菜单时，底层表单控件边界不得切碎顶层中文宽字符。"""
+    async def _run() -> None:
+        app = OnmyojiTUI(
+            bot_factory=lambda: _FakeBot(Scene.COURTYARD),  # type: ignore[arg-type]
+            log_file=None,
+            queue_file=None,
+        )
+        async with app.run_test(size=(90, 28)) as pilot:
+            sel = app.query_one("#select-task-type", Select)
+            sel.value = TaskType.REALM_RAID.value
+            await pilot.pause()
+            sel.expanded = True
+            await pilot.pause()
+
+            strips = app.screen._compositor.render_strips(app.screen.size)
+            rendered = "\n".join(strip.text for strip in strips)
+            for label in ("探索副本", "结界突破", "御魂副本", "装备御魂"):
+                assert label in rendered, f"下拉选项中文字符被截断，缺少 {label!r}"
+
+    asyncio.run(_run())
+
+
 
 
 
