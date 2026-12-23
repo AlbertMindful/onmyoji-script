@@ -319,3 +319,115 @@ finally:
     assert hover is not None
     assert "模拟器" in hover["contents"]["value"]
 
+
+def test_stop_when_stamina_budget_propagates_max_stamina_to_explore_and_soul() -> None:
+    """`stop when spent >= budget` must pass remaining `max_stamina` down into explore/soul."""
+    code = """\
+params:
+    budget = 100 stamina
+
+stop when spent >= budget
+
+repeat:
+    explore hard (exp, drop) with "默认/探索"
+"""
+    compiled = compile_high_level_dsl(code)
+    assert "max_stamina=max(1, int((budget) - stamina_spent))" in compiled
+
+    seen_caps: list[int | None] = []
+
+    def fake_explore(cfg: ExplorationConfig) -> ExplorationStats:
+        seen_caps.append(cfg.max_stamina_consume)
+        cap = cfg.max_stamina_consume
+        battles = 0
+        consumed = 0
+        for _ in range(5):
+            if cap is not None and cap > 0 and consumed >= cap:
+                return ExplorationStats(
+                    chapters_completed=0,
+                    battles_completed=battles,
+                    stamina_consumed=consumed,
+                    stop_reason=StopReason.STAMINA_CONSUMED_LIMIT,
+                )
+            battles += 1
+            consumed += 3
+        return ExplorationStats(
+            chapters_completed=1,
+            battles_completed=battles,
+            stamina_consumed=consumed,
+            stop_reason=StopReason.MAX_CHAPTERS_REACHED,
+        )
+
+    interp, _ = _make_runtime(explore_fn=fake_explore)
+    state = interp.execute(code)
+    # 6 full chapters = 90 stamina -> 7th chapter gets max_stamina=10 -> fights 4 battles (12 >= 10) -> total 102
+    assert seen_caps == [100, 85, 70, 55, 40, 25, 10]
+    assert state.stamina_consumed == 102
+    assert state.total_battles == 34
+
+    # Compound `and` stop condition must NOT inject an unconditional max_stamina cap
+    and_code = """\
+stop when tickets == 0 and spent >= 100 stamina
+
+explore hard (exp)
+"""
+    and_compiled = compile_high_level_dsl(and_code)
+    assert "max_stamina=" not in and_compiled
+
+    # `or` stop condition propagates to orochi, but NOT to stamina-free sougenbi
+    or_code = """\
+params:
+    budget = 120 stamina
+
+stop when elapsed >= 1h or spent >= budget
+
+orochi "悲鸣" for 10 battles
+sougenbi "痴之阵" for 5 battles
+"""
+    or_compiled = compile_high_level_dsl(or_code)
+    assert 'dungeon="orochi", stage="悲鸣", max_stamina=max(1, int((budget) - stamina_spent))' in or_compiled
+    assert 'dungeon="sougenbi", stage="痴之阵", max_battles=5)' in or_compiled
+
+
+def test_explore_run_until_decrements_max_stamina_across_iterations() -> None:
+    """`explore.run_until(..., max_stamina=N)` must pass remaining stamina on each iteration."""
+    code = """\
+params:
+    budget = 35 stamina
+
+stop when spent >= budget
+
+explore hard (exp) until tickets full
+"""
+    seen_caps: list[int | None] = []
+
+    def fake_explore(cfg: ExplorationConfig) -> ExplorationStats:
+        seen_caps.append(cfg.max_stamina_consume)
+        cap = cfg.max_stamina_consume
+        battles = 0
+        consumed = 0
+        for _ in range(5):
+            if cap is not None and cap > 0 and consumed >= cap:
+                return ExplorationStats(
+                    chapters_completed=0,
+                    battles_completed=battles,
+                    stamina_consumed=consumed,
+                    last_realm_tickets=(10, 30),
+                    stop_reason=StopReason.STAMINA_CONSUMED_LIMIT,
+                )
+            battles += 1
+            consumed += 3
+        return ExplorationStats(
+            chapters_completed=1,
+            battles_completed=battles,
+            stamina_consumed=consumed,
+            last_realm_tickets=(10, 30),
+            stop_reason=StopReason.MAX_CHAPTERS_REACHED,
+        )
+
+    interp, _ = _make_runtime(explore_fn=fake_explore)
+    state = interp.execute(code)
+    assert seen_caps == [35, 20, 5]
+    assert state.stamina_consumed == 36
+
+

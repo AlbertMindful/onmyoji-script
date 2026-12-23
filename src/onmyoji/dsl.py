@@ -549,12 +549,21 @@ class _ExploreTaskAPI:
         cond_fn = condition or (
             lambda: self._state.tickets_full or (not self._state.has_stamina)
         )
+        raw_cap = opts.get("max_stamina")
+        stamina_cap = int(raw_cap) if raw_cap is not None else None
         total = TaskRunResult(ran=False)
         for _ in range(max(1, int(max_iterations))):
             self._checkpoint()
             if bool(cond_fn()):
                 break
-            step = self.run(**opts)
+            step_opts = opts
+            if stamina_cap is not None and stamina_cap > 0:
+                remaining = stamina_cap - total.stamina
+                if remaining <= 0:
+                    total.stop_reason = StopReason.STAMINA_CONSUMED_LIMIT.value
+                    break
+                step_opts = {**opts, "max_stamina": remaining}
+            step = self.run(**step_opts)
             total.ran = True
             total.chapters += step.chapters
             total.battles += step.battles
@@ -855,12 +864,21 @@ class _SoulZoneTaskAPI:
     ) -> TaskRunResult:
         opts = self._merge(kwargs)
         cond_fn = condition or (lambda: not self._state.has_stamina)
+        raw_cap = opts.get("max_stamina")
+        stamina_cap = int(raw_cap) if raw_cap is not None else None
         total = TaskRunResult(ran=False)
         for _ in range(max(1, int(max_iterations))):
             self._checkpoint()
             if bool(cond_fn()):
                 break
-            step = self.run(**opts)
+            step_opts = opts
+            if stamina_cap is not None and stamina_cap > 0:
+                remaining = stamina_cap - total.stamina
+                if remaining <= 0:
+                    total.stop_reason = SoulZoneStopReason.STAMINA_CONSUMED_LIMIT.value
+                    break
+                step_opts = {**opts, "max_stamina": remaining}
+            step = self.run(**step_opts)
             total.ran = True
             total.battles += step.battles
             total.losses += step.losses

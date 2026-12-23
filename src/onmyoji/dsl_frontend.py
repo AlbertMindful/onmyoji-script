@@ -32,6 +32,7 @@ Design goals:
 
 from __future__ import annotations
 
+import ast
 from dataclasses import dataclass
 from functools import lru_cache
 import re
@@ -236,6 +237,43 @@ def _lower_expr(expr: str) -> str:
     return _replace_outside_quotes(expr.strip(), _lower_expr_segment)
 
 
+def _extract_stamina_budget_exprs(lowered_cond: str) -> list[str]:
+    """Extract unconditional upper-bound expressions on `stamina_spent` from `stop when`.
+
+    Only top-level `or` disjuncts are inspected so compound `and`/`not` guards are
+    never misinterpreted as unconditional stamina caps.
+    """
+    try:
+        expr = ast.parse(lowered_cond, mode="eval").body
+    except SyntaxError:
+        return []
+
+    bounds: list[str] = []
+
+    def _visit(node: ast.expr) -> None:
+        if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+            for val in node.values:
+                _visit(val)
+            return
+        if isinstance(node, ast.Compare) and len(node.ops) == 1:
+            left = node.left
+            op = node.ops[0]
+            right = node.comparators[0]
+            if isinstance(left, ast.Name) and left.id == "stamina_spent":
+                if isinstance(op, ast.GtE):
+                    bounds.append(ast.unparse(right))
+                elif isinstance(op, ast.Gt):
+                    bounds.append(f"({ast.unparse(right)}) + 1")
+            elif isinstance(right, ast.Name) and right.id == "stamina_spent":
+                if isinstance(op, ast.LtE):
+                    bounds.append(ast.unparse(left))
+                elif isinstance(op, ast.Lt):
+                    bounds.append(f"({ast.unparse(left)}) + 1")
+
+    _visit(expr)
+    return bounds
+
+
 def _lower_param_default(raw: str, lineno: int) -> tuple[str, bool]:
     """Lower a param default value; returns `(lowered_expr, is_soul_spec)`."""
     text = raw.strip()
@@ -341,6 +379,7 @@ class _Compiler:
         self.soul_param_names: set[str] = set()
         self.task_names: set[str] = set()
         self.stop_conds: list[str] = []
+        self.budget_exprs: list[str] = []
         self.keep_expr: Optional[str] = None
         self.whenever_blocks: list[tuple[str, list[_Node]]] = []
         self.task_blocks: list[tuple[str, list[_Node]]] = []
@@ -382,7 +421,9 @@ class _Compiler:
                 cond = txt[len("stop when ") :].strip()
                 if not cond:
                     raise HighLevelSyntaxError(f"Line {node.lineno}: Missing condition after 'stop when'")
-                self.stop_conds.append(f"({_lower_expr(cond)})")
+                lowered_cond = _lower_expr(cond)
+                self.stop_conds.append(f"({lowered_cond})")
+                self.budget_exprs.extend(_extract_stamina_budget_exprs(lowered_cond))
             elif txt.startswith("keep "):
                 expr = txt[len("keep ") :].strip()
                 if not expr:
@@ -773,6 +814,9 @@ class _Compiler:
                 kwargs.append(f"preset_team={team_expr}")
             if self.keep_expr is not None:
                 kwargs.append("min_stamina=hl_keep_stamina")
+            max_stamina_expr = self._remaining_stamina_expr()
+            if max_stamina_expr is not None:
+                kwargs.append(f"max_stamina={max_stamina_expr}")
             if for_count is not None:
                 if for_unit == "chapter":
                     kwargs.append(f"chapters={for_count}")
@@ -834,6 +878,10 @@ class _Compiler:
                 kwargs.append(f"preset_team={team_expr}")
             if self.keep_expr is not None and head != "sougenbi":
                 kwargs.append("min_stamina=hl_keep_stamina")
+            if head != "sougenbi":
+                max_stamina_expr = self._remaining_stamina_expr()
+                if max_stamina_expr is not None:
+                    kwargs.append(f"max_stamina={max_stamina_expr}")
             if for_count is not None:
                 if for_unit == "battle":
                     kwargs.append(f"max_battles={for_count}")
@@ -864,6 +912,9 @@ class _Compiler:
                     kw_pairs.append(f"preset_team={team_expr}")
                 if self.keep_expr is not None:
                     kw_pairs.append("min_stamina=hl_keep_stamina")
+                max_stamina_expr = self._remaining_stamina_expr()
+                if max_stamina_expr is not None:
+                    kw_pairs.append(f"max_stamina={max_stamina_expr}")
                 if for_count is not None:
                     if for_unit == "battle":
                         kw_pairs.append(f"max_battles={for_count}")
@@ -903,6 +954,15 @@ class _Compiler:
             return f"{head}()", False
 
         raise HighLevelSyntaxError(f"Line {lineno}: Unknown high-level statement: {text!r}")
+
+    def _remaining_stamina_expr(self) -> Optional[str]:
+        if not self.budget_exprs:
+            return None
+        if len(self.budget_exprs) == 1:
+            cap_expr = f"({self.budget_exprs[0]})"
+        else:
+            cap_expr = f"min({', '.join(self.budget_exprs)})"
+        return f"max(1, int({cap_expr} - stamina_spent))"
 
 
 @lru_cache(maxsize=128)
