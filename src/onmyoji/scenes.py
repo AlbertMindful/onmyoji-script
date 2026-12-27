@@ -282,7 +282,7 @@ class Battle:
     BTN_PREPARE = Template(AssetsPath.BTN_BATTLE_PREPARE, roi=(Point(1350, 635), Point(1595, 840)))
     OCR_PREPARE = OcrTemplate(roi=(Point(1407, 677), Point(1537, 779)))
     OCR_SPEED = OcrTemplate(roi=(Point(134, 743), Point(188, 792)))
-    OCR_AUTO = OcrTemplate(roi=(Point(41, 801), Point(115, 859)))
+    OCR_AUTO = OcrTemplate(roi=(Point(30, 790), Point(125, 870)))
     ICON_REWARD_REALM_TICKET = Template(AssetsPath.ICON_REWARD_REALM_TICKET)
     BTN_RETRY_CANCEL = Template(AssetsPath.BTN_BATTLE_RETRY_CANCEL, roi=(Point(495, 460), Point(820, 640)))
     LABEL_DEFEAT = Template(AssetsPath.LABEL_BATTLE_DEFEAT, roi=(Point(475, 140), Point(700, 360)))
