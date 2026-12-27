@@ -863,7 +863,16 @@ class _LiveBotProxy:
         target_name = getattr(element, "name", str(element))
         object.__setattr__(self, "_active_target", target_name)
         try:
-            return self._bot.click_scene_element(element, *args, **kwargs)
+            res = self._bot.click_scene_element(element, *args, **kwargs)
+            if self._recorder is not None and hasattr(res, "x") and hasattr(res, "y"):
+                self._recorder.record_event(
+                    "click_element",
+                    f"{target_name} ({res.x}, {res.y})",
+                    x=res.x,
+                    y=res.y,
+                    element=target_name,
+                )
+            return res
         finally:
             object.__setattr__(self, "_active_target", prev_target)
 

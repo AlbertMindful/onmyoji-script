@@ -420,3 +420,102 @@ def test_tui_awakening_zone_form_and_submission(tmp_path: Path) -> None:
 
     asyncio.run(_run())
 
+
+def test_battle_auto_ignores_transient_manual_and_retries_persistent_manual() -> None:
+    """验证战斗开场瞬态「手动」不误点，且持续「手动」点击时基于实时画面并在未生效时重试。"""
+
+    class _AutoModeBot:
+        def __init__(self, script: list[tuple[Scene, Optional[str]]]) -> None:
+            self.controller = _FakeController()
+            self._script = list(script)
+            self._idx = 0
+            self.auto_clicks: list[dict[str, Any]] = []
+            self._frame = np.zeros((900, 1600, 3), dtype=np.uint8)
+
+        def detect_current_scene(self) -> tuple[Scene, np.ndarray]:
+            pos = min(self._idx, len(self._script) - 1)
+            self._idx += 1
+            return self._script[pos][0], self._frame
+
+        def exists_scene_element(
+            self,
+            element: SceneElement,
+            text: Optional[str] = None,
+            is_precise: bool = True,
+            screen: Optional[np.ndarray] = None,
+        ) -> bool:
+            return False
+
+        def get_current_text_on_scene_element(
+            self, element: SceneElement, screen: Optional[np.ndarray] = None
+        ) -> Optional[str]:
+            if element == SceneElement.OCR_BATTLE_AUTO:
+                pos = max(0, min(self._idx - 1, len(self._script) - 1))
+                return self._script[pos][1]
+            return None
+
+        def click_scene_element(
+            self,
+            element: SceneElement,
+            text: Optional[str] = None,
+            is_precise: bool = True,
+            screen: Optional[np.ndarray] = None,
+        ) -> Point:
+            self.auto_clicks.append(
+                {
+                    "element": element,
+                    "text": text,
+                    "screen": screen,
+                }
+            )
+            return Point(78, 830)
+
+    cfg = AwakeningZoneConfig(
+        poll_interval=0.01,
+        action_delay_range=(0.0, 0.0),
+        settle_delay_range=(0.0, 0.0),
+    )
+
+    # 1. 开场瞬态出现 1 帧「手动」，下一帧游戏已自动切为「自动」-> 严禁误点
+    bot_transient = _AutoModeBot(
+        [
+            (Scene.UNKNOWN, "手动"),
+            (Scene.UNKNOWN, "自动"),
+            (Scene.AWAKENING_ZONE_DETAIL, None),
+        ]
+    )
+    runner1 = AwakeningZoneRunner(
+        bot_transient,  # type: ignore[arg-type]
+        cfg,
+        sleep_fn=lambda _: None,
+    )
+    end_scene, won = runner1._handle_battle()
+    assert end_scene == Scene.AWAKENING_ZONE_DETAIL
+    assert won is True
+    assert bot_transient.auto_clicks == []
+
+    # 2. 持续「手动」且第一次点击未生效（仍连续读到「手动」）-> 必须重试点击，且不得复用旧帧 screen
+    bot_persistent = _AutoModeBot(
+        [
+            (Scene.UNKNOWN, "手动"),
+            (Scene.UNKNOWN, "手动"),  # 触发第 1 次点击
+            (Scene.UNKNOWN, "手动"),
+            (Scene.UNKNOWN, "手动"),  # 第 1 次未生效，触发第 2 次重试
+            (Scene.UNKNOWN, "自动"),
+            (Scene.AWAKENING_ZONE_DETAIL, None),
+        ]
+    )
+    runner2 = AwakeningZoneRunner(
+        bot_persistent,  # type: ignore[arg-type]
+        cfg,
+        sleep_fn=lambda _: None,
+    )
+    end_scene, won = runner2._handle_battle()
+    assert end_scene == Scene.AWAKENING_ZONE_DETAIL
+    assert won is True
+    assert len(bot_persistent.auto_clicks) == 2
+    assert all(c["element"] == SceneElement.OCR_BATTLE_AUTO for c in bot_persistent.auto_clicks)
+    assert all(c["text"] == "手动" for c in bot_persistent.auto_clicks)
+    assert all(c["screen"] is None for c in bot_persistent.auto_clicks)
+
+

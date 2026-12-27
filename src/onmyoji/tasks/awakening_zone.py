@@ -815,6 +815,8 @@ class AwakeningZoneRunner:
         battle_started = False
         auto_confirmed = False
         auto_roi_ref: Optional[np.ndarray] = None
+        manual_streak = 0
+        auto_toggle_attempts = 0
         saw_defeat = False
         idle_ticks = 0
         min_idle = max(1, self.config.settlement_idle_ticks)
@@ -898,6 +900,7 @@ class AwakeningZoneRunner:
                 if "自动" in auto_text:
                     battle_started = True
                     auto_confirmed = True
+                    manual_streak = 0
                     if cur_auto_roi is not None and float(cur_auto_roi.std()) >= 1.0:
                         auto_roi_ref = cur_auto_roi.copy()
                     idle_ticks = 0
@@ -905,24 +908,36 @@ class AwakeningZoneRunner:
                     continue
                 if "手动" in auto_text:
                     battle_started = True
+                    auto_confirmed = False
                     auto_roi_ref = None
                     idle_ticks = 0
-                    if self.config.ensure_auto_battle and not auto_confirmed:
+                    manual_streak += 1
+                    if (
+                        self.config.ensure_auto_battle
+                        and manual_streak >= 2
+                        and auto_toggle_attempts < 3
+                    ):
                         self._human_pause(self.config.action_delay_range)
                         try:
-                            self._click_on_frame(
+                            # 停顿后必须基于最新实时画面复核并点击，避免开战瞬态「手动」已自动切为「自动」后用旧帧误点切回「手动」
+                            self.bot.click_scene_element(
                                 SceneElement.OCR_BATTLE_AUTO,
-                                screen,
                                 text="手动",
                                 is_precise=False,
                             )
-                            auto_confirmed = True
+                            auto_toggle_attempts += 1
+                            manual_streak = 0
+                            logger.info(
+                                "觉醒战斗处于「手动」模式，已点击切换为「自动」(%d/3)",
+                                auto_toggle_attempts,
+                            )
                         except TemplateNotExistedError:
-                            pass
+                            manual_streak = 0
                     self._sleep(self.config.poll_interval)
                     continue
             else:
                 auto_roi_ref = None
+                manual_streak = 0
 
             idle_ticks += 1
             elapsed = self._now() - start
