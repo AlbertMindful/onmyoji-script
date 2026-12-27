@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import enum
+import random
 import time
 from typing import Callable, Optional, Sequence
 
@@ -440,6 +441,7 @@ class EquipSoulsRunner:
             return True
 
         # 点击「预设」按钮打开队伍预设子窗口
+        self._sleep(random.uniform(0.35, 0.60))
         logger.info("在式神录中点击「预设」打开队伍预设窗口")
         for attempt in range(max(1, self.config.action_retries)):
             try:
@@ -624,12 +626,13 @@ class EquipSoulsRunner:
     def _click_equip_and_confirm(self, equip_pt: Point) -> EquipSoulsStopReason:
         for attempt in range(max(1, self.config.action_retries)):
             self.bot.controller.click(equip_pt, Size(32, 32))
-            self._sleep(0.18)
+            self._sleep(random.uniform(0.35, 0.55))
             deadline = time.monotonic() + max(0.6, self.config.confirm_popup_timeout)
             while time.monotonic() < deadline:
                 screen = self.bot.capturer.capture()
                 confirm_pt = inspect_confirm_dialog(screen)
                 if confirm_pt is not None:
+                    self._sleep(random.uniform(0.25, 0.45))
                     self._confirm_equip_dialog(confirm_pt)
                     return EquipSoulsStopReason.EQUIPPED
 
@@ -677,6 +680,8 @@ class EquipSoulsRunner:
                     (Scene.SHIKIGAMI_RECORDS, origin_scene),
                     timeout=5.0,
                 )
+                if scene == Scene.SHIKIGAMI_RECORDS:
+                    self._sleep(random.uniform(0.35, 0.60))
             except TemplateNotExistedError:
                 pass
 

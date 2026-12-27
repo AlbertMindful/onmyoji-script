@@ -316,8 +316,8 @@ class SoulZoneConfig:
     battle_timeout: float = 300.0
     settlement_idle_ticks: int = 2
     poll_interval: float = 0.10
-    action_delay_range: tuple[float, float] = (0.04, 0.12)
-    settle_delay_range: tuple[float, float] = (0.05, 0.12)
+    action_delay_range: tuple[float, float] = (0.35, 0.60)
+    settle_delay_range: tuple[float, float] = (0.30, 0.55)
 
     @property
     def resolved_stage(self) -> str:
@@ -708,7 +708,7 @@ class SoulZoneRunner:
                             Point(200, 260), Point(200, 700), duration=0.35
                         )
                     scrolled = True
-                    self._sleep(0.28)
+                    self._human_pause((0.40, 0.65))
                     _, current = self.bot.detect_current_scene()
                     pt = _find_in_frame(current)
                     if pt is not None:

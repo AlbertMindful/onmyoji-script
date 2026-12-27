@@ -25,6 +25,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import enum
+import inspect
+import random
 import re
 import time
 from typing import Callable, Iterable, Optional, Union
@@ -338,6 +340,16 @@ def is_bonus_popup_open(screen: np.ndarray) -> bool:
     return len(parse_bonus_popup(screen)) > 0
 
 
+def _bonus_supports_kwarg(fn: Callable[..., object], name: str) -> bool:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    if name in sig.parameters:
+        return True
+    return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+
+
 def _dismiss_bonus_popup(
     bot: Bot,
     *,
@@ -352,7 +364,7 @@ def _dismiss_bonus_popup(
         if not is_bonus_popup_open(frame):
             return
         bot.controller.click(dismiss_pt, BONUS_DISMISS_SIZE)
-        sleep_fn(0.15)
+        sleep_fn(random.uniform(0.35, 0.55))
 
 
 def apply_bonus_changes(
@@ -396,7 +408,7 @@ def apply_bonus_changes(
                 retries,
             )
             bot.controller.click(entry_center, entry_size)
-            sleep_fn(0.15)
+            sleep_fn(random.uniform(0.35, 0.55))
             deadline = time_fn() + max(0.5, open_timeout)
             while True:
                 frame = bot.capturer.capture()
@@ -407,6 +419,7 @@ def apply_bonus_changes(
                     break
                 sleep_fn(0.10)
             if rows:
+                sleep_fn(random.uniform(0.35, 0.60))
                 break
 
     if not rows:
@@ -451,7 +464,7 @@ def apply_bonus_changes(
                 )
                 bot.controller.click(click_pt, BONUS_SWITCH_CLICK_SIZE)
                 # 点击后轮询等待网络回包与开关滑动动画稳定，避免未落地时重复点击导致反复开关
-                sleep_fn(0.20)
+                sleep_fn(random.uniform(0.35, 0.55))
                 confirm_deadline = time_fn() + max(0.0, toggle_confirm_timeout)
                 while True:
                     after = bot.capturer.capture()
@@ -494,6 +507,7 @@ def apply_bonus_changes(
                     turned_on.add(btype)
                 else:
                     turned_off.add(btype)
+                sleep_fn(random.uniform(0.30, 0.55))
             else:
                 logger.warning(
                     "切换加成「%s」至 %s 未确认生效",
@@ -546,12 +560,27 @@ class BonusManager:
         *,
         apply_fn: Callable[..., BonusApplyResult] = apply_bonus_changes,
         action_retries: int = 3,
+        sleep_fn: Optional[Callable[[float], None]] = None,
     ) -> None:
         self._apply_fn = apply_fn
         self._action_retries = max(1, int(action_retries))
+        self._sleep_fn = sleep_fn
         self._active: set[BonusType] = set()
         self._managed: set[BonusType] = set()
         self._synced: bool = False
+
+    def _call_apply(
+        self,
+        bot: Bot,
+        scene: Scene,
+        *,
+        sleep_fn: Optional[Callable[[float], None]] = None,
+        **kwargs,
+    ) -> BonusApplyResult:
+        eff_sleep = sleep_fn if sleep_fn is not None else self._sleep_fn
+        if eff_sleep is not None and _bonus_supports_kwarg(self._apply_fn, "sleep_fn"):
+            kwargs["sleep_fn"] = eff_sleep
+        return self._apply_fn(bot, scene, **kwargs)
 
     @property
     def active_bonuses(self) -> tuple[BonusType, ...]:
@@ -673,6 +702,7 @@ class BonusManager:
         task_kind: str = "",
         allow_battle_prepare: bool = True,
         force_check: bool = False,
+        sleep_fn: Optional[Callable[[float], None]] = None,
     ) -> BonusApplyResult:
         """按目标加成集合执行差集同步；若与当前状态一致则直接复用。"""
         desired_set = set(normalize_bonuses(desired))
@@ -719,9 +749,10 @@ class BonusManager:
             format_bonuses(to_on) or "无",
             format_bonuses(to_off) or "无",
         )
-        res = self._apply_fn(
+        res = self._call_apply(
             bot,
             target_scene,
+            sleep_fn=sleep_fn,
             turn_on=tuple(b for b in BONUS_ORDER if b in to_on),
             turn_off=tuple(b for b in BONUS_ORDER if b in to_off),
             action_retries=self._action_retries,
@@ -740,9 +771,10 @@ class BonusManager:
                     format_bonuses(missing_set),
                 )
                 if self._ensure_courtyard(bot):
-                    fallback = self._apply_fn(
+                    fallback = self._call_apply(
                         bot,
                         Scene.COURTYARD,
+                        sleep_fn=sleep_fn,
                         turn_on=tuple(b for b in BONUS_ORDER if b in rem_on),
                         turn_off=tuple(b for b in BONUS_ORDER if b in rem_off),
                         action_retries=self._action_retries,
@@ -773,6 +805,7 @@ class BonusManager:
         *,
         task_kind: str = "",
         allow_battle_prepare: bool = True,
+        sleep_fn: Optional[Callable[[float], None]] = None,
     ) -> BonusApplyResult:
         """在保留当前已开启加成的基础上，额外开启指定加成。"""
         merged = self._active | set(normalize_bonuses(bonuses))
@@ -781,6 +814,7 @@ class BonusManager:
             merged,
             task_kind=task_kind,
             allow_battle_prepare=allow_battle_prepare,
+            sleep_fn=sleep_fn,
         )
 
     def turn_off(
@@ -790,6 +824,7 @@ class BonusManager:
         *,
         task_kind: str = "",
         allow_battle_prepare: bool = True,
+        sleep_fn: Optional[Callable[[float], None]] = None,
     ) -> BonusApplyResult:
         """显式关闭指定加成（即使不是本会话开启的也会尝试关闭）。"""
         targets = set(normalize_bonuses(bonuses))
@@ -810,9 +845,10 @@ class BonusManager:
                     return BonusApplyResult(success=False, scene=scene)
             target_scene = Scene.COURTYARD
 
-        res = self._apply_fn(
+        res = self._call_apply(
             bot,
             target_scene,
+            sleep_fn=sleep_fn,
             turn_off=tuple(b for b in BONUS_ORDER if b in targets),
             action_retries=self._action_retries,
         )
@@ -824,9 +860,10 @@ class BonusManager:
         if target_scene is not Scene.COURTYARD and res.missing:
             missing_targets = targets & set(res.missing)
             if missing_targets and self._ensure_courtyard(bot):
-                fallback = self._apply_fn(
+                fallback = self._call_apply(
                     bot,
                     Scene.COURTYARD,
+                    sleep_fn=sleep_fn,
                     turn_off=tuple(b for b in BONUS_ORDER if b in missing_targets),
                     action_retries=self._action_retries,
                 )
@@ -847,7 +884,12 @@ class BonusManager:
                 )
         return res
 
-    def cleanup(self, bot: Bot) -> BonusApplyResult:
+    def cleanup(
+        self,
+        bot: Bot,
+        *,
+        sleep_fn: Optional[Callable[[float], None]] = None,
+    ) -> BonusApplyResult:
         """队列或脚本结束时，自动关闭本次会话开启的所有加成。"""
         to_close = set(self._managed) | set(self._active)
         if not to_close:
@@ -857,7 +899,7 @@ class BonusManager:
             "任务结束，自动关闭本会话开启的加成: %s",
             format_bonuses(to_close),
         )
-        res = self.turn_off(bot, to_close, allow_battle_prepare=False)
+        res = self.turn_off(bot, to_close, allow_battle_prepare=False, sleep_fn=sleep_fn)
         if res.success:
             self._active.clear()
             self._managed.clear()

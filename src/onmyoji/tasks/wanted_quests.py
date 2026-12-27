@@ -166,7 +166,7 @@ class WantedQuestsConfig:
     action_retries: int = 3
     scene_wait_timeout: float = 12.0
     poll_interval: float = 0.25
-    click_delay_range: tuple[float, float] = (0.20, 0.38)
+    click_delay_range: tuple[float, float] = (0.35, 0.65)
     max_source_scrolls: int = 2
     max_loops: int = 20
 
@@ -567,7 +567,7 @@ class WantedQuestsRunner:
                     self._human_pause(self.config.click_delay_range)
                     break
                 self.bot.controller.click(REWARD_DISMISS_CENTER, REWARD_DISMISS_SIZE)
-                self._sleep(0.35)
+                self._human_pause(self.config.click_delay_range)
             stats.rewards_claimed += 1
             claimed_any = True
         return claimed_any

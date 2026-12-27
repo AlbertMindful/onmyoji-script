@@ -1,3 +1,4 @@
+import random
 from typing import Callable, Optional, Sequence
 import cv2
 from onmyoji.capturer import Capturer
@@ -46,6 +47,7 @@ class Bot:
         self._last_scene: Scene = Scene.UNKNOWN
         self._sleep = sleep_fn
         self._now = time_fn
+        self._rng = random.Random()
         self.reconnect_timeout = reconnect_timeout
         self.reconnect_poll_interval = reconnect_poll_interval
         self.reconnect_settle_delay = reconnect_settle_delay
@@ -334,11 +336,16 @@ class Bot:
         self._last_scene = current
         return current, captured
 
+    def _sleep_jittered(self, base_seconds: float, low_ratio: float = 0.8, high_ratio: float = 1.3) -> None:
+        if base_seconds <= 0:
+            return
+        self._sleep(self._rng.uniform(base_seconds * low_ratio, base_seconds * high_ratio))
+
     def dismiss_battle_defeat(
         self,
         *,
         max_taps: int = 5,
-        interval: float = 0.16,
+        interval: float = 0.45,
     ) -> Scene:
         """从战斗失败界面（含「是否再次挑战？」弹窗）点击安全区域退出并返回退出后的场景。"""
         curr_scene, screen = self.detect_current_scene()
@@ -355,7 +362,7 @@ class Bot:
                 logger.info("检测到战斗失败界面，点击空白安全区退出")
                 self.controller.click(Point(1440, 640), Size(140, 110))
             if interval > 0:
-                self._sleep(interval)
+                self._sleep_jittered(interval)
             curr_scene, screen = self.detect_current_scene()
         return curr_scene
 
@@ -403,7 +410,7 @@ class Bot:
         self,
         *,
         max_steps: int = 4,
-        step_delay: float = 0.35,
+        step_delay: float = 0.50,
     ) -> Scene:
         """当前处于 UNKNOWN 场景时，依次尝试点击右上角 × / 左上角倒三角 / 空白区返回已知场景。"""
         curr_scene, screen = self.detect_current_scene()
@@ -437,7 +444,7 @@ class Bot:
                 self.controller.click(zone_center, zone_size)
 
             if step_delay > 0:
-                self._sleep(step_delay)
+                self._sleep_jittered(step_delay)
 
             curr_scene, screen = self.detect_current_scene()
             if curr_scene == Scene.BATTLE_DEFEAT:
@@ -466,7 +473,7 @@ class Bot:
                 logger.info("当前位于邮箱弹窗，先关闭邮箱再导航至 %s", target.name)
                 try:
                     self.click_scene_element(SceneElement.BTN_MAIL_CLOSE, screen=curr_screen)
-                    self._sleep(0.14)
+                    self._sleep(self._rng.uniform(0.35, 0.55))
                     curr_scene, curr_screen = self.detect_current_scene()
                 except TemplateNotExistedError:
                     pass
@@ -618,6 +625,8 @@ class Bot:
                         and find_image(cur_screen, confirm_tmpl.image, roi=confirm_tmpl.roi) is not None
                     ):
                         logger.info("检测到退出探索确认弹窗，点击「确认」")
+                        if not popup_open:
+                            self._sleep(self._rng.uniform(0.35, 0.55))
                         self.click_scene_element(SceneElement.BTN_EXPLORE_EXIT_CONFIRM, screen=cur_screen)
                         break
                     self._sleep(0.10)
@@ -677,6 +686,7 @@ class Bot:
             while self._now() < deadline:
                 frame = self.capturer.capture()
                 if _is_expanded(frame):
+                    self._sleep(self._rng.uniform(0.35, 0.55))
                     return frame
                 self._sleep(interval)
 

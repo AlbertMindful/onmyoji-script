@@ -129,8 +129,8 @@ class RealmRaidConfig:
     settlement_idle_ticks: int = 2
 
     poll_interval: float = 0.10
-    action_delay_range: tuple[float, float] = (0.04, 0.12)
-    settle_delay_range: tuple[float, float] = (0.05, 0.12)
+    action_delay_range: tuple[float, float] = (0.35, 0.60)
+    settle_delay_range: tuple[float, float] = (0.30, 0.55)
 
 
 @dataclass
@@ -612,11 +612,20 @@ class RealmRaidRunner:
             self._human_pause(self.config.action_delay_range)
 
             try:
-                self.bot.wait_and_click_scene_element(
-                    SceneElement.BTN_REALM_ATTACK,
-                    timeout=self.config.attack_popup_timeout,
-                    interval=self.config.poll_interval,
-                )
+                if hasattr(self.bot, "wait_for_scene_element"):
+                    self.bot.wait_for_scene_element(
+                        SceneElement.BTN_REALM_ATTACK,
+                        timeout=self.config.attack_popup_timeout,
+                        interval=self.config.poll_interval,
+                    )
+                    self._human_pause((0.25, 0.45))
+                    self.bot.click_scene_element(SceneElement.BTN_REALM_ATTACK)
+                else:
+                    self.bot.wait_and_click_scene_element(
+                        SceneElement.BTN_REALM_ATTACK,
+                        timeout=self.config.attack_popup_timeout,
+                        interval=self.config.poll_interval,
+                    )
                 self._human_pause(self.config.action_delay_range)
             except (TimeoutError, TemplateNotExistedError):
                 # 若误点头像弹出了个人主页或刚弹出 3/6/9 胜奖励弹窗，先关掉再重试进攻

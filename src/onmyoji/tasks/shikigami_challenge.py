@@ -12,6 +12,7 @@ import numpy as np
 
 from ..bot import Bot
 from ..exceptions import TemplateNotExistedError
+from ..humanizer import pick_settlement_click_zone
 from ..logger import get_logger
 from ..ocr_engine import ocr as ocr_engine
 from ..types.scene import Scene, SceneElement
@@ -99,8 +100,8 @@ class ShikigamiChallengeConfig:
     scene_wait_timeout: float = 12.0
     battle_timeout: float = 240.0
     poll_interval: float = 0.25
-    click_delay_range: tuple[float, float] = (0.18, 0.35)
-    settlement_tap_interval: float = 0.24
+    click_delay_range: tuple[float, float] = (0.35, 0.65)
+    settlement_tap_interval: float = 0.40
     max_consecutive_unknown: int = 20
 
 
@@ -152,7 +153,14 @@ class ShikigamiChallengeRunner:
             self._sleep(duration)
 
     def _tap_settlement_area(self) -> None:
-        self.bot.controller.click(SETTLEMENT_TAP_CENTER, SETTLEMENT_TAP_SIZE)
+        center, area = pick_settlement_click_zone(self._rng)
+        self.bot.controller.click(center, area)
+
+    def _settlement_pause(self) -> None:
+        base = float(self.config.settlement_tap_interval)
+        if base <= 0:
+            return
+        self._human_pause((base * 0.75, base * 1.35))
 
     def _wait_for_scenes_with_frame(
         self,
@@ -329,7 +337,7 @@ class ShikigamiChallengeRunner:
                     self.bot.dismiss_battle_defeat()
                 else:
                     self._tap_settlement_area()
-                self._sleep(self.config.settlement_tap_interval)
+                self._settlement_pause()
                 continue
 
             if scene == Scene.UNKNOWN:
@@ -340,7 +348,7 @@ class ShikigamiChallengeRunner:
                     continue
                 if battle_started:
                     self._tap_settlement_area()
-                    self._sleep(self.config.settlement_tap_interval)
+                    self._settlement_pause()
                     unknown_streak += 1
                     continue
                 unknown_streak += 1

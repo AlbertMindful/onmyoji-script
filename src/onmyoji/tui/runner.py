@@ -737,7 +737,7 @@ class _LiveControllerProxy:
                 edge_x = point.x + (size.width // 2)
                 edge_y = point.y + (size.height // 2)
                 self._controller.click(Point(edge_x, edge_y), Size(height=6, width=6))
-                self._sleep(0.16)
+                self._sleep(self._human_guard._rng.uniform(0.25, 0.45))
             call_point, call_size = self._apply_bias_and_clamp(point, size)
 
         res = (
@@ -1231,6 +1231,12 @@ class QueueExecutor:
                 )
             raise CircuitBreakerTrippedError(reason)
 
+        live_bot_ref: list[Any] = []
+
+        def _scaled_sleep(seconds: float) -> None:
+            scaled = self._human_guard.scale_delay(seconds)
+            self.controller.sleep(scaled)
+
         def _live_sleep(seconds: float) -> None:
             nonlocal in_mail_claim
             _sync_live_stats()
@@ -1262,17 +1268,18 @@ class QueueExecutor:
                     self._emit_snapshot(snapshot)
             if (
                 not in_mail_claim
-                and raw_bot_ref
+                and (live_bot_ref or raw_bot_ref)
                 and last_scene in self._SAFE_MAIL_SCENES
                 and isinstance(last_screen, np.ndarray)
             ):
                 in_mail_claim = True
                 prev_progress = snapshot.progress_text
+                mail_bot = live_bot_ref[0] if live_bot_ref else raw_bot_ref[0]
                 try:
                     claimed = self._mail_claimer.maybe_claim(
-                        raw_bot_ref[0],
+                        mail_bot,
                         last_screen,
-                        self.controller.sleep,
+                        _scaled_sleep,
                         on_status=_set_rest_status,
                     )
                     if claimed:
@@ -1304,7 +1311,7 @@ class QueueExecutor:
 
             if hasattr(raw_bot, "set_reconnect_hooks"):
                 raw_bot.set_reconnect_hooks(
-                    sleep_fn=self.controller.sleep,
+                    sleep_fn=_scaled_sleep,
                     on_reconnecting=_on_reconnecting,
                 )
 
@@ -1315,9 +1322,10 @@ class QueueExecutor:
                 recorder=recorder,
                 on_nav_error=_on_live_nav_error,
                 human_guard=self._human_guard,
-                sleep_fn=self.controller.sleep,
+                sleep_fn=_scaled_sleep,
                 on_circuit_breaker=_on_circuit_breaker,
             )
+            live_bot_ref.append(bot)
             exec_tasks = perturb_independent_tasks(
                 tasks,
                 enabled=self._human_guard.config.daily_task_order_perturbation_enabled,
@@ -1389,11 +1397,16 @@ class QueueExecutor:
                     normalized = normalize_bonuses(desired)
                     if not normalized and not self._bonus_manager.active_bonuses:
                         return
+                    sync_kwargs: dict[str, Any] = {
+                        "task_kind": task_kind,
+                        "allow_battle_prepare": allow_battle_prepare,
+                    }
+                    if _supports_kwarg(self._bonus_manager.sync_for_task, "sleep_fn"):
+                        sync_kwargs["sleep_fn"] = _scaled_sleep
                     self._bonus_manager.sync_for_task(
                         bot,
                         normalized,
-                        task_kind=task_kind,
-                        allow_battle_prepare=allow_battle_prepare,
+                        **sync_kwargs,
                     )
 
                 def _script_run_explore(
@@ -1878,7 +1891,10 @@ class QueueExecutor:
                     ):
                         snapshot.progress_text = "关机前关闭已开启的加成..."
                         self._emit_snapshot(snapshot)
-                        self._bonus_manager.cleanup(bot)
+                        if _supports_kwarg(self._bonus_manager.cleanup, "sleep_fn"):
+                            self._bonus_manager.cleanup(bot, sleep_fn=_scaled_sleep)
+                        else:
+                            self._bonus_manager.cleanup(bot)
                     snapshot.progress_text = "正在关闭模拟器..."
                     self._emit_snapshot(snapshot)
                     device = getattr(
@@ -2001,7 +2017,10 @@ class QueueExecutor:
                 self.controller.checkpoint()
                 snapshot.progress_text = "正在关闭本次开启的加成..."
                 self._emit_snapshot(snapshot)
-                self._bonus_manager.cleanup(bot)
+                if _supports_kwarg(self._bonus_manager.cleanup, "sleep_fn"):
+                    self._bonus_manager.cleanup(bot, sleep_fn=_scaled_sleep)
+                else:
+                    self._bonus_manager.cleanup(bot)
 
             if self._return_to_courtyard and not emulator_shut_down:
                 self.controller.checkpoint()

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import enum
+import random
 import time
 from typing import Callable, Optional
 
@@ -373,7 +374,7 @@ def _search_scrollable_roi(
         bot.controller.swipe(
             swipe_down_start, swipe_down_end, duration=swipe_duration
         )
-        sleep_fn(0.38)
+        sleep_fn(random.uniform(0.40, 0.65))
         screen, found, cur_sig = _scan()
         if found is not None:
             return _settle_hit(screen, found), tuple(seen_ordered)
@@ -395,7 +396,7 @@ def _search_scrollable_roi(
         bot.controller.swipe(
             swipe_down_end, swipe_down_start, duration=swipe_duration
         )
-        sleep_fn(0.38)
+        sleep_fn(random.uniform(0.40, 0.65))
         screen, found, cur_sig = _scan()
         if found is not None:
             return _settle_hit(screen, found), tuple(seen_ordered)
@@ -428,7 +429,7 @@ def _confirm_soul_equip_dialog(
         )
         # Size 参数顺序为 (height, width)
         bot.controller.click(confirm_pt, Size(40, 130))
-        sleep_fn(0.22)
+        sleep_fn(random.uniform(0.35, 0.60))
         after = bot.capturer.capture()
         next_pt = inspect_battle_preset_confirm(after)
         if next_pt is None:
@@ -455,7 +456,7 @@ def _dismiss_popup_if_open(
     screen = bot.capturer.capture()
     if is_battle_preset_popup_open(screen, scene, target_group=target_group):
         bot.controller.click(layout.dismiss_point, Size(40, 40))
-        sleep_fn(0.14)
+        sleep_fn(random.uniform(0.35, 0.55))
 
 
 def apply_battle_preset(
@@ -508,7 +509,7 @@ def apply_battle_preset(
                 retries,
             )
             bot.controller.click(layout.entry_center, layout.entry_size)
-            sleep_fn(0.25)
+            sleep_fn(random.uniform(0.35, 0.60))
             deadline = time_fn() + max(0.5, open_timeout)
             while True:
                 frame = bot.capturer.capture()
@@ -559,7 +560,7 @@ def apply_battle_preset(
             result.matched_group = matched_grp
             logger.info("选择预设分组「%s」@ (%d, %d)", matched_grp, grp_pt.x, grp_pt.y)
             bot.controller.click(grp_pt, Size(40, 110))
-            sleep_fn(0.30)
+            sleep_fn(random.uniform(0.35, 0.60))
 
             team_hit, seen_teams = _search_scrollable_roi(
                 bot,
@@ -603,7 +604,7 @@ def apply_battle_preset(
                         grp_item.text.strip(),
                     )
                     bot.controller.click(grp_pt, Size(40, 110))
-                    sleep_fn(0.30)
+                    sleep_fn(random.uniform(0.35, 0.60))
                     team_hit, grp_seen = _search_scrollable_roi(
                         bot,
                         roi=layout.team_roi,
@@ -665,7 +666,7 @@ def apply_battle_preset(
                     retries,
                 )
                 bot.controller.click(equip_pt, Size(26, 26))
-                sleep_fn(0.25)
+                sleep_fn(random.uniform(0.35, 0.60))
 
                 deadline = time_fn() + max(0.5, confirm_popup_timeout)
                 while True:
@@ -754,7 +755,7 @@ def apply_battle_preset(
 
         logger.info("选中预设阵容「%s」@ (%d, %d)", matched_team, team_pt.x, team_pt.y)
         bot.controller.click(team_pt, Size(44, 240))
-        sleep_fn(0.28)
+        sleep_fn(random.uniform(0.35, 0.60))
         after_select = bot.capturer.capture()
         detected_deploy = inspect_battle_preset_deploy(after_select, scene)
 
@@ -786,7 +787,7 @@ def apply_battle_preset(
                 retries,
             )
             bot.controller.click(btn_pt, Size(36, 110))
-            sleep_fn(0.20)
+            sleep_fn(random.uniform(0.35, 0.60))
 
             deadline = time_fn() + max(0.5, confirm_popup_timeout)
             while True:

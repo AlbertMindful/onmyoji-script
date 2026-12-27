@@ -152,9 +152,9 @@ class ExplorationConfig:
     steps_per_sweep: int = 3
     max_empty_sweeps: int = 2
     poll_interval: float = 0.08
-    action_delay_range: tuple[float, float] = (0.04, 0.11)
-    walk_delay_range: tuple[float, float] = (0.22, 0.38)
-    settle_delay_range: tuple[float, float] = (0.04, 0.09)
+    action_delay_range: tuple[float, float] = (0.35, 0.60)
+    walk_delay_range: tuple[float, float] = (0.35, 0.60)
+    settle_delay_range: tuple[float, float] = (0.30, 0.55)
 
 
 DEFAULT_BATTLE_TIMING_CACHE = Path("configs") / "battle_timings.json"
@@ -1170,6 +1170,7 @@ class ExplorationRunner:
                 poll_step = self.config.poll_interval if self.config.poll_interval > 0 else 0.15
                 while self._now() < popup_deadline:
                     if self.bot.exists_scene_element(SceneElement.BTN_EXPLORE_EXIT_CONFIRM):
+                        self._human_pause(self.config.action_delay_range)
                         break
                     self._sleep(min(poll_step, max(0.0, popup_deadline - self._now())))
 
