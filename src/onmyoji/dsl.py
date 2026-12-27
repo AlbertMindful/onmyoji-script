@@ -4243,7 +4243,7 @@ stop when elapsed >= duration or spent >= budget
 keep reserve
 ```
 
-- `stop when <条件>`：全局停止护栏，条件满足时在每个动作检查点自动收尾。
+- `stop when <条件>`：全局停止护栏，条件满足时在每个动作检查点自动收尾；顶层 `or` 分支中的体力上限（如 `spent >= budget`）还会自动换算剩余预算注入 `explore` 与非业原火 `soul_zone` 的 `max_stamina`。
 - `keep <体力值>`：自动为所有耗体任务注入保底体力，并维护 `stamina_low` 状态。
 
 ## 2. 响应式守护（`whenever`）与循环（`repeat`）

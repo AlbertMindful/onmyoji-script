@@ -1,16 +1,17 @@
 # Onmyoji Custom Script API Reference
 
-内置脚本采用纯英文、自然可读的安全 Python 子集，可在 TUI 中按 `e` 打开编辑器编写并保存为自定义配置（与内置任务一样可直接加入执行顺序）。
+内置脚本支持**高层声明式 `.oas` 语法**与**底层安全 Python 子集（IR）**，可在 TUI 中按 `e` 打开编辑器编写并保存为自定义配置，或直接在 `configs/scripts/*.oas` 中编辑（自动热重载）。
 
 ## 1. 任务对象与方法
 
-所有任务均提供 3 个方法，其中 `run_when` 与 `run_until` 的条件参数均支持**惰性求值**（运行前及每轮结束后实时读取最新状态）和**默认条件**。
+所有 8 个内置任务对象均提供 `.run(...)` 与 `.preset(...)`。其中 `explore`、`realm_raid`、`soul_zone`、`awakening_zone` 额外提供 `.run_when()`、`.run_until()`、`.run_while()`（条件参数均支持**惰性求值**与默认条件）；`equip_souls` 提供 `.use()`、`.ensure()`、`.run_when()`。
 
 ### `explore`（探索副本）
 
 - `explore.run(...)`：执行一次探索。
 - `explore.run_when(condition=not tickets_full and has_stamina, ...)`：条件为真时执行。
 - `explore.run_until(condition=tickets_full or not has_stamina, ..., max_iterations=200)`：循环执行直到条件为真（遇体力不足、满券或零进度自动安全退出）。
+- `explore.run_while(condition=has_stamina and not tickets_full, ..., max_iterations=200)`：条件为真时循环执行。
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -18,69 +19,180 @@
 | `chapters` | `1` | 单次调用最多刷取章节数（`0` 不限） |
 | `buffs` | `None` | 目标怪物 Buff：`"exp"` / `"coin"` / `"drop"` 或列表如 `["exp", "drop"]` |
 | `buff_mode` | `"any"` | Buff 匹配模式：`"any"`（任一）或 `"all"`（全部） |
+| `preset_team` | `""` | 战斗准备界面预设阵容：`"分组/阵容"` 或 `"阵容"`（留空不切） |
+| `bonuses` | `None` | 智能管理加成：如 `["exp_100", "coin_100"]` |
 | `stop_on_full` | `True` | 突破券满（如 30/30）时自动停止 |
 | `max_battles` | `0` | 单次最大战斗数（`0` 不限） |
 | `max_stamina` | `None` | 最大消耗体力上限（`None` 不限） |
 | `min_stamina` | `3` | 低于该体力时停止 |
 | `repeat` | `True` | 刷完章节后是否自动重进 |
-| `entry` | `(1450, 680)` | 探索大地图章节入口坐标 |
+| `entry` | `(1450, 635)` | 探索大地图章节入口坐标 |
+| `exit_no_target` | `True` | 无目标 Buff 怪时退出章节重进 |
+| `expected_battle_duration` | `8.0` | 初始单场战斗时长估计（首战自动校准并按难度/阵容锁定） |
 
 ### `realm_raid`（结界突破）
 
-- `realm_raid.run(...)`：执行结界突破（默认 `rounds=0`，刷光所有突破券）。
-- `realm_raid.run_when(condition=has_tickets, ...)`：条件为真时执行。
-- `realm_raid.run_until(condition=tickets_empty, ..., max_iterations=200)`：循环执行直到条件为真（未指定 `rounds`/`max_battles` 时默认每步 `rounds=1` 便于逐轮重新判断条件）。
+- `realm_raid.run(...)`：执行结界突破（默认 `rounds=0`，刷光可用突破券）。
+- `realm_raid.run_when(condition=has_tickets, ...)` / `run_until(condition=tickets_empty, ...)` / `run_while(condition=has_tickets, ...)`：`run_until` / `run_while` 未指定 `rounds`/`max_battles` 时默认每步 `rounds=1`。
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `rounds` | `0`（`run_until` 下单步 `1`） | 最多刷取页数（1 页 = 9 格满页自动刷新，`0` 表示刷光突破券） |
-| `max_attempts` | `2` | 同一玩家最多尝试次数 |
+| `rounds` | `0`（循环方法单步 `1`） | 最多刷取页数（1 页 = 9 格，`0` 表示刷光突破券） |
+| `max_battles` | `0` | 单次最大战斗数（`0` 不限） |
+| `max_attempts` | `2` | 同一目标最多尝试次数 |
 | `refresh_on_fail` | `True` | 达到 `max_attempts` 仍失败时自动刷新 |
 | `auto_refresh` | `True` | 允许自动刷新突破面板 |
+| `skip_failed` | `True` | 跳过已失败目标 |
 | `min_tickets` | `1` | 低于该突破券数量时停止 |
-| `max_battles` | `0` | 单次最大战斗数（`0` 不限） |
+| `preset_team` | `""` | 战斗准备界面预设阵容（留空不切） |
+| `bonuses` | `None` | 智能管理加成（自动回庭院切换）：如 `["coin_100"]` |
+
+### `soul_zone`（御魂副本）
+
+- 支持 `.run()` / `.run_when(condition=has_stamina, ...)` / `.run_until(condition=not has_stamina, ...)` / `.run_while(condition=has_stamina, ...)` / `.preset()`。
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `dungeon` | `"orochi"` | 副本：`"orochi"`（八岐大蛇）/ `"sougenbi"`（业原火）/ `"himiko"`（日轮之陨）/ `"sea"`（永生之海） |
+| `stage` | `""`（按副本默认） | 层数，如 `"悲鸣"` / `"神罚"` / `"拾层"` / `"痴之阵"` / `"日蚀"` / `"肆层"` |
+| `max_battles` | `1` | 单次最大战斗数（`0` 不限） |
+| `max_stamina` | `None` | 最大消耗体力上限（`None` 不限） |
+| `min_stamina` | `12` | 低于该体力时停止 |
+| `preset_team` | `""` | 战斗准备界面预设阵容（留空不切） |
+| `bonuses` | `None` | 智能管理加成：如 `["soul", "coin_100"]` |
+| `stop_on_storage_full` | `True` | 御魂满仓时自动停止 |
+| `lock_team` | `True` | 开战前确保锁定阵容 |
+| `auto_battle` | `True` | 战斗中自动切换为「自动」 |
+| `max_stage_scrolls` | `5` | 层数列表最大滑动次数 |
+
+### `awakening_zone`（觉醒材料副本）
+
+- 支持 `.run()` / `.run_when(condition=has_stamina, ...)` / `.run_until(condition=not has_stamina, ...)` / `.run_while(condition=has_stamina, ...)` / `.preset()`。
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `dungeon` | `"fire"` | 麒麟类型：`"fire"` / `"wind"` / `"water"` / `"thunder"` |
+| `stage` | `"拾层"` | 目标层数（`"壹层"` ~ `"拾层"`） |
+| `max_battles` | `1` | 单次最大战斗数（`0` 不限） |
+| `max_stamina` | `None` | 最大消耗体力上限（`None` 不限） |
+| `min_stamina` | `6` | 低于该体力时停止 |
+| `preset_team` | `""` | 战斗准备界面预设阵容（留空不切） |
+| `bonuses` | `None` | 智能管理加成：如 `["awakening"]` |
+| `lock_team` | `True` | 开战前确保锁定阵容 |
+| `auto_battle` | `True` | 战斗中自动切换为「自动」 |
+| `max_stage_scrolls` | `4` | 层数列表最大滑动次数 |
+
+### `secret_zone`（秘闻副本）
+
+- 支持 `.run(...)` 与 `.preset(...)`。
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `zone_name` | `""` | 秘闻副本名；留空默认进入左上每周轮换秘闻（竞速/百战） |
+| `stage` | `""` | 目标层数；留空直接打当前已选中层 |
+| `max_battles` | `10` | 最大战斗数（`0` 不限） |
+| `max_stamina` | `None` | 最大消耗体力上限 |
+| `min_stamina` | `3` | 低于该体力时停止 |
+| `stop_on_defeat` | `True` | 战斗失败时立即停止 |
+| `preset_team` | `""` | 战斗准备界面预设阵容 |
+
+### `shikigami_challenge`（式神挑战）
+
+- 支持 `.run(...)` 与 `.preset(...)`。
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `chapter_name` | `""` | 目标探索章节名 |
+| `shikigami_name` | `""` | 目标式神名 |
+| `max_battles` | `1` | 最大战斗数（`0` 不限） |
+| `min_tickets` | `1` | 低于该挑战券数量时停止 |
+| `max_tickets` | `None` | 最大消耗挑战券数 |
+| `stop_on_defeat` | `True` | 战斗失败时立即停止 |
+| `preset_team` | `""` | 战斗准备界面预设阵容 |
+
+### `wanted_quests`（悬赏封印）
+
+- 支持 `.run(...)` 与 `.preset(...)`。
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `skip_demon_seal` | `True` | 跳过妖气封印 |
+| `allow_challenge_ticket` | `True` | 允许使用挑战券打式神挑战 |
+| `max_bounties` | `4` | 最多处理悬赏任务数量 |
+| `max_battles` | `0` | 总战斗场数上限（`0` 不限） |
+| `preset_team` | `""` | 统一预设阵容 |
+
+### `equip_souls`（式神录装备御魂）
+
+- `equip_souls.run(team, group="", return_after=True, skip_if_same=False, max_group_scrolls=4, max_team_scrolls=6)`（支持 `team="分组/阵容"` 简写）
+- `equip_souls.use(team, ...)`：`.run()` 的简写
+- `equip_souls.ensure(team, ...)`：当前已是该阵容时自动跳过
+- `equip_souls.run_when(condition, team, ...)`：条件为真时切换
 
 ## 2. 实时状态变量（只读）
 
-每次读取都会自动同步最新游戏状态：
+每次读取都会自动同步最新游戏状态（也可通过 `state.<属性>` 访问）：
 
 | 变量 | 类型 | 说明 |
 | --- | --- | --- |
 | `tickets` / `ticket_cap` | `int \| None` / `int` | 当前突破券与上限（通常为 `30`） |
-| `tickets_full` | `bool` | 突破券已满（`tickets >= ticket_cap`） |
-| `tickets_empty` | `bool` | 突破券为 0（`tickets <= 0`） |
+| `tickets_full` / `tickets_empty` | `bool` | 突破券已满（`>= cap`）/ 已空（`<= 0`） |
 | `has_tickets` | `bool` | 仍有突破券（`tickets > 0` 或尚未检测） |
 | `stamina` / `stamina_spent` | `int \| None` / `int` | 当前体力 / 累计消耗体力 |
 | `has_stamina` | `bool` | 体力充足（`>= 3` 且未触发体力耗尽） |
 | `battles` / `wins` / `losses` | `int` | 累计战斗 / 胜利 / 失败场次 |
+| `win_rate` | `float` | 胜率百分比（`0 ~ 100`） |
+| `elapsed_seconds` / `elapsed_minutes` / `elapsed_hours` | `float` | 脚本已运行时长（秒 / 分钟 / 小时） |
+| `stamina_per_hour` | `float` | 当前每小时体力消耗效率 |
+| `current_team` / `current_group` | `str` | 最近切换的预设阵容与分组 |
 | `last_stop_reason` | `str` | 上一次任务停止原因 |
 
-## 3. 辅助函数
+## 3. 辅助函数与复用接口
 
+- `farm_cycle(until=None, target_stamina=None, max_minutes=None, max_cycles=0, explore_team=None, raid_team=None, buffs=None, leave_tickets=0, ...)`：探索 ↔ 结界突破一键循环。
+- `param(name, default=None)`：读取传入参数或返回默认值（高层语法中由 `params:` 块自动生成）。
+- `run_script(name, **params)`：调用 `configs/scripts/` 或 `src/onmyoji/builtin_scripts/` 中的其他 `.oas` 脚本。
 - `return_courtyard()`：导航返回庭院。
-- `wait(seconds=1.0)`：暂停指定秒数（默认 `1.0` 秒，支持 TUI 暂停/停止打断）。
+- `shutdown_emulator()`：关闭安卓模拟器（ADB 关机 + macOS MuMu 优雅退出兜底）。
+- `wait(seconds=1.0)`：暂停指定秒数（支持 TUI 暂停/停止打断）。
 - `log(*args)`：写入运行日志；不传参数时自动输出当前战绩、已耗体力与突破券摘要。
+- `stop(reason="")`：安全提前结束脚本。
+
+> 智能加成名称（`bonuses` 参数或高层 `bonus` 子句）支持：`"awakening"`、`"soul"`、`"coin_100"`（或 `"coin100"`）、`"exp_100"`（或 `"exp100"`）、`"exp_50"`（或 `"exp50"`）及对应中文别名。
 
 ## 4. 语法与运算符
 
-- **逻辑运算符**：仅使用英文 `and`、`or`、`not`（不支持位运算符 `&`、`|`、`~`）。
-- **数学与比较运算符**：`+` `-` `*` `/` `//` `%` 与 `==` `!=` `<` `<=` `>` `>=` `in` `not in`。
-- **控制流**：`while`、`for ... in range(...)`、`if / elif / else`、`break`、`continue`、局部变量赋值与 `+=` / `-=`。
+- **高层声明式 `.oas`**：支持 `params:`、`stop when`（自动向探索/御魂注入剩余体力预算）、`keep`、`whenever`、`repeat:` / `repeat N:` / `repeat until/while`、`task`、`on <event>`、`finally:`、`bonus`、`shutdown`，详见 `docs/dsl_guide.md`。
+- **底层 IR 运算符**：逻辑运算符仅用 `and`、`or`、`not`（禁止 `&`、`|`、`~`）；支持算术 `+ - * / // %`、比较 `== != < <= > >= in not in is is not`。
+- **控制流与表达式**：`while`、`for`、`if / elif / else`、三元表达式、`def / return`、`break`、`continue`、f-string、列表/字典/集合推导式、切片与元组解包。
 
 ## 5. 常用示例
 
-```python
-# 直接传入条件表达式，读起来接近自然英文
-while has_stamina or has_tickets:
-    explore.run_until(tickets_full or not has_stamina, buffs=["exp", "drop"])
-    realm_raid.run_until(tickets_empty)
+```oas
+# 高层声明式：限时限体托管 + 满券清突破 + 收尾关模拟器
+params:
+    budget  = 1000 stamina
+    reserve = 200 stamina
 
-log()
-return_courtyard()
+stop when elapsed >= 2h or spent >= budget
+keep reserve
+
+whenever tickets full:
+    raid with "默认/结界突破" until tickets empty
+
+repeat:
+    explore hard (exp, drop) with "默认/探索" bonus (exp100, coin100) for 2 chapters
+    orochi "悲鸣" with "御魂/魂土" bonus soul for 15 battles
+        on storage_full -> explore hard (exp, drop) with "默认/探索" until tickets full
+
+finally:
+    log f"完成：{battles} 场，耗体 {stamina_spent}"
+    return courtyard
+    shutdown emulator
 ```
 
 ```python
-# 先为条件命名（命名条件会在 run_until / run_when / while 中每轮动态重新求值）
+# 底层 IR：命名条件（在 run_until / run_when / while 中每轮动态重新求值）
 stop_explore = tickets_full or stamina_spent >= 300
 can_continue = stamina_spent < 300 and (has_stamina or has_tickets)
 
