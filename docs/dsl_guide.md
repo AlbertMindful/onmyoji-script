@@ -56,9 +56,16 @@ finally:
   - `explore [hard|normal] [(exp, drop, coin)] [with "阵容"] [bonus (exp100, coin100)] [for N chapters|battles | until <条件> | while <条件>]`
   - `raid [with "阵容"] [bonus coin100] [attempts N] [leave N tickets] [for N rounds|battles | until <条件> | while <条件>]`
   - `orochi | himiko | sea | sougenbi ["层数"] [with "阵容"] [bonus soul] [for N battles | until <条件> | while <条件>]`
+  - `awaken [fire|wind|water|thunder] ["拾层"] [with "阵容"] [bonus awakening] [for N battles | until <条件> | while <条件>]`（也支持 `awakening` 别名及中文 `火`/`风`/`水`/`雷`）
+  - `secret ["层数"] [with "阵容"] [for N battles]`（秘闻副本）
+  - `challenge ["章节"] ["式神"] [with "阵容"] [for N battles]`（式神挑战）
+  - `wanted [with "阵容"] [for N battles]`（悬赏封印）
   - `equip "阵容"`（切换御魂预设，已是该阵容时自动跳过）
-  - `run <目标> [with "阵容"] [bonus ...] [for N battles|chapters|rounds]`（调用 `soul` 参数、本地 `task`、内置脚本如 `awakening_zone` / `wanted_quests` / `secret_zone` / `shikigami_challenge` 或其他 `.oas` 脚本）
+  - `run <目标> [with "阵容"] [bonus ...] [for N battles|chapters|rounds]`（调用 `soul` 参数、本地 `task`、内置脚本或其他 `.oas` 脚本）
   - `wait 2s`、`log "..."`、`return courtyard`、`shutdown`（或 `shutdown emulator`，通过 ADB 关机 + macOS MuMu 优雅退出兜底）、`stop ["原因"]`
+- **自然条件表达**：
+  - 支持 `tickets [is] full`、`tickets [is] empty`、`tickets [is] not empty`（编译为 `has_tickets`，未读到时安全放行）、`stamina [is] empty`（编译为 `not has_stamina`）、`stamina [is] not empty`（编译为 `has_stamina`）、`stamina_low`、`elapsed >= 2h`、`spent >= 1200 stamina`。
+  - 底层 IR 保留标准 Python `None`（代表“尚未读取/未知”，区别于已耗尽的 `0`），推荐在底层 IR 直接使用 `has_tickets`、`tickets_empty`、`has_stamina`。
 - **智能加成管理（`bonus`）**：
   - 支持 `awakening`（觉醒）、`soul`（御魂）、`coin50` / `coin_50`（金币 50%）、`coin100` / `coin_100`（金币 100%）、`exp100` / `exp_100`（经验 100%）、`exp50` / `exp_50`（经验 50%），多个加成用括号包裹如 `bonus (soul, coin100)`，单个可省略括号如 `bonus soul`。
   - 弹窗条目较多时会自动下滑翻页查找；若所选加成当前账号未拥有或已过期，将输出警告并跳过该项继续运行，不会中断任务。

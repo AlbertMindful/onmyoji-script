@@ -41,6 +41,16 @@ from typing import Optional
 from onmyoji.tasks.bonus import normalize_bonus
 
 _SOUL_DUNGEONS: frozenset[str] = frozenset({"orochi", "himiko", "sea", "sougenbi"})
+_AWAKENING_DUNGEONS: dict[str, str] = {
+    "fire": "fire",
+    "wind": "wind",
+    "water": "water",
+    "thunder": "thunder",
+    "火": "fire",
+    "风": "wind",
+    "水": "water",
+    "雷": "thunder",
+}
 _BUFF_NAMES: frozenset[str] = frozenset({"exp", "coin", "drop"})
 
 _HIGH_LEVEL_TOP_PREFIXES: tuple[str, ...] = (
@@ -59,6 +69,11 @@ _HIGH_LEVEL_TOP_PREFIXES: tuple[str, ...] = (
     "himiko ",
     "sea ",
     "sougenbi ",
+    "awaken ",
+    "awakening ",
+    "secret ",
+    "challenge ",
+    "wanted ",
     "equip ",
     "run ",
     "return courtyard",
@@ -72,6 +87,11 @@ _HIGH_LEVEL_EXACT_LINES: frozenset[str] = frozenset(
         "himiko",
         "sea",
         "sougenbi",
+        "awaken",
+        "awakening",
+        "secret",
+        "challenge",
+        "wanted",
         "return courtyard",
         "shutdown",
         "shutdown emulator",
@@ -226,8 +246,16 @@ def _convert_time_match(m: re.Match[str]) -> str:
 
 
 def _lower_expr_segment(seg: str) -> str:
-    seg = re.sub(r"\btickets\s+full\b", "tickets_full", seg)
+    seg = re.sub(r"\btickets\s+is\s+not\s+empty\b", "has_tickets", seg)
+    seg = re.sub(r"\btickets\s+not\s+empty\b", "has_tickets", seg)
+    seg = re.sub(r"\btickets\s+is\s+empty\b", "tickets_empty", seg)
     seg = re.sub(r"\btickets\s+empty\b", "tickets_empty", seg)
+    seg = re.sub(r"\btickets\s+is\s+full\b", "tickets_full", seg)
+    seg = re.sub(r"\btickets\s+full\b", "tickets_full", seg)
+    seg = re.sub(r"\bstamina\s+is\s+not\s+empty\b", "has_stamina", seg)
+    seg = re.sub(r"\bstamina\s+not\s+empty\b", "has_stamina", seg)
+    seg = re.sub(r"\bstamina\s+is\s+empty\b", "(not has_stamina)", seg)
+    seg = re.sub(r"\bstamina\s+empty\b", "(not has_stamina)", seg)
     seg = re.sub(r"\bspent\b", "stamina_spent", seg)
     seg = re.sub(r"\belapsed\b", "elapsed_seconds", seg)
     seg = _UNIT_LITERAL_RE.sub(r"\1", seg)
@@ -927,6 +955,126 @@ class _Compiler:
                 args_str = ", ".join([_wrap_while(while_cond), *kwargs])
                 return f"soul_zone.run_while({args_str})", True
             return f"soul_zone.run({', '.join(kwargs)})", True
+
+        # 3b. Awakening zone: `awaken [fire|wind|water|thunder] ["拾层"] [with ...] [bonus ...] [for N battles | until ... | while ...]`
+        if head in ("awaken", "awakening"):
+            kwargs = []
+            dungeon_val: Optional[str] = None
+            stage_val: Optional[str] = None
+            for p in positional:
+                cleaned_p = p.strip().strip("'\"").lower()
+                if dungeon_val is None and cleaned_p in _AWAKENING_DUNGEONS:
+                    dungeon_val = _AWAKENING_DUNGEONS[cleaned_p]
+                elif stage_val is None:
+                    stage_val = p
+                else:
+                    raise HighLevelSyntaxError(
+                        f"Line {lineno}: Unexpected token {p!r} in {head} statement"
+                    )
+            if dungeon_val is not None:
+                kwargs.append(f'dungeon="{dungeon_val}"')
+            if stage_val is not None:
+                kwargs.append(f"stage={stage_val}")
+            if team_expr is not None:
+                kwargs.append(f"preset_team={team_expr}")
+            if bonus_expr is not None:
+                kwargs.append(f"bonuses={bonus_expr}")
+            if self.keep_expr is not None:
+                kwargs.append("min_stamina=hl_keep_stamina")
+            max_stamina_expr = self._remaining_stamina_expr()
+            if max_stamina_expr is not None:
+                kwargs.append(f"max_stamina={max_stamina_expr}")
+            if for_count is not None:
+                if for_unit == "battle":
+                    kwargs.append(f"max_battles={for_count}")
+                else:
+                    raise HighLevelSyntaxError(
+                        f"Line {lineno}: Unsupported unit '{for_unit}' for {head} (use battles)"
+                    )
+            if until_cond is not None:
+                args_str = ", ".join([_wrap_until(until_cond), *kwargs])
+                return f"awakening_zone.run_until({args_str})", True
+            if while_cond is not None:
+                args_str = ", ".join([_wrap_while(while_cond), *kwargs])
+                return f"awakening_zone.run_while({args_str})", True
+            return f"awakening_zone.run({', '.join(kwargs)})", True
+
+        # 3c. Secret zone: `secret ["层数"] [with ...] [for N battles]`
+        if head == "secret":
+            if until_cond is not None or while_cond is not None:
+                raise HighLevelSyntaxError(
+                    f"Line {lineno}: 'secret' does not support until/while (use 'for N battles')"
+                )
+            kwargs = []
+            if len(positional) > 1:
+                raise HighLevelSyntaxError(
+                    f"Line {lineno}: Unexpected token {positional[1]!r} in secret statement"
+                )
+            if len(positional) == 1:
+                kwargs.append(f"stage={positional[0]}")
+            if team_expr is not None:
+                kwargs.append(f"preset_team={team_expr}")
+            if for_count is not None:
+                if for_unit == "battle":
+                    kwargs.append(f"max_battles={for_count}")
+                else:
+                    raise HighLevelSyntaxError(
+                        f"Line {lineno}: Unsupported unit '{for_unit}' for secret (use battles)"
+                    )
+            return f"secret_zone.run({', '.join(kwargs)})", True
+
+        # 3d. Shikigami challenge: `challenge ["章节"] ["式神"] [with ...] [for N battles]`
+        if head == "challenge":
+            if until_cond is not None or while_cond is not None:
+                raise HighLevelSyntaxError(
+                    f"Line {lineno}: 'challenge' does not support until/while (use 'for N battles')"
+                )
+            kwargs = []
+            if len(positional) > 2:
+                raise HighLevelSyntaxError(
+                    f"Line {lineno}: Unexpected token {positional[2]!r} in challenge statement"
+                )
+            if len(positional) == 2:
+                kwargs.append(f"chapter_name={positional[0]}")
+                kwargs.append(f"shikigami_name={positional[1]}")
+            elif len(positional) == 1:
+                raw_one = positional[0].strip().strip("'\"")
+                if raw_one.startswith("第") and "章" in raw_one:
+                    kwargs.append(f"chapter_name={positional[0]}")
+                else:
+                    kwargs.append(f"shikigami_name={positional[0]}")
+            if team_expr is not None:
+                kwargs.append(f"preset_team={team_expr}")
+            if for_count is not None:
+                if for_unit == "battle":
+                    kwargs.append(f"max_battles={for_count}")
+                else:
+                    raise HighLevelSyntaxError(
+                        f"Line {lineno}: Unsupported unit '{for_unit}' for challenge (use battles)"
+                    )
+            return f"shikigami_challenge.run({', '.join(kwargs)})", True
+
+        # 3e. Wanted quests: `wanted [with ...] [for N battles]`
+        if head == "wanted":
+            if until_cond is not None or while_cond is not None:
+                raise HighLevelSyntaxError(
+                    f"Line {lineno}: 'wanted' does not support until/while (use 'for N battles')"
+                )
+            if positional:
+                raise HighLevelSyntaxError(
+                    f"Line {lineno}: Unexpected token {positional[0]!r} in wanted statement"
+                )
+            kwargs = []
+            if team_expr is not None:
+                kwargs.append(f"preset_team={team_expr}")
+            if for_count is not None:
+                if for_unit == "battle":
+                    kwargs.append(f"max_battles={for_count}")
+                else:
+                    raise HighLevelSyntaxError(
+                        f"Line {lineno}: Unsupported unit '{for_unit}' for wanted (use battles)"
+                    )
+            return f"wanted_quests.run({', '.join(kwargs)})", True
 
         # 4. `run <target> ...`
         if head == "run":

@@ -3538,6 +3538,10 @@ _HIGH_LEVEL_TOP_COMPLETIONS: tuple[CompletionItem, ...] = (
     CompletionItem("himiko", "himiko ", "task", "action", "日轮之陨：himiko '日蚀' [with '阵容'] [for N battles | until ...]"),
     CompletionItem("sea", "sea ", "task", "action", "永生之海：sea '肆层' [with '阵容'] [for N battles | until ...]"),
     CompletionItem("sougenbi", "sougenbi ", "task", "action", "业原火：sougenbi '痴之阵' [with '阵容'] [for N battles | until ...]"),
+    CompletionItem("awaken", "awaken ", "task", "action", "觉醒副本：awaken [fire|wind|water|thunder] '拾层' [with '阵容'] [bonus awakening] [for N battles | until ...]"),
+    CompletionItem("secret", "secret ", "task", "action", "秘闻副本：secret ['层数'] [with '阵容'] [for N battles]"),
+    CompletionItem("challenge", "challenge ", "task", "action", "式神挑战：challenge ['章节'] ['式神'] [with '阵容'] [for N battles]"),
+    CompletionItem("wanted", "wanted", "task", "action", "悬赏封印：wanted [with '阵容'] [for N battles]"),
     CompletionItem("equip", "equip ", "task", "action", "切换御魂预设：equip '分组/阵容'"),
     CompletionItem("run", "run ", "task", "action", "执行已定义 task、soul 参数或外部 .oas 脚本"),
     CompletionItem("return courtyard", "return courtyard", "func", "action", "返回庭院"),
@@ -3633,11 +3637,33 @@ _HL_SOUL_STAGE_COMPLETIONS: dict[str, tuple[CompletionItem, ...]] = {
     ),
 }
 
+_HL_AWAKEN_MODIFIERS: tuple[CompletionItem, ...] = (
+    CompletionItem("fire", "fire ", "value", "业火轮", "火麒麟（业火轮）"),
+    CompletionItem("wind", "wind ", "value", "风转符", "风麒麟（风转符）"),
+    CompletionItem("water", "water ", "value", "水灵鲤", "水麒麟（水灵鲤）"),
+    CompletionItem("thunder", "thunder ", "value", "天雷鼓", "雷麒麟（天雷鼓）"),
+    CompletionItem('"拾层"', '"拾层" ', "value", "层数", "觉醒拾层"),
+    CompletionItem("with", "with ", "keyword", "team", "指定 preset_team，如 with '觉醒/速刷'"),
+    CompletionItem("bonus", "bonus ", "keyword", "bonuses", "智能管理加成，如 bonus awakening"),
+    CompletionItem("for", "for ", "keyword", "limit", "指定刷取场数，如 for 10 battles"),
+    CompletionItem("until", "until ", "keyword", "cond", "循环直到条件满足，如 until stamina is empty"),
+    CompletionItem("while", "while ", "keyword", "cond", "条件为真时持续刷，如 while stamina is not empty"),
+)
+
+_HL_SIMPLE_BATTLE_MODIFIERS: tuple[CompletionItem, ...] = (
+    CompletionItem("with", "with ", "keyword", "team", "指定 preset_team，如 with '分组/阵容'"),
+    CompletionItem("for", "for ", "keyword", "limit", "指定战斗场数，如 for 10 battles"),
+)
+
 _HL_CONDITION_COMPLETIONS: tuple[CompletionItem, ...] = (
     CompletionItem("elapsed", "elapsed ", "state", "seconds", "已运行时长（如 elapsed >= 2h / 90m）"),
     CompletionItem("spent", "spent ", "state", "stamina", "累计消耗体力（如 spent >= 1200 stamina）"),
     CompletionItem("tickets full", "tickets full", "state", "bool", "突破券已满（30/30）"),
     CompletionItem("tickets empty", "tickets empty", "state", "bool", "突破券已清空（== 0）"),
+    CompletionItem("tickets is empty", "tickets is empty", "state", "bool", "突破券已清空（== 0）"),
+    CompletionItem("tickets is not empty", "tickets is not empty", "state", "bool", "仍有突破券（未知时放行）"),
+    CompletionItem("stamina is empty", "stamina is empty", "state", "bool", "体力不足（等同 not has_stamina）"),
+    CompletionItem("stamina is not empty", "stamina is not empty", "state", "bool", "仍有足够体力（等同 has_stamina）"),
     CompletionItem("stamina_low", "stamina_low", "state", "bool", "体力触及 keep 保底线或不足"),
     CompletionItem("tickets", "tickets ", "state", "int", "当前突破券数量"),
     CompletionItem("stamina", "stamina ", "state", "int", "当前剩余体力"),
@@ -3686,6 +3712,11 @@ _HL_CLAUSE_HINTS: dict[str, str] = {
     "himiko": "语法: himiko \"日蚀\" [with \"分组/阵容\"] [bonus (soul, coin100)] [for N battles | until/while 条件]",
     "sea": "语法: sea \"肆层\" [with \"分组/阵容\"] [bonus soul] [for N battles | until/while 条件]",
     "sougenbi": "语法: sougenbi \"痴之阵\" [with \"分组/阵容\"] [bonus coin100] [for N battles | until/while 条件]",
+    "awaken": "语法: awaken [fire|wind|water|thunder] ['拾层'] [with '分组/阵容'] [bonus awakening] [for N battles | until/while 条件]",
+    "awakening": "语法: awakening [fire|wind|water|thunder] ['拾层'] [with '分组/阵容'] [bonus awakening] [for N battles | until/while 条件]",
+    "secret": "语法: secret ['层数'] [with '分组/阵容'] [for N battles]",
+    "challenge": "语法: challenge ['章节'] ['式神'] [with '分组/阵容'] [for N battles]",
+    "wanted": "语法: wanted [with '分组/阵容'] [for N battles]",
     "equip": "语法: equip \"分组/阵容\"  切换御魂预设（当前已是该阵容时自动跳过）",
     "run": "语法: run <soul参数|task名|脚本名> [with \"分组/阵容\"] [bonus ...] [for N battles|chapters|rounds]",
     "return courtyard": "语法: return courtyard  导航返回庭院",
@@ -4026,7 +4057,7 @@ def _get_high_level_completions(
         return col - len(prefix), _filter_items(keep_pool, prefix)
 
     # Extract head action word when there is at least one space after it
-    head_match = re.match(r"^(explore|raid|orochi|himiko|sea|sougenbi|run)\s+(.*)$", stripped)
+    head_match = re.match(r"^(explore|raid|orochi|himiko|sea|sougenbi|awaken|awakening|secret|challenge|wanted|run)\s+(.*)$", stripped)
     if not head_match:
         return None
     head, rest = head_match.group(1), head_match.group(2)
@@ -4077,6 +4108,10 @@ def _get_high_level_completions(
     elif head in _HL_SOUL_STAGE_COMPLETIONS:
         has_stage = bool(re.search(r'["\']', rest))
         pool = list(_HL_SOUL_MODIFIERS) if has_stage else list(_HL_SOUL_STAGE_COMPLETIONS[head]) + list(_HL_SOUL_MODIFIERS)
+    elif head in ("awaken", "awakening"):
+        pool = list(_HL_AWAKEN_MODIFIERS)
+    elif head in ("secret", "challenge", "wanted"):
+        pool = list(_HL_SIMPLE_BATTLE_MODIFIERS)
     elif head == "run":
         if not rest.strip() or (" " not in rest.strip() and not rest.endswith(" ")):
             pool = [s for s in user_syms if s.kind in ("task", "var")] + list(_HL_SOUL_MODIFIERS)
@@ -4274,7 +4309,12 @@ repeat:
   - `sea "肆层"`（永生之海）
   - `sougenbi "痴之阵"`（业原火，不耗体力）
   - 均支持追加 `with "分组/阵容"`、`bonus soul` / `bonus (soul, coin100)`、`for N battles`、`until <条件>`、`while <条件>`。
+- **觉醒副本**：`awaken [fire|wind|water|thunder] ["拾层"] [with "分组/阵容"] [bonus awakening] [for N battles | until/while 条件]`（也支持 `awakening` 别名及中文属性 `火`/`风`/`水`/`雷`）。
+- **秘闻副本**：`secret ["层数"] [with "分组/阵容"] [for N battles]`。
+- **式神挑战**：`challenge ["章节"] ["式神"] [with "分组/阵容"] [for N battles]`。
+- **悬赏封印**：`wanted [with "分组/阵容"] [for N battles]`。
 - **智能加成管理（`bonus`）**：支持 `awakening` / `soul` / `coin50` / `coin100` / `exp100` / `exp50`；支持弹窗内自动下滑查找，若所选加成当前账号未拥有或已过期会输出警告并继续运行，队列或脚本结束前自动关闭本次开启的所有加成。
+- **自然条件表达**：支持 `tickets [is] full`、`tickets [is] empty`、`tickets [is] not empty`、`stamina [is] empty`、`stamina [is] not empty`、`stamina_low`。
 - **切换御魂**：`equip "分组/阵容"`（已是该阵容时自动跳过）。
 - **调用子任务/脚本**：`run <soul参数 | task名 | 脚本名> [with "分组/阵容"] [for N battles]`。
 

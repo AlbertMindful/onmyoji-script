@@ -431,3 +431,33 @@ explore hard (exp) until tickets full
     assert state.stamina_consumed == 36
 
 
+def test_high_level_builtin_tasks_and_empty_predicates() -> None:
+    src = """
+keep 200 stamina
+stop when spent >= 500 stamina
+
+awaken fire "拾层" with "觉醒/速刷" bonus awakening while stamina is not empty
+awakening 雷 "捌层" for 5 battles
+secret "拾层" with "秘闻/反击" for 3 battles
+challenge "第十八章" "镰鼬" with "默认/探索" for 2 battles
+challenge "山兔" for 1 battles
+wanted with "悬赏/速刷" for 4 battles
+raid until tickets is empty
+explore hard (exp) while tickets is not empty and not stamina is empty
+"""
+    assert is_high_level_dsl(src) is True
+    ir = compile_high_level_dsl(src)
+    assert 'awakening_zone.run_while((has_stamina) and not (hl_stop or hl_done), dungeon="fire", stage="拾层", preset_team="觉醒/速刷", bonuses=["awakening"], min_stamina=hl_keep_stamina' in ir
+    assert 'awakening_zone.run(dungeon="thunder", stage="捌层", min_stamina=hl_keep_stamina' in ir
+    assert "max_battles=5" in ir
+    assert 'secret_zone.run(stage="拾层", preset_team="秘闻/反击", max_battles=3)' in ir
+    assert 'shikigami_challenge.run(chapter_name="第十八章", shikigami_name="镰鼬", preset_team="默认/探索", max_battles=2)' in ir
+    assert 'shikigami_challenge.run(shikigami_name="山兔", max_battles=1)' in ir
+    assert 'wanted_quests.run(preset_team="悬赏/速刷", max_battles=4)' in ir
+    assert "realm_raid.run_until((tickets_empty) or hl_stop or hl_done)" in ir
+    assert "explore.run_while((has_tickets and not (not has_stamina)) and not (hl_stop or hl_done)" in ir
+
+    assert validate_script(src) is not None
+
+
+
