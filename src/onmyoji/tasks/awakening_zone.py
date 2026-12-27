@@ -270,6 +270,7 @@ class AwakeningZoneStats:
     initial_stamina: Optional[int] = None
     last_stamina: Optional[int] = None
     stamina_consumed: int = 0
+    last_materials: Optional[tuple[Optional[int], Optional[int], Optional[int]]] = None
     stopped_scene: Scene = Scene.UNKNOWN
     stop_reason: Optional[AwakeningZoneStopReason] = None
     detail: str = ""
@@ -669,22 +670,38 @@ class AwakeningZoneRunner:
     def _refresh_resources(
         self, stats: AwakeningZoneStats, screen: Optional[np.ndarray]
     ) -> None:
-        """刷新觉醒材料详情页第二行右侧的体力余量。"""
-        if not self.config.check_stamina:
-            return
-        skip_stamina_ocr = (
-            stats.last_stamina is not None and stats.last_stamina >= 10000
-        )
-        if skip_stamina_ocr:
-            return
-        raw_stamina = self._get_text_on_frame(
-            SceneElement.OCR_AWAKENING_STAMINA, screen
-        )
-        parsed = parse_stamina(raw_stamina)
-        if parsed is not None:
-            if stats.initial_stamina is None:
-                stats.initial_stamina = parsed
-            stats.last_stamina = parsed
+        """刷新觉醒材料详情页的体力与高/中/低级觉醒材料余量。"""
+        if self.config.check_stamina:
+            skip_stamina_ocr = (
+                stats.last_stamina is not None and stats.last_stamina >= 10000
+            )
+            if not skip_stamina_ocr:
+                raw_stamina = self._get_text_on_frame(
+                    SceneElement.OCR_AWAKENING_STAMINA, screen
+                )
+                parsed = parse_stamina(raw_stamina)
+                if parsed is not None:
+                    if stats.initial_stamina is None:
+                        stats.initial_stamina = parsed
+                    stats.last_stamina = parsed
+
+        def _parse_mat(el: SceneElement) -> Optional[int]:
+            raw = self._get_text_on_frame(el, screen)
+            if not raw:
+                return None
+            digits = "".join(ch for ch in raw if ch.isdigit())
+            return int(digits) if digits else None
+
+        high = _parse_mat(SceneElement.OCR_AWAKENING_MATERIAL_HIGH)
+        mid = _parse_mat(SceneElement.OCR_AWAKENING_MATERIAL_MID)
+        low = _parse_mat(SceneElement.OCR_AWAKENING_MATERIAL_LOW)
+        if high is not None or mid is not None or low is not None:
+            prev = stats.last_materials or (None, None, None)
+            stats.last_materials = (
+                high if high is not None else prev[0],
+                mid if mid is not None else prev[1],
+                low if low is not None else prev[2],
+            )
 
     def _compute_stamina_consumed(self, stats: AwakeningZoneStats) -> int:
         by_battles = stats.battles_completed * max(0, self.config.stamina_per_battle)

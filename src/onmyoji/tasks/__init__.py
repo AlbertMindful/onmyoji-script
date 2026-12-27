@@ -73,6 +73,12 @@ from .realm_raid import (
     RealmTarget,
     scan_realm_targets,
 )
+from .resource_probe import (
+    RESOURCE_PROBE_GROUPS,
+    probe_resource_group,
+    read_visible_resources,
+    resolve_probe_group,
+)
 from .secret_zone import (
     SECRET_STAGE_NAMES,
     SecretZoneConfig,
@@ -183,6 +189,10 @@ __all__ = [
     "RealmRaidStopReason",
     "RealmTarget",
     "scan_realm_targets",
+    "RESOURCE_PROBE_GROUPS",
+    "probe_resource_group",
+    "read_visible_resources",
+    "resolve_probe_group",
     "SECRET_STAGE_NAMES",
     "SecretZoneConfig",
     "SecretZoneRunner",

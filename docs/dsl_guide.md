@@ -285,15 +285,32 @@ farm_cycle(
 farm_cycle(elapsed_hours >= 2 or stamina_spent >= 1000, buffs=["exp"])
 ```
 
-## 5. 实时状态变量
+## 5. 实时状态变量与智能按需探测
 
 在 `if`、`while`、`run_when` / `run_until` / `run_while` 或 `log()` 中都可以直接使用（也可通过 `state.<属性>` 访问）：
 
 - **突破券**：`tickets`、`ticket_cap`、`tickets_full`、`tickets_empty`、`has_tickets`
 - **体力**：`stamina`、`stamina_spent`、`has_stamina`
+- **探索地图资源**：`challenge_tickets`（式神挑战券）
+- **御魂蛇皮与上限**：`orochi_scales`（紫蛇皮/御魂上限当前值）、`orochi_scales_cap`（通常 8000）、`golden_scales`（金蛇皮/大蛇的逆鳞）
+- **觉醒材料（四麒麟高/中/低三级）**：
+  - 火麒麟：`fire_high`、`fire_mid`、`fire_low`
+  - 风麒麟：`wind_high`、`wind_mid`、`wind_low`
+  - 水麒麟：`water_high`、`water_mid`、`water_low`
+  - 雷麒麟：`thunder_high`、`thunder_mid`、`thunder_low`
+  - 最近一次进入的觉醒页快捷属性：`awakening_high`、`awakening_mid`、`awakening_low`
 - **战绩**：`battles`、`wins`、`losses`、`win_rate`（百分比）
 - **时长与效率**：`elapsed_seconds`、`elapsed_minutes`、`elapsed_hours`、`stamina_per_hour`
 - **预设与停止状态**：`current_team`、`current_group`、`last_stop_reason`
+
+### 智能按需跳转探测与 `refresh`
+
+由于蛇皮、觉醒材料、挑战券等状态仅在对应副本界面可见，解释器采用**被动顺带缓存 + 惰性按需探测**机制：
+
+1. **零开销顺带缓存**：当脚本正常在探索地图、八岐大蛇详情页或觉醒详情页刷本时，会自动读取并刷新该界面可见的全部资源状态。
+2. **用到才自动跳转**：当脚本首次求值某个尚未缓存的状态（例如 `if fire_high < 50:` 或 `while golden_scales < 500:`），解释器会先检查当前画面是否可见；若不可见，则自动导航至最小目标场景（必要时切换麒麟/八岐大蛇页签），**单帧一次性读取同屏全部资源**并写入缓存。脚本未引用的状态永远不会触发额外跳转。
+3. **主动刷新**：高层 `.oas` 可写 `refresh` / `refresh soul` / `refresh fire` / `refresh challenge_tickets`，底层 IR 可调用 `refresh("soul")` 强制重新探测最新数值。
+4. **自然空判断**：所有新增资源变量均支持高层 `<状态> is empty` / `<状态> is not empty` 表达（如 `if challenge_tickets is not empty:`）。
 
 ## 6. 语法与复用技巧
 

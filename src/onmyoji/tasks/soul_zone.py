@@ -340,6 +340,7 @@ class SoulZoneStats:
     last_stamina: Optional[int] = None
     stamina_consumed: int = 0
     last_storage: Optional[tuple[int, int]] = None
+    last_golden_scales: Optional[int] = None
     last_tickets: Optional[int] = None
     stopped_scene: Scene = Scene.UNKNOWN
     stop_reason: Optional[SoulZoneStopReason] = None
@@ -829,16 +830,21 @@ class SoulZoneRunner:
                         stats.initial_stamina = parsed
                     stats.last_stamina = parsed
 
-        if self.config.stop_on_storage_full and self.config.dungeon in (
-            SoulDungeon.OROCHI,
-            SoulDungeon.HIMIKO,
-        ):
+        if self.config.dungeon in (SoulDungeon.OROCHI, SoulDungeon.HIMIKO):
             raw_storage = self._get_text_on_frame(
                 SceneElement.OCR_SOUL_STORAGE, screen
             )
             parsed_storage = parse_soul_storage(raw_storage)
             if parsed_storage is not None:
                 stats.last_storage = parsed_storage
+        if self.config.dungeon is SoulDungeon.OROCHI:
+            raw_gold = self._get_text_on_frame(
+                SceneElement.OCR_SOUL_GOLDEN_SCALES, screen
+            )
+            if raw_gold:
+                gold_m = _INT_PATTERN.search(raw_gold.replace(",", "").replace(" ", ""))
+                if gold_m:
+                    stats.last_golden_scales = int(gold_m.group(1))
 
     def _compute_stamina_consumed(self, stats: SoulZoneStats) -> int:
         by_battles = stats.battles_completed * max(0, self.config.stamina_per_battle)

@@ -76,6 +76,7 @@ _HIGH_LEVEL_TOP_PREFIXES: tuple[str, ...] = (
     "wanted ",
     "equip ",
     "run ",
+    "refresh ",
     "return courtyard",
     "shutdown",
 )
@@ -92,6 +93,7 @@ _HIGH_LEVEL_EXACT_LINES: frozenset[str] = frozenset(
         "secret",
         "challenge",
         "wanted",
+        "refresh",
         "return courtyard",
         "shutdown",
         "shutdown emulator",
@@ -256,6 +258,24 @@ def _lower_expr_segment(seg: str) -> str:
     seg = re.sub(r"\bstamina\s+not\s+empty\b", "has_stamina", seg)
     seg = re.sub(r"\bstamina\s+is\s+empty\b", "(not has_stamina)", seg)
     seg = re.sub(r"\bstamina\s+empty\b", "(not has_stamina)", seg)
+    _res_names = (
+        "challenge_tickets|orochi_scales|golden_scales"
+        "|awakening_high|awakening_mid|awakening_low"
+        "|fire_high|fire_mid|fire_low"
+        "|wind_high|wind_mid|wind_low"
+        "|water_high|water_mid|water_low"
+        "|thunder_high|thunder_mid|thunder_low"
+    )
+    seg = re.sub(
+        rf"\b({_res_names})\s+(?:is\s+)?not\s+empty\b",
+        r"(\1 is not None and \1 > 0)",
+        seg,
+    )
+    seg = re.sub(
+        rf"\b({_res_names})\s+(?:is\s+)?empty\b",
+        r"(\1 is not None and \1 <= 0)",
+        seg,
+    )
     seg = re.sub(r"\bspent\b", "stamina_spent", seg)
     seg = re.sub(r"\belapsed\b", "elapsed_seconds", seg)
     seg = _UNIT_LITERAL_RE.sub(r"\1", seg)
@@ -690,6 +710,15 @@ class _Compiler:
         if text.startswith("log "):
             msg = text[len("log ") :].strip()
             return [f"log({msg})"], False
+        if text == "refresh":
+            return ["refresh()"], False
+        if text.startswith("refresh("):
+            return [text], False
+        if text.startswith("refresh "):
+            tgt = text[len("refresh ") :].strip()
+            if tgt and tgt[0] not in ("'", '"'):
+                tgt = f'"{tgt}"'
+            return [f"refresh({tgt})"], False
         if text.startswith("equip "):
             team = text[len("equip ") :].strip()
             return [f"equip_souls.ensure({team})"], True
@@ -704,8 +733,8 @@ class _Compiler:
 
         # Simple control / helper statements without inline fallbacks
         if (
-            txt in ("return courtyard", "shutdown", "shutdown emulator", "stop")
-            or txt.startswith(("stop ", "stop(", "wait ", "wait(", "log ", "log(", "equip "))
+            txt in ("return courtyard", "shutdown", "shutdown emulator", "stop", "refresh")
+            or txt.startswith(("stop ", "stop(", "wait ", "wait(", "log ", "log(", "equip ", "refresh ", "refresh("))
         ):
             if node.children:
                 raise HighLevelSyntaxError(

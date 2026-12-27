@@ -68,6 +68,7 @@ from onmyoji.tasks import (
     normalize_awakening_dungeon,
     normalize_bonuses,
     normalize_soul_dungeon,
+    probe_resource_group,
 )
 from onmyoji.types.scene import Scene
 from onmyoji.types.types import Point, Size
@@ -1909,6 +1910,20 @@ class QueueExecutor:
                     self._emit_snapshot(snapshot)
                     return ok
 
+                def _script_probe_resource(
+                    st: ScriptState, group: str, force: bool
+                ) -> set[str]:
+                    return probe_resource_group(
+                        bot,
+                        st,
+                        group,
+                        sleep_fn=_live_sleep,
+                        navigate_fn=lambda target: _navigate_with_control(
+                            bot, target, self.controller
+                        ),
+                        force=force,
+                    )
+
                 interp = ScriptInterpreter(
                     run_exploration=_script_run_explore,
                     run_realm_raid=_script_run_realm,
@@ -1920,6 +1935,7 @@ class QueueExecutor:
                     run_equip_souls=_script_run_equip_souls,
                     return_courtyard=_script_return_courtyard,
                     shutdown_emulator=_script_shutdown_emulator,
+                    resource_prober=_script_probe_resource,
                     sleep_fn=_live_sleep,
                     checkpoint_fn=self.controller.checkpoint,
                 )

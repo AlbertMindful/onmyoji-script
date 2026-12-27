@@ -344,6 +344,7 @@ class ExplorationStats:
     stamina_consumed: int = 0
     last_realm_tickets: Optional[tuple[int, int]] = None
     realm_tickets_gained: int = 0
+    last_challenge_tickets: Optional[int] = None
     stopped_scene: Scene = Scene.UNKNOWN
     stop_reason: Optional[StopReason] = None
     detail: str = ""
@@ -836,6 +837,20 @@ class ExplorationRunner:
             tickets = parse_realm_tickets(ticket_text)
             if tickets is not None:
                 stats.last_realm_tickets = tickets
+        elif scene == Scene.EXPLORATION_MAP:
+            ticket_text = self._get_text_on_frame(
+                SceneElement.OCR_EXPLORE_MAP_REALM_TICKET, screen
+            )
+            tickets = parse_realm_tickets(ticket_text)
+            if tickets is not None:
+                stats.last_realm_tickets = tickets
+            ct_text = self._get_text_on_frame(
+                SceneElement.OCR_EXPLORE_CHALLENGE_TICKET, screen
+            )
+            if ct_text:
+                ct_m = _INT_PATTERN.search(ct_text.replace(",", "").replace(" ", ""))
+                if ct_m:
+                    stats.last_challenge_tickets = int(ct_m.group(1))
 
     def _compute_stamina_consumed(self, stats: ExplorationStats) -> int:
         """计算已消耗体力（兼容 '4.1万' 粗粒度显示与精确数值显示）。"""

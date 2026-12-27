@@ -125,6 +125,8 @@ class SceneElement(enum.Enum):
     BTN_SIX_REALMS = enum.auto()
     BTN_CONTRACT_REALM = enum.auto()
     LABEL_MAIN_STORY = enum.auto()
+    OCR_EXPLORE_CHALLENGE_TICKET = enum.auto()
+    OCR_EXPLORE_MAP_REALM_TICKET = enum.auto()
 
     # 子界面特征标签（按需准备素材）
     LABEL_SOUL_ZONE = enum.auto()
@@ -183,6 +185,7 @@ class SceneElement(enum.Enum):
     BTN_SOUL_TEAM_PRESET = enum.auto()
     ICON_SOUL_TEAM_UNLOCKED = enum.auto()
     OCR_SOUL_STORAGE = enum.auto()
+    OCR_SOUL_GOLDEN_SCALES = enum.auto()
     OCR_SOUL_TICKET = enum.auto()
     OCR_SOUL_OROCHI_CARD = enum.auto()
     OCR_SOUL_TAB_OROCHI = enum.auto()
@@ -196,6 +199,9 @@ class SceneElement(enum.Enum):
     OCR_SOUL_STAGE_BOTTOM = enum.auto()
 
     # 觉醒材料副本
+    OCR_AWAKENING_MATERIAL_HIGH = enum.auto()
+    OCR_AWAKENING_MATERIAL_MID = enum.auto()
+    OCR_AWAKENING_MATERIAL_LOW = enum.auto()
     OCR_AWAKENING_STAMINA = enum.auto()
 
     # 悬赏封印

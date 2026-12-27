@@ -7,7 +7,7 @@ from .assets.path import AssetsPath
 class General:
     BTN_RETURN = Template(AssetsPath.BTN_RETURN)
     BTN_ONMYOJI_MINI = Template(AssetsPath.BTN_ONMYOJI_MINI)
-    OCR_STAMINA = OcrTemplate(roi=(Point(1140, 16), Point(1280, 62)))
+    OCR_STAMINA = OcrTemplate(roi=(Point(1170, 14), Point(1315, 66)))
     LABEL_RECONNECTING = Template(
         AssetsPath.LABEL_RECONNECTING,
         roi=(Point(680, 390), Point(1020, 515)),
@@ -95,6 +95,8 @@ class ExplorationMap:
     BTN_SIX_REALMS = Template(AssetsPath.BTN_SIX_REALMS)
     BTN_CONTRACT_REALM = Template(AssetsPath.BTN_CONTRACT_REALM)
     LABEL_MAIN_STORY = Template(AssetsPath.LABEL_MAIN_STORY, roi=(Point(1285, 165), Point(1495, 310)))
+    OCR_CHALLENGE_TICKET = OcrTemplate(roi=(Point(660, 14), Point(835, 68)))
+    OCR_REALM_TICKET = OcrTemplate(roi=(Point(885, 6), Point(1065, 74)))
     BTN_RETURN = Template(AssetsPath.BTN_RETURN)
 
 
@@ -179,6 +181,7 @@ class SoulZone:
     ICON_TEAM_UNLOCKED = Template(AssetsPath.ICON_SOUL_TEAM_UNLOCKED, roi=(Point(820, 770), Point(960, 895)))
     BTN_ONMYOJI_MINI = Template(AssetsPath.BTN_ONMYOJI_MINI)
     OCR_STORAGE = OcrTemplate(roi=(Point(600, 0), Point(860, 85)))
+    OCR_GOLDEN_SCALES = OcrTemplate(roi=(Point(900, 18), Point(1065, 68)))
     OCR_TICKET = OcrTemplate(roi=(Point(915, 20), Point(1025, 78)))
     OCR_OROCHI_CARD = OcrTemplate(roi=(Point(127, 168), Point(407, 599)))
     OCR_TAB_OROCHI = OcrTemplate(roi=(Point(35, 125), Point(82, 282)))
@@ -199,6 +202,9 @@ class AwakeningZone:
 
     LABEL_AWAKENING_ZONE = Template(AssetsPath.LABEL_AWAKENING_ZONE, roi=(Point(120, 0), Point(420, 110)))
     LABEL_AWAKENING_DETAIL = Template(AssetsPath.LABEL_AWAKENING_DETAIL, roi=(Point(120, 0), Point(420, 110)))
+    OCR_MATERIAL_HIGH = OcrTemplate(roi=(Point(785, 10), Point(858, 70)))
+    OCR_MATERIAL_MID = OcrTemplate(roi=(Point(985, 14), Point(1075, 66)))
+    OCR_MATERIAL_LOW = OcrTemplate(roi=(Point(1185, 14), Point(1285, 66)))
     OCR_STAMINA = OcrTemplate(roi=(Point(1180, 72), Point(1325, 122)))
     BTN_TEAM_UP = Template(AssetsPath.BTN_SOUL_TEAM_UP)
     BTN_CHALLENGE = SoulZone.BTN_CHALLENGE

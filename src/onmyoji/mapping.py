@@ -281,6 +281,8 @@ TEMPLATES: dict[SceneElement, Template | Sequence[Template | np.ndarray] | OcrTe
     SceneElement.BTN_SIX_REALMS: ExplorationMap.BTN_SIX_REALMS,
     SceneElement.BTN_CONTRACT_REALM: ExplorationMap.BTN_CONTRACT_REALM,
     SceneElement.LABEL_MAIN_STORY: ExplorationMap.LABEL_MAIN_STORY,
+    SceneElement.OCR_EXPLORE_CHALLENGE_TICKET: ExplorationMap.OCR_CHALLENGE_TICKET,
+    SceneElement.OCR_EXPLORE_MAP_REALM_TICKET: ExplorationMap.OCR_REALM_TICKET,
 
     # 子界面特征标签（懒加载）
     SceneElement.LABEL_SOUL_ZONE: SubScenes.LABEL_SOUL_ZONE,
@@ -339,6 +341,7 @@ TEMPLATES: dict[SceneElement, Template | Sequence[Template | np.ndarray] | OcrTe
     SceneElement.BTN_SOUL_TEAM_PRESET: SoulZone.BTN_TEAM_PRESET,
     SceneElement.ICON_SOUL_TEAM_UNLOCKED: SoulZone.ICON_TEAM_UNLOCKED,
     SceneElement.OCR_SOUL_STORAGE: SoulZone.OCR_STORAGE,
+    SceneElement.OCR_SOUL_GOLDEN_SCALES: SoulZone.OCR_GOLDEN_SCALES,
     SceneElement.OCR_SOUL_TICKET: SoulZone.OCR_TICKET,
     SceneElement.OCR_SOUL_OROCHI_CARD: SoulZone.OCR_OROCHI_CARD,
     SceneElement.OCR_SOUL_TAB_OROCHI: SoulZone.OCR_TAB_OROCHI,
@@ -352,6 +355,9 @@ TEMPLATES: dict[SceneElement, Template | Sequence[Template | np.ndarray] | OcrTe
     SceneElement.OCR_SOUL_STAGE_BOTTOM: SoulZone.OCR_STAGE_BOTTOM,
 
     # 觉醒材料副本
+    SceneElement.OCR_AWAKENING_MATERIAL_HIGH: AwakeningZone.OCR_MATERIAL_HIGH,
+    SceneElement.OCR_AWAKENING_MATERIAL_MID: AwakeningZone.OCR_MATERIAL_MID,
+    SceneElement.OCR_AWAKENING_MATERIAL_LOW: AwakeningZone.OCR_MATERIAL_LOW,
     SceneElement.OCR_AWAKENING_STAMINA: AwakeningZone.OCR_STAMINA,
 
     # 悬赏封印

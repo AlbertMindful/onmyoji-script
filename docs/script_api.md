@@ -129,15 +129,23 @@
 - `equip_souls.ensure(team, ...)`：当前已是该阵容时自动跳过
 - `equip_souls.run_when(condition, team, ...)`：条件为真时切换
 
-## 2. 实时状态变量（只读）
+## 2. 实时状态变量（只读，支持智能按需探测）
 
-每次读取都会自动同步最新游戏状态（也可通过 `state.<属性>` 访问）：
+每次读取都会自动同步最新游戏状态（也可通过 `state.<属性>` 访问）。若某个多场景资源尚未缓存且当前画面不可见，解释器会自动跳转至对应场景单帧读取同屏全部资源并缓存（未引用的状态不会触发跳转）：
 
 | 变量 | 类型 | 说明 |
 | --- | --- | --- |
 | `tickets` / `ticket_cap` | `int \| None` / `int` | 当前突破券与上限（通常为 `30`） |
 | `tickets_full` / `tickets_empty` | `bool` | 突破券已满（`>= cap`）/ 已空（`<= 0`） |
 | `has_tickets` | `bool` | 仍有突破券（`tickets > 0` 或尚未检测） |
+| `challenge_tickets` | `int \| None` | 式神挑战券（未知时自动跳转探索地图读取） |
+| `orochi_scales` / `orochi_scales_cap` | `int \| None` / `int` | 紫蛇皮/御魂上限当前值与上限（未知时自动跳转八岐大蛇读取） |
+| `golden_scales` | `int \| None` | 金蛇皮/大蛇的逆鳞（未知时自动跳转八岐大蛇读取） |
+| `fire_high` / `fire_mid` / `fire_low` | `int \| None` | 火麒麟高/中/低级觉醒材料（按需跳转觉醒页签读取） |
+| `wind_high` / `wind_mid` / `wind_low` | `int \| None` | 风麒麟高/中/低级觉醒材料（按需跳转觉醒页签读取） |
+| `water_high` / `water_mid` / `water_low` | `int \| None` | 水麒麟高/中/低级觉醒材料（按需跳转觉醒页签读取） |
+| `thunder_high` / `thunder_mid` / `thunder_low` | `int \| None` | 雷麒麟高/中/低级觉醒材料（按需跳转觉醒页签读取） |
+| `awakening_high` / `awakening_mid` / `awakening_low` | `int \| None` | 最近一次进入的觉醒页高/中/低级材料快捷属性 |
 | `stamina` / `stamina_spent` | `int \| None` / `int` | 当前体力 / 累计消耗体力 |
 | `has_stamina` | `bool` | 体力充足（`>= 3` 且未触发体力耗尽） |
 | `battles` / `wins` / `losses` | `int` | 累计战斗 / 胜利 / 失败场次 |
@@ -148,6 +156,8 @@
 | `last_stop_reason` | `str` | 上一次任务停止原因 |
 
 ## 3. 辅助函数与复用接口
+
+- `refresh(target="all")`：主动跳转并刷新指定资源分组（支持 `"all"`、`"stamina"`、`"tickets"`、`"challenge_tickets"`、`"soul"`/`"orochi"`、`"golden_scales"`、`"awakening"`、`"fire"`、`"wind"`、`"water"`、`"thunder"`；高层 `.oas` 可直接写 `refresh soul` / `refresh fire`）。
 
 - `farm_cycle(until=None, target_stamina=None, max_minutes=None, max_cycles=0, explore_team=None, raid_team=None, buffs=None, leave_tickets=0, ...)`：探索 ↔ 结界突破一键循环。
 - `param(name, default=None)`：读取传入参数或返回默认值（高层语法中由 `params:` 块自动生成）。

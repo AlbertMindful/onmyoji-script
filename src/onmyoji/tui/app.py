@@ -264,6 +264,25 @@ _DSL_STATE_NAMES = frozenset(
         "tickets_full",
         "tickets_empty",
         "has_tickets",
+        "challenge_tickets",
+        "orochi_scales",
+        "orochi_scales_cap",
+        "golden_scales",
+        "awakening_high",
+        "awakening_mid",
+        "awakening_low",
+        "fire_high",
+        "fire_mid",
+        "fire_low",
+        "wind_high",
+        "wind_mid",
+        "wind_low",
+        "water_high",
+        "water_mid",
+        "water_low",
+        "thunder_high",
+        "thunder_mid",
+        "thunder_low",
         "stamina",
         "stamina_spent",
         "has_stamina",
@@ -305,6 +324,7 @@ _DSL_ACTION_NAMES = frozenset(
         "preset",
         "ensure",
         "farm_cycle",
+        "refresh",
         "wait",
         "sleep",
         "log",
@@ -3598,7 +3618,10 @@ class OnmyojiTUI(App[None]):
             line = raw_msg.strip().splitlines()[0]
             self._live_log_progress = line
             self._snapshot.progress_text = line
-            self.query_one("#metric-progress", Static).update(Text(f"进度:{line}"))
+            try:
+                self.query_one("#metric-progress", Static).update(Text(f"进度:{line}"))
+            except Exception:
+                pass
 
     def _write_log_line(self, level: int, message: str) -> None:
         style = {
@@ -3608,7 +3631,10 @@ class OnmyojiTUI(App[None]):
             logging.ERROR: "#f85149",
             logging.CRITICAL: "bold #f85149",
         }.get(level, "#c9d1d9")
-        log_view = self.query_one("#log-view", RichLog)
+        try:
+            log_view = self.query_one("#log-view", RichLog)
+        except Exception:
+            return
         log_view.write(Text(message, style=style))
 
     def _rerender_logs(self) -> None:

@@ -56,6 +56,7 @@ from onmyoji.tasks import (
     normalize_awakening_dungeon,
     normalize_bonuses,
     normalize_soul_dungeon,
+    resolve_probe_group,
 )
 from onmyoji.types.types import Point
 
@@ -181,12 +182,89 @@ class ScriptState:
     out_of_stamina: bool = False
     current_team: str = ""
     current_group: str = ""
+    challenge_tickets: Optional[int] = None
+    orochi_scales: Optional[int] = None
+    orochi_scales_cap: int = 8000
+    golden_scales: Optional[int] = None
+    awakening_materials: dict[str, tuple[Optional[int], Optional[int], Optional[int]]] = field(
+        default_factory=dict
+    )
+    last_awakening_element: Optional[str] = None
     last_explore_battle_duration: Optional[float] = None
     explore_battle_timings: dict[str, tuple[float, bool]] = field(default_factory=dict)
     started_at: Optional[float] = None
     _clock: Callable[[], float] = field(
         default=time.monotonic, repr=False, compare=False
     )
+
+    def _get_awakening_material(self, element: Optional[str], tier: int) -> Optional[int]:
+        key = element or self.last_awakening_element
+        if not key:
+            return None
+        triple = self.awakening_materials.get(key)
+        if triple is None:
+            return None
+        return triple[tier]
+
+    @property
+    def awakening_high(self) -> Optional[int]:
+        return self._get_awakening_material(None, 0)
+
+    @property
+    def awakening_mid(self) -> Optional[int]:
+        return self._get_awakening_material(None, 1)
+
+    @property
+    def awakening_low(self) -> Optional[int]:
+        return self._get_awakening_material(None, 2)
+
+    @property
+    def fire_high(self) -> Optional[int]:
+        return self._get_awakening_material("fire", 0)
+
+    @property
+    def fire_mid(self) -> Optional[int]:
+        return self._get_awakening_material("fire", 1)
+
+    @property
+    def fire_low(self) -> Optional[int]:
+        return self._get_awakening_material("fire", 2)
+
+    @property
+    def wind_high(self) -> Optional[int]:
+        return self._get_awakening_material("wind", 0)
+
+    @property
+    def wind_mid(self) -> Optional[int]:
+        return self._get_awakening_material("wind", 1)
+
+    @property
+    def wind_low(self) -> Optional[int]:
+        return self._get_awakening_material("wind", 2)
+
+    @property
+    def water_high(self) -> Optional[int]:
+        return self._get_awakening_material("water", 0)
+
+    @property
+    def water_mid(self) -> Optional[int]:
+        return self._get_awakening_material("water", 1)
+
+    @property
+    def water_low(self) -> Optional[int]:
+        return self._get_awakening_material("water", 2)
+
+    @property
+    def thunder_high(self) -> Optional[int]:
+        return self._get_awakening_material("thunder", 0)
+
+    @property
+    def thunder_mid(self) -> Optional[int]:
+        return self._get_awakening_material("thunder", 1)
+
+    @property
+    def thunder_low(self) -> Optional[int]:
+        return self._get_awakening_material("thunder", 2)
 
     @property
     def tickets_full(self) -> bool:
@@ -485,18 +563,24 @@ class _ExploreTaskAPI:
         state: ScriptState,
         checkpoint_fn: Callable[[], None],
         defaults: Optional[dict[str, Any]] = None,
+        on_task_finished: Optional[Callable[[], None]] = None,
     ) -> None:
         self._executor = executor
         self._state = state
         self._checkpoint = checkpoint_fn
         self._defaults: dict[str, Any] = dict(defaults or {})
+        self._on_task_finished = on_task_finished
 
     def preset(self, **overrides: Any) -> _ExploreTaskAPI:
         """Create a reusable configured `explore` preset with bound default options."""
         _validate_option_keys(overrides, _EXPLORE_OPTION_KEYS, "explore.preset()")
         merged = {**self._defaults, **overrides}
         return _ExploreTaskAPI(
-            self._executor, self._state, self._checkpoint, defaults=merged
+            self._executor,
+            self._state,
+            self._checkpoint,
+            defaults=merged,
+            on_task_finished=self._on_task_finished,
         )
 
     def _merge(self, kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -599,6 +683,10 @@ class _ExploreTaskAPI:
             self._state.stamina = stats.last_stamina
         if stats.last_realm_tickets is not None:
             self._state.tickets, self._state.ticket_cap = stats.last_realm_tickets
+        if getattr(stats, "last_challenge_tickets", None) is not None:
+            self._state.challenge_tickets = stats.last_challenge_tickets
+        if self._on_task_finished is not None:
+            self._on_task_finished()
         if stats.stop_reason in (
             StopReason.INSUFFICIENT_STAMINA,
             StopReason.STAMINA_CONSUMED_LIMIT,
@@ -695,18 +783,24 @@ class _RealmRaidTaskAPI:
         state: ScriptState,
         checkpoint_fn: Callable[[], None],
         defaults: Optional[dict[str, Any]] = None,
+        on_task_finished: Optional[Callable[[], None]] = None,
     ) -> None:
         self._executor = executor
         self._state = state
         self._checkpoint = checkpoint_fn
         self._defaults: dict[str, Any] = dict(defaults or {})
+        self._on_task_finished = on_task_finished
 
     def preset(self, **overrides: Any) -> _RealmRaidTaskAPI:
         """Create a reusable configured `realm_raid` preset with bound default options."""
         _validate_option_keys(overrides, _REALM_OPTION_KEYS, "realm_raid.preset()")
         merged = {**self._defaults, **overrides}
         return _RealmRaidTaskAPI(
-            self._executor, self._state, self._checkpoint, defaults=merged
+            self._executor,
+            self._state,
+            self._checkpoint,
+            defaults=merged,
+            on_task_finished=self._on_task_finished,
         )
 
     def _merge(self, kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -767,6 +861,8 @@ class _RealmRaidTaskAPI:
             self._state.tickets, self._state.ticket_cap = stats.last_tickets
         elif stats.stop_reason is RealmRaidStopReason.NO_TICKETS:
             self._state.tickets = 0
+        if self._on_task_finished is not None:
+            self._on_task_finished()
         return TaskRunResult(
             ran=True,
             battles=stats.battles_attempted,
@@ -851,18 +947,24 @@ class _SoulZoneTaskAPI:
         state: ScriptState,
         checkpoint_fn: Callable[[], None],
         defaults: Optional[dict[str, Any]] = None,
+        on_task_finished: Optional[Callable[[], None]] = None,
     ) -> None:
         self._executor = executor
         self._state = state
         self._checkpoint = checkpoint_fn
         self._defaults: dict[str, Any] = dict(defaults or {})
+        self._on_task_finished = on_task_finished
 
     def preset(self, **overrides: Any) -> _SoulZoneTaskAPI:
         """Create a reusable configured `soul_zone` preset with bound default options."""
         _validate_option_keys(overrides, _SOUL_ZONE_OPTION_KEYS, "soul_zone.preset()")
         merged = {**self._defaults, **overrides}
         return _SoulZoneTaskAPI(
-            self._executor, self._state, self._checkpoint, defaults=merged
+            self._executor,
+            self._state,
+            self._checkpoint,
+            defaults=merged,
+            on_task_finished=self._on_task_finished,
         )
 
     def _merge(self, kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -929,6 +1031,12 @@ class _SoulZoneTaskAPI:
             self._state.current_team = requested_team
         if stats.last_stamina is not None:
             self._state.stamina = stats.last_stamina
+        if getattr(stats, "last_storage", None) is not None:
+            self._state.orochi_scales, self._state.orochi_scales_cap = stats.last_storage
+        if getattr(stats, "last_golden_scales", None) is not None:
+            self._state.golden_scales = stats.last_golden_scales
+        if self._on_task_finished is not None:
+            self._on_task_finished()
         if stats.stop_reason in (
             SoulZoneStopReason.INSUFFICIENT_STAMINA,
             SoulZoneStopReason.STAMINA_CONSUMED_LIMIT,
@@ -1015,11 +1123,13 @@ class _AwakeningZoneTaskAPI:
         state: ScriptState,
         checkpoint_fn: Callable[[], None],
         defaults: Optional[dict[str, Any]] = None,
+        on_task_finished: Optional[Callable[[], None]] = None,
     ) -> None:
         self._executor = executor
         self._state = state
         self._checkpoint = checkpoint_fn
         self._defaults: dict[str, Any] = dict(defaults or {})
+        self._on_task_finished = on_task_finished
 
     def preset(self, **overrides: Any) -> _AwakeningZoneTaskAPI:
         """Create a reusable configured `awakening_zone` preset with bound default options."""
@@ -1028,7 +1138,11 @@ class _AwakeningZoneTaskAPI:
         )
         merged = {**self._defaults, **overrides}
         return _AwakeningZoneTaskAPI(
-            self._executor, self._state, self._checkpoint, defaults=merged
+            self._executor,
+            self._state,
+            self._checkpoint,
+            defaults=merged,
+            on_task_finished=self._on_task_finished,
         )
 
     def _merge(self, kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -1099,6 +1213,18 @@ class _AwakeningZoneTaskAPI:
             self._state.current_team = requested_team
         if stats.last_stamina is not None:
             self._state.stamina = stats.last_stamina
+        if getattr(stats, "last_materials", None) is not None:
+            elem_key = cfg.dungeon.value
+            prev = self._state.awakening_materials.get(elem_key, (None, None, None))
+            h, m, l = stats.last_materials
+            self._state.awakening_materials[elem_key] = (
+                h if h is not None else prev[0],
+                m if m is not None else prev[1],
+                l if l is not None else prev[2],
+            )
+            self._state.last_awakening_element = elem_key
+        if self._on_task_finished is not None:
+            self._on_task_finished()
         if stats.stop_reason in (
             AwakeningZoneStopReason.INSUFFICIENT_STAMINA,
             AwakeningZoneStopReason.STAMINA_CONSUMED_LIMIT,
@@ -1187,16 +1313,24 @@ class _SecretZoneTaskAPI:
         state: ScriptState,
         checkpoint: Callable[[], None],
         defaults: Optional[dict[str, Any]] = None,
+        on_task_finished: Optional[Callable[[], None]] = None,
     ) -> None:
         self._executor = executor
         self._state = state
         self._checkpoint = checkpoint
         self._defaults: dict[str, Any] = dict(defaults or {})
+        self._on_task_finished = on_task_finished
 
     def preset(self, **overrides: Any) -> _SecretZoneTaskAPI:
         _validate_option_keys(overrides, _SECRET_ZONE_OPTION_KEYS, "secret_zone.preset()")
         merged = {**self._defaults, **overrides}
-        return _SecretZoneTaskAPI(self._executor, self._state, self._checkpoint, merged)
+        return _SecretZoneTaskAPI(
+            self._executor,
+            self._state,
+            self._checkpoint,
+            merged,
+            on_task_finished=self._on_task_finished,
+        )
 
     def run(self, **kwargs: Any) -> TaskRunResult:
         _validate_option_keys(kwargs, _SECRET_ZONE_OPTION_KEYS, "secret_zone")
@@ -1225,6 +1359,8 @@ class _SecretZoneTaskAPI:
         self._state.last_stop_reason = reason
         if stats.last_stamina is not None:
             self._state.stamina = stats.last_stamina
+        if self._on_task_finished is not None:
+            self._on_task_finished()
         return TaskRunResult(
             ran=True,
             battles=stats.battles_completed,
@@ -1243,11 +1379,13 @@ class _ShikigamiChallengeTaskAPI:
         state: ScriptState,
         checkpoint: Callable[[], None],
         defaults: Optional[dict[str, Any]] = None,
+        on_task_finished: Optional[Callable[[], None]] = None,
     ) -> None:
         self._executor = executor
         self._state = state
         self._checkpoint = checkpoint
         self._defaults: dict[str, Any] = dict(defaults or {})
+        self._on_task_finished = on_task_finished
 
     def preset(self, **overrides: Any) -> _ShikigamiChallengeTaskAPI:
         _validate_option_keys(
@@ -1255,7 +1393,11 @@ class _ShikigamiChallengeTaskAPI:
         )
         merged = {**self._defaults, **overrides}
         return _ShikigamiChallengeTaskAPI(
-            self._executor, self._state, self._checkpoint, merged
+            self._executor,
+            self._state,
+            self._checkpoint,
+            merged,
+            on_task_finished=self._on_task_finished,
         )
 
     def run(self, **kwargs: Any) -> TaskRunResult:
@@ -1284,6 +1426,10 @@ class _ShikigamiChallengeTaskAPI:
         self._state.total_battles += stats.battles_completed
         self._state.total_losses += stats.battles_lost
         self._state.last_stop_reason = reason
+        if getattr(stats, "last_tickets", None) is not None:
+            self._state.challenge_tickets = stats.last_tickets
+        if self._on_task_finished is not None:
+            self._on_task_finished()
         return TaskRunResult(
             ran=True,
             battles=stats.battles_completed,
@@ -1301,16 +1447,24 @@ class _WantedQuestsTaskAPI:
         state: ScriptState,
         checkpoint: Callable[[], None],
         defaults: Optional[dict[str, Any]] = None,
+        on_task_finished: Optional[Callable[[], None]] = None,
     ) -> None:
         self._executor = executor
         self._state = state
         self._checkpoint = checkpoint
         self._defaults: dict[str, Any] = dict(defaults or {})
+        self._on_task_finished = on_task_finished
 
     def preset(self, **overrides: Any) -> _WantedQuestsTaskAPI:
         _validate_option_keys(overrides, _WANTED_QUESTS_OPTION_KEYS, "wanted_quests.preset()")
         merged = {**self._defaults, **overrides}
-        return _WantedQuestsTaskAPI(self._executor, self._state, self._checkpoint, merged)
+        return _WantedQuestsTaskAPI(
+            self._executor,
+            self._state,
+            self._checkpoint,
+            merged,
+            on_task_finished=self._on_task_finished,
+        )
 
     def run(self, **kwargs: Any) -> TaskRunResult:
         _validate_option_keys(kwargs, _WANTED_QUESTS_OPTION_KEYS, "wanted_quests")
@@ -1333,6 +1487,8 @@ class _WantedQuestsTaskAPI:
         self._state.total_losses += stats.battles_lost
         self._state.stamina_consumed += stats.stamina_consumed
         self._state.last_stop_reason = reason
+        if self._on_task_finished is not None:
+            self._on_task_finished()
         return TaskRunResult(
             ran=True,
             battles=stats.battles_completed,
@@ -1612,6 +1768,7 @@ _BUILTIN_CALL_SPECS: dict[
     "param": (1, 2, frozenset({"name", "default"}), ("name", "default")),
     "return_courtyard": (0, 0, frozenset(), ()),
     "shutdown_emulator": (0, 0, frozenset(), ()),
+    "refresh": (0, 1, frozenset({"target"}), ("target",)),
     "wait": (0, 1, frozenset({"seconds"}), ("seconds",)),
     "stop": (0, 1, frozenset({"reason"}), ("reason",)),
     "log": (0, None, frozenset(), ()),
@@ -2062,6 +2219,7 @@ class ScriptInterpreter:
         run_equip_souls: Optional[Callable[[EquipSoulsConfig], EquipSoulsStats]] = None,
         return_courtyard: Optional[Callable[[], None]] = None,
         shutdown_emulator: Optional[Callable[[], Any]] = None,
+        resource_prober: Optional[Callable[[ScriptState, str, bool], set[str]]] = None,
         script_resolver: Optional[Callable[[str], Optional[str]]] = None,
         sleep_fn: Callable[[float], None] = lambda _: None,
         checkpoint_fn: Callable[[], None] = lambda: None,
@@ -2082,21 +2240,32 @@ class ScriptInterpreter:
         self._script_depth = 0
         self._params_stack: list[dict[str, Any]] = [{}]
         self._script_resolver = script_resolver or _default_script_resolver
+        self._resource_prober = resource_prober
+        self._probed_groups: set[str] = set()
         self._frame_stack: list[dict[str, Any]] = []
         self._cond_stack: list[dict[str, ast.expr]] = []
 
-        self._explore = _ExploreTaskAPI(run_exploration, self.state, checkpoint_fn)
-        self._realm_raid = _RealmRaidTaskAPI(run_realm_raid, self.state, checkpoint_fn)
-        self._soul_zone = _SoulZoneTaskAPI(run_soul_zone, self.state, checkpoint_fn)
-        self._awakening_zone = _AwakeningZoneTaskAPI(
-            run_awakening_zone, self.state, checkpoint_fn
+        on_finished = self._probed_groups.clear
+        self._explore = _ExploreTaskAPI(
+            run_exploration, self.state, checkpoint_fn, on_task_finished=on_finished
         )
-        self._secret_zone = _SecretZoneTaskAPI(run_secret_zone, self.state, checkpoint_fn)
+        self._realm_raid = _RealmRaidTaskAPI(
+            run_realm_raid, self.state, checkpoint_fn, on_task_finished=on_finished
+        )
+        self._soul_zone = _SoulZoneTaskAPI(
+            run_soul_zone, self.state, checkpoint_fn, on_task_finished=on_finished
+        )
+        self._awakening_zone = _AwakeningZoneTaskAPI(
+            run_awakening_zone, self.state, checkpoint_fn, on_task_finished=on_finished
+        )
+        self._secret_zone = _SecretZoneTaskAPI(
+            run_secret_zone, self.state, checkpoint_fn, on_task_finished=on_finished
+        )
         self._shikigami_challenge = _ShikigamiChallengeTaskAPI(
-            run_shikigami_challenge, self.state, checkpoint_fn
+            run_shikigami_challenge, self.state, checkpoint_fn, on_task_finished=on_finished
         )
         self._wanted_quests = _WantedQuestsTaskAPI(
-            run_wanted_quests, self.state, checkpoint_fn
+            run_wanted_quests, self.state, checkpoint_fn, on_task_finished=on_finished
         )
         self._equip_souls = _EquipSoulsTaskAPI(run_equip_souls, self.state, checkpoint_fn)
 
@@ -2191,6 +2360,25 @@ class ScriptInterpreter:
             "tickets_full": lambda: self.state.tickets_full,
             "tickets_empty": lambda: self.state.tickets_empty,
             "has_tickets": lambda: self.state.has_tickets,
+            "challenge_tickets": lambda: self.state.challenge_tickets,
+            "orochi_scales": lambda: self.state.orochi_scales,
+            "orochi_scales_cap": lambda: self.state.orochi_scales_cap,
+            "golden_scales": lambda: self.state.golden_scales,
+            "awakening_high": lambda: self.state.awakening_high,
+            "awakening_mid": lambda: self.state.awakening_mid,
+            "awakening_low": lambda: self.state.awakening_low,
+            "fire_high": lambda: self.state.fire_high,
+            "fire_mid": lambda: self.state.fire_mid,
+            "fire_low": lambda: self.state.fire_low,
+            "wind_high": lambda: self.state.wind_high,
+            "wind_mid": lambda: self.state.wind_mid,
+            "wind_low": lambda: self.state.wind_low,
+            "water_high": lambda: self.state.water_high,
+            "water_mid": lambda: self.state.water_mid,
+            "water_low": lambda: self.state.water_low,
+            "thunder_high": lambda: self.state.thunder_high,
+            "thunder_mid": lambda: self.state.thunder_mid,
+            "thunder_low": lambda: self.state.thunder_low,
             "stamina": lambda: self.state.stamina,
             "stamina_spent": lambda: self.state.stamina_consumed,
             "has_stamina": lambda: self.state.has_stamina,
@@ -2231,6 +2419,7 @@ class ScriptInterpreter:
             "run_script": _run_named_script,
             "return_courtyard": _go_courtyard,
             "shutdown_emulator": _shutdown_emulator,
+            "refresh": self._refresh_resource,
             "wait": _wait_seconds,
             "log": _log_msg,
             "stop": _stop_script,
@@ -2450,6 +2639,70 @@ class ScriptInterpreter:
             return
         raise ScriptRuntimeError("Assignment target must be a variable name or tuple")
 
+    def _is_resource_missing(self, name: str) -> bool:
+        if name in ("stamina", "has_stamina"):
+            return self.state.stamina is None
+        if name in ("tickets", "ticket_cap", "tickets_full", "tickets_empty", "has_tickets"):
+            return self.state.tickets is None
+        if name == "challenge_tickets":
+            return self.state.challenge_tickets is None
+        if name in ("orochi_scales", "orochi_scales_cap"):
+            return self.state.orochi_scales is None
+        if name == "golden_scales":
+            return self.state.golden_scales is None
+        if name in (
+            "awakening_high", "awakening_mid", "awakening_low",
+            "fire_high", "fire_mid", "fire_low",
+            "wind_high", "wind_mid", "wind_low",
+            "water_high", "water_mid", "water_low",
+            "thunder_high", "thunder_mid", "thunder_low",
+        ):
+            return getattr(self.state, name, None) is None
+        return False
+
+    def _ensure_resource(self, name: str) -> None:
+        if self._resource_prober is None:
+            return
+        group = resolve_probe_group(name)
+        if group is None or group in self._probed_groups:
+            return
+        if not self._is_resource_missing(name):
+            return
+        self._probed_groups.add(group)
+        updated = self._resource_prober(self.state, group, False)
+        if updated:
+            self._probed_groups.update(updated)
+
+    def _refresh_resource(self, target: str = "all") -> set[str]:
+        self._checkpoint()
+        if self._resource_prober is None:
+            logger.warning(
+                "[script] refresh(%r) skipped: resource prober not configured",
+                target,
+            )
+            return set()
+        key = str(target or "all").strip().lower()
+        if key in ("", "all"):
+            groups: tuple[str, ...] = ("challenge_tickets", "soul_orochi", "awakening:current")
+        else:
+            grp = resolve_probe_group(key)
+            if grp is None:
+                raise ScriptRuntimeError(
+                    f"Unknown refresh target: {target!r} "
+                    "(valid: 'all', 'stamina', 'tickets', 'challenge_tickets', "
+                    "'soul'/'orochi', 'golden_scales', 'awakening', "
+                    "'fire', 'wind', 'water', 'thunder')"
+                )
+            groups = (grp,)
+        refreshed: set[str] = set()
+        for grp in groups:
+            self._probed_groups.add(grp)
+            updated = self._resource_prober(self.state, grp, True)
+            if updated:
+                refreshed.update(updated)
+                self._probed_groups.update(updated)
+        return refreshed
+
     def execute(
         self,
         code: str,
@@ -2459,6 +2712,7 @@ class ScriptInterpreter:
         tree = validate_script(code)
         self._steps = 0
         self._script_depth = 0
+        self._probed_groups.clear()
         self._condition_defs.clear()
         self._frame_stack.clear()
         self._cond_stack.clear()
@@ -2626,8 +2880,9 @@ class ScriptInterpreter:
                     )
                 if expr.id in local_env:
                     return local_env[expr.id]
-            # 2. Built-in live state getters
+            # 2. Built-in live state getters (auto-probe on demand when unknown)
             if expr.id in self._live_getters:
+                self._ensure_resource(expr.id)
                 return self._live_getters[expr.id]()
             # 3. Global live condition definitions
             if (
@@ -2731,6 +2986,8 @@ class ScriptInterpreter:
                 raise ScriptRuntimeError(f"Private attribute access is forbidden: {expr.attr}")
             if not hasattr(obj, expr.attr):
                 raise ScriptRuntimeError(f"Object has no attribute {expr.attr!r}")
+            if obj is self.state:
+                self._ensure_resource(expr.attr)
             return getattr(obj, expr.attr)
         if isinstance(expr, ast.Slice):
             lower = self._eval_expr(expr.lower) if expr.lower is not None else None
@@ -3484,6 +3741,25 @@ _MEMBER_COMPLETIONS: dict[str, tuple[CompletionItem, ...]] = {
         CompletionItem("tickets_full", "tickets_full", "state", "bool", "True when tickets >= ticket_cap"),
         CompletionItem("tickets_empty", "tickets_empty", "state", "bool", "True when tickets <= 0"),
         CompletionItem("has_tickets", "has_tickets", "state", "bool", "True when tickets > 0 or unknown"),
+        CompletionItem("challenge_tickets", "challenge_tickets", "state", "int | None", "Shikigami challenge tickets (auto-probed in Exploration Map)"),
+        CompletionItem("orochi_scales", "orochi_scales", "state", "int | None", "Purple Orochi scales / soul storage count (auto-probed in Soul Zone)"),
+        CompletionItem("orochi_scales_cap", "orochi_scales_cap", "state", "int", "Soul storage cap (usually 8000)"),
+        CompletionItem("golden_scales", "golden_scales", "state", "int | None", "Golden scales / Orochi reverse scales (auto-probed in Soul Zone)"),
+        CompletionItem("awakening_high", "awakening_high", "state", "int | None", "Current/last Kirin high-tier awakening materials"),
+        CompletionItem("awakening_mid", "awakening_mid", "state", "int | None", "Current/last Kirin mid-tier awakening materials"),
+        CompletionItem("awakening_low", "awakening_low", "state", "int | None", "Current/last Kirin low-tier awakening materials"),
+        CompletionItem("fire_high", "fire_high", "state", "int | None", "Fire Kirin high-tier awakening materials"),
+        CompletionItem("fire_mid", "fire_mid", "state", "int | None", "Fire Kirin mid-tier awakening materials"),
+        CompletionItem("fire_low", "fire_low", "state", "int | None", "Fire Kirin low-tier awakening materials"),
+        CompletionItem("wind_high", "wind_high", "state", "int | None", "Wind Kirin high-tier awakening materials"),
+        CompletionItem("wind_mid", "wind_mid", "state", "int | None", "Wind Kirin mid-tier awakening materials"),
+        CompletionItem("wind_low", "wind_low", "state", "int | None", "Wind Kirin low-tier awakening materials"),
+        CompletionItem("water_high", "water_high", "state", "int | None", "Water Kirin high-tier awakening materials"),
+        CompletionItem("water_mid", "water_mid", "state", "int | None", "Water Kirin mid-tier awakening materials"),
+        CompletionItem("water_low", "water_low", "state", "int | None", "Water Kirin low-tier awakening materials"),
+        CompletionItem("thunder_high", "thunder_high", "state", "int | None", "Thunder Kirin high-tier awakening materials"),
+        CompletionItem("thunder_mid", "thunder_mid", "state", "int | None", "Thunder Kirin mid-tier awakening materials"),
+        CompletionItem("thunder_low", "thunder_low", "state", "int | None", "Thunder Kirin low-tier awakening materials"),
         CompletionItem("stamina", "stamina", "state", "int | None", "Last observed stamina"),
         CompletionItem("stamina_consumed", "stamina_consumed", "state", "int", "Total stamina consumed"),
         CompletionItem("has_stamina", "has_stamina", "state", "bool", "True when stamina is sufficient"),
@@ -3507,6 +3783,25 @@ _STATE_COMPLETIONS: tuple[CompletionItem, ...] = (
     CompletionItem("tickets_full", "tickets_full", "state", "bool", "True when realm tickets are full"),
     CompletionItem("tickets_empty", "tickets_empty", "state", "bool", "True when realm tickets are 0"),
     CompletionItem("has_tickets", "has_tickets", "state", "bool", "True when realm tickets > 0"),
+    CompletionItem("challenge_tickets", "challenge_tickets", "state", "int | None", "式神挑战券（未知时自动跳转探索地图读取）"),
+    CompletionItem("orochi_scales", "orochi_scales", "state", "int | None", "御魂上限/紫蛇皮（未知时自动跳转八岐大蛇读取）"),
+    CompletionItem("orochi_scales_cap", "orochi_scales_cap", "state", "int", "御魂上限（通常 8000）"),
+    CompletionItem("golden_scales", "golden_scales", "state", "int | None", "金蛇皮/大蛇的逆鳞（未知时自动跳转八岐大蛇读取）"),
+    CompletionItem("awakening_high", "awakening_high", "state", "int | None", "当前/最近麒麟高级觉醒材料"),
+    CompletionItem("awakening_mid", "awakening_mid", "state", "int | None", "当前/最近麒麟中级觉醒材料"),
+    CompletionItem("awakening_low", "awakening_low", "state", "int | None", "当前/最近麒麟低级觉醒材料"),
+    CompletionItem("fire_high", "fire_high", "state", "int | None", "火麒麟·高级业火轮"),
+    CompletionItem("fire_mid", "fire_mid", "state", "int | None", "火麒麟·中级业火轮"),
+    CompletionItem("fire_low", "fire_low", "state", "int | None", "火麒麟·低级业火轮"),
+    CompletionItem("wind_high", "wind_high", "state", "int | None", "风麒麟·高级风转符"),
+    CompletionItem("wind_mid", "wind_mid", "state", "int | None", "风麒麟·中级风转符"),
+    CompletionItem("wind_low", "wind_low", "state", "int | None", "风麒麟·低级风转符"),
+    CompletionItem("water_high", "water_high", "state", "int | None", "水麒麟·高级水灵鲤"),
+    CompletionItem("water_mid", "water_mid", "state", "int | None", "水麒麟·中级水灵鲤"),
+    CompletionItem("water_low", "water_low", "state", "int | None", "水麒麟·低级水灵鲤"),
+    CompletionItem("thunder_high", "thunder_high", "state", "int | None", "雷麒麟·高级天雷鼓"),
+    CompletionItem("thunder_mid", "thunder_mid", "state", "int | None", "雷麒麟·中级天雷鼓"),
+    CompletionItem("thunder_low", "thunder_low", "state", "int | None", "雷麒麟·低级天雷鼓"),
     CompletionItem("stamina", "stamina", "state", "int | None", "Current stamina"),
     CompletionItem("stamina_spent", "stamina_spent", "state", "int", "Total stamina consumed"),
     CompletionItem("has_stamina", "has_stamina", "state", "bool", "True when stamina is sufficient"),
@@ -3547,6 +3842,7 @@ _HIGH_LEVEL_TOP_COMPLETIONS: tuple[CompletionItem, ...] = (
     CompletionItem("return courtyard", "return courtyard", "func", "action", "返回庭院"),
     CompletionItem("shutdown", "shutdown", "func", "action", "关闭安卓模拟器（ADB 关机 + MuMu 优雅退出兜底）"),
     CompletionItem("shutdown emulator", "shutdown emulator", "func", "action", "关闭安卓模拟器（等同 shutdown）"),
+    CompletionItem("refresh", "refresh ", "func", "action", "主动刷新实时资源状态，如 refresh soul / refresh fire / refresh"),
     CompletionItem("wait", "wait ", "func", "action", "等待时长，如 wait 3s 或 wait 500ms"),
     CompletionItem("log", "log ", "func", "action", "输出日志，如 log f'已耗体力 {stamina_spent}'"),
     CompletionItem("stop", "stop", "keyword", "control", "提前安全结束脚本（可选附带原因文本）"),
@@ -3666,6 +3962,13 @@ _HL_CONDITION_COMPLETIONS: tuple[CompletionItem, ...] = (
     CompletionItem("stamina is not empty", "stamina is not empty", "state", "bool", "仍有足够体力（等同 has_stamina）"),
     CompletionItem("stamina_low", "stamina_low", "state", "bool", "体力触及 keep 保底线或不足"),
     CompletionItem("tickets", "tickets ", "state", "int", "当前突破券数量"),
+    CompletionItem("challenge_tickets", "challenge_tickets ", "state", "int", "式神挑战券数量（按需自动跳转探索地图读取）"),
+    CompletionItem("orochi_scales", "orochi_scales ", "state", "int", "御魂上限/紫蛇皮数量（按需自动跳转八岐大蛇读取）"),
+    CompletionItem("golden_scales", "golden_scales ", "state", "int", "金蛇皮/大蛇的逆鳞数量（按需自动跳转八岐大蛇读取）"),
+    CompletionItem("fire_high", "fire_high ", "state", "int", "火麒麟高级材料（按需自动跳转觉醒详情页读取）"),
+    CompletionItem("wind_high", "wind_high ", "state", "int", "风麒麟高级材料（按需自动跳转觉醒详情页读取）"),
+    CompletionItem("water_high", "water_high ", "state", "int", "水麒麟高级材料（按需自动跳转觉醒详情页读取）"),
+    CompletionItem("thunder_high", "thunder_high ", "state", "int", "雷麒麟高级材料（按需自动跳转觉醒详情页读取）"),
     CompletionItem("stamina", "stamina ", "state", "int", "当前剩余体力"),
     CompletionItem("has_stamina", "has_stamina", "state", "bool", "仍有足够体力"),
     CompletionItem("has_tickets", "has_tickets", "state", "bool", "仍有突破券"),
@@ -3722,6 +4025,7 @@ _HL_CLAUSE_HINTS: dict[str, str] = {
     "return courtyard": "语法: return courtyard  导航返回庭院",
     "shutdown": "语法: shutdown / shutdown emulator  关闭安卓模拟器（常写在 finally: 收尾块中）",
     "shutdown emulator": "语法: shutdown emulator  关闭安卓模拟器（等同 shutdown）",
+    "refresh": "语法: refresh [all|stamina|tickets|challenge_tickets|soul|fire|wind|water|thunder]  主动刷新实时资源",
     "wait": "语法: wait <时长>  例: wait 3s 或 wait 500ms",
     "log": "语法: log <消息>  例: log f\"完成 {battles} 场, 耗体 {stamina_spent}\"",
 }
@@ -3755,6 +4059,7 @@ _CALL_SIGNATURES: dict[str, str] = {
     "farm_cycle": "farm_cycle(until, target_stamina=None, max_minutes=None, max_cycles=0, explore_team=None, raid_team=None, buffs=None)",
     "param": "param(name, default=None) -> value of input parameter or default",
     "run_script": "run_script(name, **params) -> run another built-in or user .oas script",
+    "refresh": "refresh(target='all') — 主动跳转至对应场景刷新实时资源状态（如 'soul', 'fire', 'challenge_tickets'）",
     "wait": "wait(seconds=1.0) — Pause execution for N seconds",
     "log": "log(*args) — Log custom text, or current status summary when empty",
     "stop": "stop(reason='') — Cleanly stop script execution early",
@@ -4326,11 +4631,15 @@ repeat:
 - **收尾块**：`finally:` 脚本结束前始终执行，常用 `log ...`、`return courtyard` 与 `shutdown`。
 - **辅助指令**：`wait 3s`、`log f"耗体 {stamina_spent}"`、`stop "原因"`、`return courtyard`、`shutdown`（或 `shutdown emulator`，关闭模拟器）。
 
-## 5. 常用实时状态与条件
+## 5. 常用实时状态与智能按需探测
 
-- 突破券：`tickets`、`tickets full`、`tickets empty`、`has_tickets`
-- 体力与时长：`stamina`、`spent`（累计耗体）、`stamina_low`、`elapsed`（已运行秒数，可直接与 `2h`/`90m` 比较）
-- 战绩与日志：`battles`、`wins`、`losses`、`win_rate`、`elapsed_minutes`、`stamina_spent`
+- **体力与突破券**：`stamina`、`tickets`、`ticket_cap`、`tickets full`、`tickets empty`、`has_tickets`、`spent`（累计耗体）、`stamina_low`、`elapsed`（已运行秒数，可直接与 `2h`/`90m` 比较）
+- **多场景实时资源**（所有变量在当前场景不可见且尚未缓存时，解释器会自动跳转至对应场景单帧读取并缓存；未被引用的资源不会触发跳转）：
+  - 探索地图：`challenge_tickets`（式神挑战券，同屏顺带读取 `stamina` 和 `tickets`）
+  - 御魂·八岐大蛇：`orochi_scales`（紫蛇皮/御魂上限当前值）、`orochi_scales_cap`（通常 8000）、`golden_scales`（金蛇皮/大蛇的逆鳞）
+  - 觉醒材料（按四麒麟分高/中/低三级）：`fire_high`/`fire_mid`/`fire_low`、`wind_high`/`wind_mid`/`wind_low`、`water_high`/`water_mid`/`water_low`、`thunder_high`/`thunder_mid`/`thunder_low`，以及最近一次觉醒页快捷属性 `awakening_high`/`awakening_mid`/`awakening_low`
+  - 均支持 `<状态> is empty` / `<状态> is not empty` 自然表达，以及 `refresh [soul|fire|wind|water|thunder|challenge_tickets|all]` 主动刷新
+- **战绩与日志**：`battles`、`wins`、`losses`、`win_rate`、`elapsed_minutes`、`stamina_spent`
 
 ## 6. 完整示例
 
