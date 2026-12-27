@@ -22,6 +22,9 @@ SCENE_TARGETS_MAP: dict[Scene, Sequence] = {
     Scene.COURTYARD: [
         [SceneElement.SCROLL_COLLAPSED],
         [SceneElement.SCROLL_EXPANDED],
+        # 皮肤无关的庭院核心锚点兜底（避免自定义庭院皮肤/卷轴样式变更导致误判 UNKNOWN）
+        [SceneElement.BTN_EXPLORATION, SceneElement.BTN_MAIL],
+        [SceneElement.BTN_SHIKIGAMI_RECORDS, SceneElement.BTN_MAIL],
     ],
     Scene.TITLE_SCREEN: [SceneElement.BTN_START],
     Scene.EVOKE_ROOM: [SceneElement.LABEL_EVOKE],
@@ -215,8 +218,12 @@ TEMPLATES: dict[SceneElement, Template | Sequence[Template | np.ndarray] | OcrTe
     SceneElement.LABEL_RECONNECTING: General.LABEL_RECONNECTING,
     SceneElement.BTN_START: TitleScreen.BTN_START,
 
-    # 庭院（兼容默认主题与新卷轴主题）
-    SceneElement.SCROLL_EXPANDED: (Courtyard.SCROLL_EXPANDED, Courtyard.SCROLL_EXPANDED_THEME2),
+    # 庭院（兼容默认主题、传统卷轴与青绿山水等新主题）
+    SceneElement.SCROLL_EXPANDED: (
+        Courtyard.SCROLL_EXPANDED,
+        Courtyard.SCROLL_EXPANDED_THEME2,
+        Courtyard.SCROLL_EXPANDED_THEME3,
+    ),
     SceneElement.SCROLL_COLLAPSED: (Courtyard.SCROLL_COLLAPSED, Courtyard.SCROLL_COLLAPSED_THEME2),
     SceneElement.BTN_SHIKIGAMI_RECORDS: Courtyard.BTN_SHIKIGAMI_RECORDS,
     SceneElement.BTN_ONMYOJI: (Courtyard.BTN_ONMYOJI, Courtyard.BTN_ONMYOJI_THEME2),

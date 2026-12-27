@@ -640,3 +640,52 @@ def test_detect_current_scene_prioritizes_overlay_over_cached_parent_scene(bot_e
     assert bot.detect_current_scene()[0] == Scene.COURTYARD
     assert bot.detect_current_scene()[0] == Scene.MAIL
 
+
+def test_get_current_text_on_scene_element_joins_split_ocr_boxes_in_reading_order(bot_env):
+    """验证 RapidOCR 将同一数值拆分为多个框（如 '1' + '.9万' + '+'）时按阅读顺序拼接，不再截断为 '1'。"""
+    bot_env.ocr.recognize_result = [
+        OcrResult(text=".9万", box=((24, 6), (72, 6), (72, 30), (24, 30)), score=0.99),
+        OcrResult(text="1", box=((6, 6), (22, 6), (22, 30), (6, 30)), score=0.99),
+        OcrResult(text="+", box=((76, 8), (92, 8), (92, 28), (76, 28)), score=0.90),
+    ]
+    bot = Bot(FakeCapturer([bot_env.blank_screen]), FakeController())
+
+    assert bot.get_current_text_on_scene_element(SceneElement.LABEL_PRESET) == "1.9万+"
+
+
+def test_get_current_text_on_scene_element_deduplicates_overlapping_ocr_subboxes(bot_env):
+    """验证 RapidOCR 偶发输出重叠子框（如 '4.1万' 与重叠的 '4'）时自动去重，不拼成 '44.1万+'。"""
+    bot_env.ocr.recognize_result = [
+        OcrResult(text="4.1万", box=((34, 0), (104, 0), (104, 44), (34, 44)), score=0.96),
+        OcrResult(text="4", box=((20, 7), (45, 7), (45, 38), (20, 38)), score=0.99),
+        OcrResult(text="+", box=((110, 9), (134, 9), (134, 43), (110, 43)), score=0.83),
+    ]
+    bot = Bot(FakeCapturer([bot_env.blank_screen]), FakeController())
+
+    assert bot.get_current_text_on_scene_element(SceneElement.LABEL_PRESET) == "4.1万+"
+
+
+def test_courtyard_mapping_has_skin_independent_fallbacks_and_theme3_scroll():
+    """验证庭院场景包含皮肤无关锚点兜底，且卷轴展开模板包含第三套青绿山水主题。"""
+    from onmyoji.mapping import SCENE_TARGETS_MAP as REAL_SCENE_TARGETS_MAP
+    from onmyoji.mapping import TEMPLATES as REAL_TEMPLATES
+    from onmyoji.scenes import Courtyard as RealCourtyard
+
+    courtyard_groups = REAL_SCENE_TARGETS_MAP[Scene.COURTYARD]
+    assert [SceneElement.BTN_EXPLORATION, SceneElement.BTN_MAIL] in courtyard_groups
+    assert [SceneElement.BTN_SHIKIGAMI_RECORDS, SceneElement.BTN_MAIL] in courtyard_groups
+    assert RealCourtyard.SCROLL_EXPANDED_THEME3 in REAL_TEMPLATES[SceneElement.SCROLL_EXPANDED]
+
+
+def test_unknown_blank_dismiss_zones_avoid_courtyard_avatar_and_bottom_nav():
+    """验证未知场景空白点击区避开庭院左上角玩家头像与底部导航栏，避免误点打开设置弹窗。"""
+    for center, size in Bot._UNKNOWN_BLANK_DISMISS_ZONES:
+        half_w = size.width / 2
+        half_h = size.height / 2
+        # 不得落入庭院左上角头像区 (0..160, 0..170)
+        in_avatar = (center.x - half_w < 160) and (center.y - half_h < 170)
+        assert not in_avatar, f"Blank dismiss zone {center} overlaps courtyard avatar!"
+        # 不得落入底部导航栏 (y > 740)
+        assert center.y + half_h <= 740, f"Blank dismiss zone {center} overlaps bottom nav!"
+
+

@@ -381,9 +381,10 @@ class Bot:
         (SceneElement.BTN_RETURN, 0.72, (Point(0, 0), Point(220, 200))),
     )
     # 无 × / 无倒三角的全屏浮窗（如玩家个人主页名片、奖励弹窗）安全空白点击区
+    # 避开庭院左上角玩家头像 (0..160, 0..170)、顶部资源栏及底部导航栏 (y > 740)
     _UNKNOWN_BLANK_DISMISS_ZONES: tuple[tuple[Point, Size], ...] = (
-        (Point(95, 115), Size(44, 64)),
-        (Point(800, 862), Size(30, 180)),
+        (Point(355, 86), Size(28, 60)),
+        (Point(36, 460), Size(60, 24)),
     )
 
     def _find_unknown_exit_button(
@@ -810,6 +811,60 @@ class Bot:
         clip = screen[template.roi[0].y: template.roi[1].y, 
                       template.roi[0].x: template.roi[1].x]
         result = ocr.recognize(clip)
-        if result is None:
+        if not result:
             return None
-        return result[0].text
+        if len(result) == 1:
+            text = result[0].text.strip()
+            return text or None
+
+        def _bbox(item: object) -> Optional[tuple[float, float, float, float]]:
+            box = getattr(item, "box", None)
+            if not box:
+                return None
+            try:
+                xs = [float(pt[0]) for pt in box]
+                ys = [float(pt[1]) for pt in box]
+                return min(xs), min(ys), max(xs), max(ys)
+            except (TypeError, ValueError, IndexError):
+                return None
+
+        # 过滤 RapidOCR 偶发产出的重叠子框（例如同时检出 '4.1万' 与重叠的首字 '4'），保留面积/文本更完整的框
+        entries = [(idx, item, _bbox(item)) for idx, item in enumerate(result)]
+        kept: list[tuple[int, object, Optional[tuple[float, float, float, float]]]] = []
+        for idx, item, rect in sorted(
+            entries,
+            key=lambda e: (
+                0 if e[2] is None else -((e[2][2] - e[2][0]) * (e[2][3] - e[2][1])),
+                -len(getattr(e[1], "text", "") or ""),
+                e[0],
+            ),
+        ):
+            if rect is not None:
+                rx1, ry1, rx2, ry2 = rect
+                rw = max(1e-6, rx2 - rx1)
+                rh = max(1e-6, ry2 - ry1)
+                is_dup = False
+                for _, _, krect in kept:
+                    if krect is None:
+                        continue
+                    kx1, ky1, kx2, ky2 = krect
+                    inter_w = max(0.0, min(rx2, kx2) - max(rx1, kx1))
+                    inter_h = max(0.0, min(ry2, ky2) - max(ry1, ky1))
+                    if (inter_w / rw) >= 0.35 and (inter_h / rh) >= 0.50:
+                        is_dup = True
+                        break
+                if is_dup:
+                    continue
+            kept.append((idx, item, rect))
+
+        def _sort_key(
+            entry: tuple[int, object, Optional[tuple[float, float, float, float]]]
+        ) -> tuple[int, float, int]:
+            idx, _, rect = entry
+            if rect is not None:
+                return (int(round(rect[1] / 20.0)), rect[0], idx)
+            return (0, float(idx), idx)
+
+        ordered = [item for _, item, _ in sorted(kept, key=_sort_key)]
+        joined = "".join(item.text.strip() for item in ordered if getattr(item, "text", None))
+        return joined or None

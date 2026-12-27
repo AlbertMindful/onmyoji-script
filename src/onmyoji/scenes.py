@@ -21,6 +21,7 @@ class TitleScreen:
 class Courtyard:
     SCROLL_EXPANDED = Template(AssetsPath.SCROLL_EXPANDED, roi=(Point(1450, 700), Point(1600, 900)))
     SCROLL_EXPANDED_THEME2 = Template(AssetsPath.SCROLL_EXPANDED_THEME2, roi=(Point(1450, 700), Point(1600, 900)))
+    SCROLL_EXPANDED_THEME3 = Template(AssetsPath.SCROLL_EXPANDED_THEME3, roi=(Point(1450, 700), Point(1600, 900)))
     SCROLL_COLLAPSED = Template(AssetsPath.SCROLL_COLLAPSED, roi=(Point(1410, 725), Point(1590, 895)))
     SCROLL_COLLAPSED_THEME2 = Template(AssetsPath.SCROLL_COLLAPSED_THEME2, roi=(Point(1410, 725), Point(1590, 895)))
     BTN_SHIKIGAMI_RECORDS = Template(AssetsPath.BTN_SHIKIGAMI_RECORDS)
@@ -205,7 +206,7 @@ class AwakeningZone:
     OCR_MATERIAL_HIGH = OcrTemplate(roi=(Point(785, 10), Point(858, 70)))
     OCR_MATERIAL_MID = OcrTemplate(roi=(Point(985, 14), Point(1075, 66)))
     OCR_MATERIAL_LOW = OcrTemplate(roi=(Point(1185, 14), Point(1285, 66)))
-    OCR_STAMINA = OcrTemplate(roi=(Point(1180, 72), Point(1325, 122)))
+    OCR_STAMINA = OcrTemplate(roi=(Point(1120, 72), Point(1325, 135)))
     BTN_TEAM_UP = Template(AssetsPath.BTN_SOUL_TEAM_UP)
     BTN_CHALLENGE = SoulZone.BTN_CHALLENGE
     BTN_TEAM_PRESET = SoulZone.BTN_TEAM_PRESET

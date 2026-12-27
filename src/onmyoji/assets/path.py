@@ -15,6 +15,7 @@ class AssetsPath:
     # 庭院 (Courtyard) — 卷轴与场景入口（含多主题皮肤素材）
     SCROLL_EXPANDED = ASSETS_DIR / "scroll_expanded.png"
     SCROLL_EXPANDED_THEME2 = ASSETS_DIR / "scroll_expanded_theme2.png"
+    SCROLL_EXPANDED_THEME3 = ASSETS_DIR / "scroll_expanded_theme3.png"
     SCROLL_COLLAPSED = ASSETS_DIR / "scroll_collapsed.png"
     SCROLL_COLLAPSED_THEME2 = ASSETS_DIR / "scroll_collapsed_theme2.png"
     BTN_SHIKIGAMI_RECORDS = ASSETS_DIR / "button_shikigami_records.png"
