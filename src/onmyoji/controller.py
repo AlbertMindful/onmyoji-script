@@ -35,6 +35,7 @@ EV_KEY: int = 1
 BTN_TOUCH: int = 330
 
 EV_ABS: int = 3
+ABS_MT_SLOT: int = 47
 ABS_MT_POSITION_X: int = 53
 ABS_MT_POSITION_Y: int = 54
 ABS_MT_TRACKING_ID: int = 57
@@ -43,6 +44,24 @@ Rotation = Literal[0, 90, 270]
 
 _STRUCT_EVENT_64 = struct.Struct("<QQHHi")
 _STRUCT_EVENT_32 = struct.Struct("<IIHHi")
+
+
+@dataclass(frozen=True)
+class EvdevConfig:
+    """底层 `/dev/input/eventX` 触控控制器配置。"""
+
+    device_node: str = "/dev/input/event1"
+    rotation: Rotation = 90
+    screen_size: tuple[int, int] = (1600, 900)
+    device_size: tuple[int, int] = (900, 1600)
+    up_tracking_id: int = -1
+    mt_slot: int = 0
+    tracking_id_min: int = 1
+    tracking_id_max: int = 65535
+    easing: EasingMode = "ease_in_out"
+    is_64bit: Optional[bool] = None
+    auto_fallback: bool = True
+    reconnect_attempts: int = 2
 
 
 class Controller(Protocol):
@@ -133,11 +152,13 @@ def build_down_frame(
     ry: int,
     *,
     tracking_id: int = 1,
+    slot: int = 0,
     is_64bit: bool = True,
 ) -> bytes:
-    """构造多点触控 DOWN 帧字节序列。"""
+    """构造多点触控 DOWN 帧字节序列（显式发送 ABS_MT_SLOT 防止手动点击残留状态）。"""
     return pack_input_events(
         (
+            (EV_ABS, ABS_MT_SLOT, slot),
             (EV_ABS, ABS_MT_TRACKING_ID, tracking_id),
             (EV_KEY, BTN_TOUCH, 1),
             (EV_ABS, ABS_MT_POSITION_X, rx),
@@ -234,6 +255,7 @@ class EvdevController:
         self,
         device: adbutils.AdbDevice,
         *,
+        config: Optional[EvdevConfig] = None,
         device_node: str = "/dev/input/event1",
         rotation: Rotation = 90,
         screen_size: tuple[int, int] = (1600, 900),
@@ -248,18 +270,29 @@ class EvdevController:
         time_fn: Callable[[], float] = time.monotonic,
         rng: Optional[random.Random] = None,
     ) -> None:
-        self.device = device
-        self.device_node = device_node
-        self.mapper = TouchCoordinateMapper(
-            screen_width=screen_size[0],
-            screen_height=screen_size[1],
-            device_width=device_size[0],
-            device_height=device_size[1],
+        cfg = config or EvdevConfig(
+            device_node=device_node,
             rotation=rotation,
+            screen_size=screen_size,
+            device_size=device_size,
+            up_tracking_id=up_tracking_id,
+            easing=easing,
+            is_64bit=is_64bit,
+            auto_fallback=auto_fallback,
         )
-        self.up_tracking_id = int(up_tracking_id)
-        self.easing: EasingMode = easing
-        self.auto_fallback = auto_fallback
+        self.config: EvdevConfig = cfg
+        self.device = device
+        self.device_node = cfg.device_node
+        self.mapper = TouchCoordinateMapper(
+            screen_width=cfg.screen_size[0],
+            screen_height=cfg.screen_size[1],
+            device_width=cfg.device_size[0],
+            device_height=cfg.device_size[1],
+            rotation=cfg.rotation,
+        )
+        self.up_tracking_id = int(cfg.up_tracking_id)
+        self.easing: EasingMode = cfg.easing
+        self.auto_fallback = cfg.auto_fallback
         self._sleep = sleep_fn
         self._now = time_fn
         self._rng = rng if rng is not None else random.Random()
@@ -268,12 +301,12 @@ class EvdevController:
             device, sleep_fn=sleep_fn, rng=self._rng
         )
         self._is_64bit: bool = (
-            detect_device_is_64bit(device) if is_64bit is None else bool(is_64bit)
+            detect_device_is_64bit(device) if cfg.is_64bit is None else bool(cfg.is_64bit)
         )
         self._proc: Any = None
         self._lock = threading.Lock()
         self._is_touch_down: bool = False
-        self._tracking_id: int = 1
+        self._tracking_id: int = max(1, int(cfg.tracking_id_min))
 
     @property
     def is_64bit(self) -> bool:
@@ -349,7 +382,7 @@ class EvdevController:
 
     def _write_frame_unlocked(self, payload: bytes, *, allow_reconnect: bool = True) -> None:
         last_exc: Optional[Exception] = None
-        attempts = 2 if allow_reconnect else 1
+        attempts = max(1, int(self.config.reconnect_attempts)) if allow_reconnect else 1
         for attempt in range(attempts):
             try:
                 proc = self._ensure_channel()
@@ -383,7 +416,9 @@ class EvdevController:
 
     def _next_tracking_id(self) -> int:
         tid = self._tracking_id
-        self._tracking_id = 1 if tid >= 30000 else tid + 1
+        lo = max(1, int(self.config.tracking_id_min))
+        hi = max(lo, int(self.config.tracking_id_max))
+        self._tracking_id = lo if tid >= hi else tid + 1
         return tid
 
     def _sleep_until(self, target_time: float) -> None:
@@ -402,6 +437,7 @@ class EvdevController:
                     down_rx,
                     down_ry,
                     tracking_id=self._next_tracking_id(),
+                    slot=self.config.mt_slot,
                     is_64bit=self._is_64bit,
                 )
                 self._write_frame_unlocked(down_frame, allow_reconnect=True)
@@ -450,6 +486,7 @@ class EvdevController:
                     first_rx,
                     first_ry,
                     tracking_id=self._next_tracking_id(),
+                    slot=self.config.mt_slot,
                     is_64bit=self._is_64bit,
                 )
                 self._write_frame_unlocked(down_frame, allow_reconnect=True)
@@ -494,6 +531,7 @@ def create_controller(
     device: adbutils.AdbDevice,
     *,
     backend: Optional[Literal["evdev", "adb"]] = None,
+    config: Optional[EvdevConfig] = None,
     rotation: Optional[Rotation] = None,
     device_node: str = "/dev/input/event1",
     up_tracking_id: int = -1,
@@ -506,14 +544,19 @@ def create_controller(
     if resolved_backend == "adb":
         return ADBController(device)
 
+    if config is not None:
+        return EvdevController(device, config=config)
+
     resolved_rotation: Rotation = (
         rotation if rotation is not None else _parse_rotation_env(90)
     )
     resolved_node = os.environ.get("ONMYOJI_TOUCH_NODE", device_node).strip() or device_node
     return EvdevController(
         device,
-        device_node=resolved_node,
-        rotation=resolved_rotation,
-        up_tracking_id=up_tracking_id,
-        auto_fallback=auto_fallback,
+        config=EvdevConfig(
+            device_node=resolved_node,
+            rotation=resolved_rotation,
+            up_tracking_id=up_tracking_id,
+            auto_fallback=auto_fallback,
+        ),
     )

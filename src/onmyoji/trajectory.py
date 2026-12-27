@@ -1,9 +1,9 @@
 """纯数学拟人触控轨迹生成器（不依赖 ADB，便于离线单元测试）。
 
 提供：
-1. `sample_click`：3-sigma 截断正态落点 + 截断正态按压时长 + 抬起 1~2px 微漂移。
+1. `sample_click`：Session Bias 重心偏移 + 3-sigma 截断正态落点 + 截断正态按压时长 + 抬起 1~2px 微漂移。
 2. `sample_swipe`：三阶贝塞尔弧线 + Ease-in-out / Ease-out 速度重参数化 +
-   10~15ms 采样间隔 + 中间点高斯抖动 + 终点抬起前短暂驻留。
+   8~16ms 随机抖动采样间隔 + 中间点高斯抖动 + 终点抬起前短暂驻留。
 """
 
 from __future__ import annotations
@@ -81,6 +81,7 @@ def sample_click(
     center: Point,
     clickable_area: Size,
     *,
+    session_bias: tuple[float, float] = (0.0, 0.0),
     press_mean_ms: float = 75.0,
     press_std_ms: float = 18.0,
     press_min_ms: int = 45,
@@ -88,7 +89,7 @@ def sample_click(
     drift_range_px: tuple[float, float] = (1.0, 2.0),
     rng: Optional[random.Random] = None,
 ) -> ClickSample:
-    """生成一次拟人点击：3-sigma 截断正态落点 + 按压时长 + 抬起微漂移。"""
+    """生成一次拟人点击：Session Bias 偏移 + 3-sigma 截断正态落点 + 按压时长 + 抬起微漂移。"""
     gen = rng if rng is not None else random.Random()
 
     width = max(0, int(clickable_area.width))
@@ -101,16 +102,21 @@ def sample_click(
     min_y = int(center.y) - half_h
     max_y = int(center.y) + half_h
 
+    bias_x_ratio = _clamp_float(float(session_bias[0]), -0.45, 0.45)
+    bias_y_ratio = _clamp_float(float(session_bias[1]), -0.45, 0.45)
+
     if half_w > 0:
         sigma_x = max(1e-6, width / 6.0)
-        down_x = int(round(_truncated_gauss(float(center.x), sigma_x, float(min_x), float(max_x), gen)))
+        mean_x = _clamp_float(float(center.x) + width * bias_x_ratio, float(min_x), float(max_x))
+        down_x = int(round(_truncated_gauss(mean_x, sigma_x, float(min_x), float(max_x), gen)))
         down_x = _clamp_int(down_x, min_x, max_x)
     else:
         down_x = int(center.x)
 
     if half_h > 0:
         sigma_y = max(1e-6, height / 6.0)
-        down_y = int(round(_truncated_gauss(float(center.y), sigma_y, float(min_y), float(max_y), gen)))
+        mean_y = _clamp_float(float(center.y) + height * bias_y_ratio, float(min_y), float(max_y))
+        down_y = int(round(_truncated_gauss(mean_y, sigma_y, float(min_y), float(max_y), gen)))
         down_y = _clamp_int(down_y, min_y, max_y)
     else:
         down_y = int(center.y)
@@ -177,7 +183,7 @@ def sample_swipe(
     duration: float = 0.5,
     *,
     easing: EasingMode = "ease_in_out",
-    step_ms_range: tuple[float, float] = (10.0, 15.0),
+    step_ms_range: tuple[float, float] = (8.0, 16.0),
     arc_ratio_range: tuple[float, float] = (0.05, 0.15),
     jitter_sigma_px: float = 1.0,
     jitter_max_px: float = 2.0,
@@ -192,7 +198,7 @@ def sample_swipe(
     step_low = max(1.0, float(step_ms_range[0]))
     step_high = max(step_low, float(step_ms_range[1]))
 
-    # 按 10~15ms 间隔生成时间轴
+    # 按 8~16ms 随机抖动间隔生成时间轴
     timestamps: list[float] = [0.0]
     cur = 0.0
     while True:

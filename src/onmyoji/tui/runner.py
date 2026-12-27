@@ -22,7 +22,12 @@ from onmyoji.dsl import (
     load_builtin_script,
 )
 from onmyoji.exceptions import TargetNotNavigatedError
-from onmyoji.humanizer import HumanBehaviorGuard
+from onmyoji.humanizer import (
+    CircuitBreakerTrippedError,
+    DailyLimitReachedError,
+    HumanBehaviorGuard,
+    perturb_independent_tasks,
+)
 from onmyoji.logger import DEFAULT_DATE_FORMAT, DEFAULT_FORMAT, get_logger
 import numpy as np
 
@@ -65,7 +70,7 @@ from onmyoji.tasks import (
     normalize_soul_dungeon,
 )
 from onmyoji.types.scene import Scene
-from onmyoji.types.types import Point
+from onmyoji.types.types import Point, Size
 
 logger = get_logger(__name__)
 
@@ -127,6 +132,8 @@ _STOP_REASON_LABELS: dict[str, str] = {
     "storage_full": "御魂满仓",
     "stage_not_found": "未找到层数",
     "failed_to_enter_detail": "进详情失败",
+    "circuit_breaker_tripped": "连击熔断停止",
+    "daily_limit_reached": "达每日上限",
     "user_stopped": "手动停止",
     "completed": "已完成",
 }
@@ -597,6 +604,7 @@ class RuntimeSnapshot:
     stamina_consumed: int = 0
     estimated_sec_per_stamina: Optional[float] = None
     realm_tickets: str = "—"
+    attention_state: str = "专注"
 
 
 class ExecutionController:
@@ -678,26 +686,97 @@ class TUILogHandler(logging.Handler):
 
 
 class _LiveControllerProxy:
-    """透明代理 Controller，静默记录点击与滑动坐标到调试黑匣子。"""
+    """透明代理 Controller：叠加 Session Bias、记录黑匣子、接入连击熔断与可选拟人习惯。"""
 
-    def __init__(self, controller: Any, recorder: DebugFlightRecorder) -> None:
+    def __init__(
+        self,
+        controller: Any,
+        recorder: Optional[DebugFlightRecorder] = None,
+        *,
+        human_guard: Optional[HumanBehaviorGuard] = None,
+        get_active_target: Optional[Callable[[], Optional[str]]] = None,
+        get_current_scene: Optional[Callable[[], Scene]] = None,
+        consume_visual_reaction: Optional[Callable[[], float]] = None,
+        on_circuit_breaker: Optional[Callable[[str, int], None]] = None,
+        sleep_fn: Optional[Callable[[float], None]] = None,
+    ) -> None:
         self._controller = controller
         self._recorder = recorder
+        self._human_guard = human_guard
+        self._get_active_target = get_active_target
+        self._get_current_scene = get_current_scene
+        self._consume_visual_reaction = consume_visual_reaction
+        self._on_circuit_breaker = on_circuit_breaker
+        self._sleep = sleep_fn or time.sleep
+
+    def _apply_bias_and_clamp(
+        self, point: Point, size: Size
+    ) -> tuple[Point, Size]:
+        if self._human_guard is None:
+            return point, size
+        biased = self._human_guard.apply_session_bias(point, size)
+        half_w = max(0, int(size.width) // 2)
+        half_h = max(0, int(size.height) // 2)
+        rem_w = max(0, (half_w - abs(biased.x - point.x)) * 2)
+        rem_h = max(0, (half_h - abs(biased.y - point.y)) * 2)
+        return biased, Size(height=rem_h, width=rem_w)
 
     def click(self, point: Any, size: Any = None, *args: Any, **kwargs: Any) -> Any:
+        if self._consume_visual_reaction is not None:
+            reaction = self._consume_visual_reaction()
+            if reaction > 0.0:
+                self._sleep(reaction)
+        call_point = point
+        call_size = size
+        if isinstance(point, Point) and isinstance(size, Size) and self._human_guard is not None:
+            if (
+                self._human_guard.should_trigger_safe_misclick()
+                and size.width >= 30
+                and size.height >= 20
+            ):
+                edge_x = point.x + (size.width // 2)
+                edge_y = point.y + (size.height // 2)
+                self._controller.click(Point(edge_x, edge_y), Size(height=6, width=6))
+                self._sleep(0.16)
+            call_point, call_size = self._apply_bias_and_clamp(point, size)
+
         res = (
-            self._controller.click(point, size, *args, **kwargs)
-            if size is not None
-            else self._controller.click(point, *args, **kwargs)
+            self._controller.click(call_point, call_size, *args, **kwargs)
+            if call_size is not None
+            else self._controller.click(call_point, *args, **kwargs)
         )
-        pt = res if hasattr(res, "x") and hasattr(res, "y") else point
+        pt = res if hasattr(res, "x") and hasattr(res, "y") else call_point
         x = getattr(pt, "x", None)
         y = getattr(pt, "y", None)
-        self._recorder.record_event("click", f"({x}, {y})", x=x, y=y)
+        if self._recorder is not None:
+            self._recorder.record_event("click", f"({x}, {y})", x=x, y=y)
+
+        if self._human_guard is not None and x is not None and y is not None:
+            target_name = (
+                self._get_active_target() if self._get_active_target is not None else None
+            )
+            cb_res = self._human_guard.circuit_breaker.record_click(
+                target=target_name,
+                x=int(x),
+                y=int(y),
+                timestamp=self._human_guard._now(),
+            )
+            if cb_res.tripped and self._on_circuit_breaker is not None:
+                self._on_circuit_breaker(cb_res.reason, cb_res.consecutive_count)
+
+            cur_scene = (
+                self._get_current_scene() if self._get_current_scene is not None else None
+            )
+            if cur_scene in (Scene.UNKNOWN, Scene.BATTLE_RUNNING) and target_name is None:
+                extra_delay = self._human_guard.maybe_settlement_extra_tap_delay()
+                if extra_delay is not None and call_size is not None:
+                    self._sleep(extra_delay)
+                    self._controller.click(call_point, call_size, *args, **kwargs)
         return res
 
     def swipe(self, *args: Any, **kwargs: Any) -> Any:
-        self._recorder.record_event("swipe", str(args[:2]))
+        if self._recorder is not None:
+            self._recorder.record_event("swipe", str(args[:2]))
         return self._controller.swipe(*args, **kwargs)
 
     def __getattr__(self, name: str) -> Any:
@@ -705,10 +784,22 @@ class _LiveControllerProxy:
 
 
 class _LiveBotProxy:
-    """透明代理 Bot，实时捕获场景识别与导航事件并触发状态同步。"""
+    """透明代理 Bot：捕获场景识别/导航、注入首次视觉反应延迟并联动熔断器。"""
 
     _PROXY_ATTRS = frozenset(
-        {"_bot", "_on_scene", "_on_navigate", "_recorder", "_on_nav_error"}
+        {
+            "_bot",
+            "_on_scene",
+            "_on_navigate",
+            "_recorder",
+            "_on_nav_error",
+            "_human_guard",
+            "_sleep_fn",
+            "_on_circuit_breaker",
+            "_active_target",
+            "_current_scene",
+            "_pending_visual_reaction",
+        }
     )
 
     def __init__(
@@ -719,15 +810,36 @@ class _LiveBotProxy:
         on_navigate: Callable[[Scene], None],
         recorder: Optional[DebugFlightRecorder] = None,
         on_nav_error: Optional[Callable[[Scene, Exception], None]] = None,
+        human_guard: Optional[HumanBehaviorGuard] = None,
+        sleep_fn: Optional[Callable[[float], None]] = None,
+        on_circuit_breaker: Optional[Callable[[str, int], None]] = None,
     ) -> None:
         object.__setattr__(self, "_bot", bot)
         object.__setattr__(self, "_on_scene", on_scene)
         object.__setattr__(self, "_on_navigate", on_navigate)
         object.__setattr__(self, "_recorder", recorder)
         object.__setattr__(self, "_on_nav_error", on_nav_error)
+        object.__setattr__(self, "_human_guard", human_guard)
+        object.__setattr__(self, "_sleep_fn", sleep_fn)
+        object.__setattr__(self, "_on_circuit_breaker", on_circuit_breaker)
+        object.__setattr__(self, "_active_target", None)
+        object.__setattr__(self, "_current_scene", Scene.UNKNOWN)
+        object.__setattr__(self, "_pending_visual_reaction", 0.0)
+
+    def _take_pending_visual_reaction(self) -> float:
+        val = float(self._pending_visual_reaction)
+        if val > 0.0:
+            object.__setattr__(self, "_pending_visual_reaction", 0.0)
+        return val
 
     def detect_current_scene(self) -> tuple[Scene, Any]:
         scene, screen = self._bot.detect_current_scene()
+        object.__setattr__(self, "_current_scene", scene)
+        if self._human_guard is not None:
+            self._human_guard.circuit_breaker.notify_scene_changed(scene)
+            reaction = self._human_guard.consume_visual_reaction_delay(scene)
+            if reaction > 0.0:
+                object.__setattr__(self, "_pending_visual_reaction", reaction)
         self._on_scene(scene, screen)
         return scene, screen
 
@@ -739,13 +851,38 @@ class _LiveBotProxy:
             if self._on_nav_error is not None:
                 self._on_nav_error(target, exc)
             raise
+        object.__setattr__(self, "_current_scene", target)
+        if self._human_guard is not None:
+            self._human_guard.circuit_breaker.notify_scene_changed(target)
         self._on_scene(target, None)
         return res
 
+    def click_scene_element(self, element: Any, *args: Any, **kwargs: Any) -> Any:
+        prev_target = self._active_target
+        target_name = getattr(element, "name", str(element))
+        object.__setattr__(self, "_active_target", target_name)
+        try:
+            return self._bot.click_scene_element(element, *args, **kwargs)
+        finally:
+            object.__setattr__(self, "_active_target", prev_target)
+
     def __getattr__(self, name: str) -> Any:
         attr = getattr(self._bot, name)
-        if name == "controller" and self._recorder is not None and attr is not None:
-            return _LiveControllerProxy(attr, self._recorder)
+        if (
+            name == "controller"
+            and attr is not None
+            and (self._recorder is not None or self._human_guard is not None)
+        ):
+            return _LiveControllerProxy(
+                attr,
+                self._recorder,
+                human_guard=self._human_guard,
+                get_active_target=lambda: self._active_target,
+                get_current_scene=lambda: self._current_scene,
+                consume_visual_reaction=self._take_pending_visual_reaction,
+                on_circuit_breaker=self._on_circuit_breaker,
+                sleep_fn=self._sleep_fn,
+            )
         return attr
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -1017,6 +1154,7 @@ class QueueExecutor:
             )
             if est_sps is not None:
                 snapshot.estimated_sec_per_stamina = est_sps
+            snapshot.attention_state = self._human_guard.state_label
             if recorder is not None:
                 recorder.record_progress(
                     snapshot.total_battles, snapshot.stamina_consumed
@@ -1057,13 +1195,53 @@ class QueueExecutor:
 
         def _set_rest_status(msg: str) -> None:
             snapshot.progress_text = msg
+            snapshot.attention_state = self._human_guard.state_label
             self._emit_snapshot(snapshot)
+
+        def _on_circuit_breaker(reason: str, count: int) -> None:
+            logger.warning("防卡死熔断触发：%s", reason)
+            if recorder is not None:
+                recorder.record_event("circuit_breaker", f"{reason} (count={count})")
+            if self._human_guard.circuit_breaker.can_attempt_recovery():
+                self._human_guard.circuit_breaker.mark_recovery_attempted()
+                snapshot.progress_text = f"熔断恢复中：{reason}"
+                self._emit_snapshot(snapshot)
+                if raw_bot_ref:
+                    rb = raw_bot_ref[0]
+                    ctrl = getattr(rb, "controller", None)
+                    if ctrl is not None and hasattr(ctrl, "close"):
+                        try:
+                            ctrl.close()
+                        except Exception:
+                            pass
+                    try:
+                        rb.detect_current_scene()
+                    except Exception:
+                        pass
+                logger.warning("防卡死熔断：已完成 1 次通用恢复，继续观察")
+                return
+            logger.error("防卡死熔断：恢复后仍卡死（%s），安全停止任务", reason)
+            if recorder is not None:
+                recorder.dump_incident(
+                    "circuit_breaker_tripped",
+                    detail=reason,
+                    snapshot=_debug_snapshot_dict(),
+                    task_info=_debug_task_dict(),
+                    force=True,
+                )
+            raise CircuitBreakerTrippedError(reason)
 
         def _live_sleep(seconds: float) -> None:
             nonlocal in_mail_claim
             _sync_live_stats()
             self._emit_snapshot(snapshot)
-            scaled = self._human_guard.scale_delay(seconds)
+            is_waiting = last_scene in (Scene.BATTLE_RUNNING, Scene.UNKNOWN)
+            if is_waiting and 0.05 <= seconds <= 2.0:
+                scaled = self._human_guard.next_poll_interval(
+                    seconds, is_waiting_scene=True
+                )
+            else:
+                scaled = self._human_guard.scale_delay(seconds)
             self.controller.sleep(scaled)
             if last_scene in self._SAFE_BREAK_SCENES:
                 prev_progress = snapshot.progress_text
@@ -1080,6 +1258,7 @@ class QueueExecutor:
                         recorder.set_paused_tracking(False)
                 if rested > 0:
                     snapshot.progress_text = prev_progress
+                    snapshot.attention_state = self._human_guard.state_label
                     self._emit_snapshot(snapshot)
             if (
                 not in_mail_claim
@@ -1135,10 +1314,18 @@ class QueueExecutor:
                 on_navigate=_on_live_navigate,
                 recorder=recorder,
                 on_nav_error=_on_live_nav_error,
+                human_guard=self._human_guard,
+                sleep_fn=self.controller.sleep,
+                on_circuit_breaker=_on_circuit_breaker,
             )
-            logger.info("已连接设备，开始按顺序执行 %d 个任务", len(tasks))
+            exec_tasks = perturb_independent_tasks(
+                tasks,
+                enabled=self._human_guard.config.daily_task_order_perturbation_enabled,
+                rng=self._human_guard._rng,
+            )
+            logger.info("已连接设备，开始按顺序执行 %d 个任务", len(exec_tasks))
 
-            for idx, task in enumerate(tasks):
+            for idx, task in enumerate(exec_tasks):
                 self.controller.checkpoint()
                 if idx > 0:
                     self._human_guard.task_transition_pause(
@@ -1834,6 +2021,36 @@ class QueueExecutor:
                 snapshot.completed_tasks,
                 len(tasks),
             )
+            self._emit_snapshot(snapshot)
+            return snapshot
+
+        except CircuitBreakerTrippedError as exc:
+            logger.error("防卡死熔断安全停机: %s", exc)
+            _sync_live_stats()
+            for idx, task in enumerate(tasks):
+                if task.status in (TaskStatus.RUNNING, TaskStatus.PAUSED):
+                    task.status = TaskStatus.STOPPED
+                    task.result_summary = f"连击熔断: {exc}"
+                    self._emit_task(idx, task)
+            snapshot.finished_at = time.monotonic()
+            snapshot.run_state = RunState.IDLE
+            snapshot.progress_text = f"熔断安全停止：{exc}"
+            snapshot.last_stop_reason = format_stop_reason("circuit_breaker_tripped")
+            self._emit_snapshot(snapshot)
+            return snapshot
+
+        except DailyLimitReachedError as exc:
+            logger.info("达到每日运行时长上限，任务队列安全停止: %s", exc)
+            _sync_live_stats()
+            for idx, task in enumerate(tasks):
+                if task.status in (TaskStatus.RUNNING, TaskStatus.PAUSED):
+                    task.status = TaskStatus.STOPPED
+                    task.result_summary = "达每日上限"
+                    self._emit_task(idx, task)
+            snapshot.finished_at = time.monotonic()
+            snapshot.run_state = RunState.IDLE
+            snapshot.progress_text = str(exc)
+            snapshot.last_stop_reason = format_stop_reason("daily_limit_reached")
             self._emit_snapshot(snapshot)
             return snapshot
 

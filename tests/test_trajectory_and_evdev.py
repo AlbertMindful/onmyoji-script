@@ -16,12 +16,14 @@ from onmyoji.bot import Bot
 from onmyoji.controller import (
     ABS_MT_POSITION_X,
     ABS_MT_POSITION_Y,
+    ABS_MT_SLOT,
     ABS_MT_TRACKING_ID,
     ADBController,
     BTN_TOUCH,
     EV_ABS,
     EV_KEY,
     EV_SYN,
+    EvdevConfig,
     EvdevController,
     SYN_REPORT,
     TouchCoordinateMapper,
@@ -154,10 +156,11 @@ def test_sample_swipe_bezier_arc_ease_in_out_and_end_hold() -> None:
     assert abs(pts[-1].timestamp_ms - 450.0) < 1e-6
     assert 20 <= traj.end_hold_ms <= 50
 
-    # 相邻点时间间隔约在 10~15ms（最后一段允许略短/略长收尾）
+    # 相邻点时间间隔在 8~16ms 之间随机抖动（最后一段允许略短/略长收尾）
     dts = [pts[i + 1].timestamp_ms - pts[i].timestamp_ms for i in range(len(pts) - 1)]
     for dt in dts[:-1]:
-        assert 10.0 <= dt <= 15.0
+        assert 8.0 <= dt <= 16.0
+    assert len({round(dt, 2) for dt in dts[:-1]}) > 3
 
     # 贝塞尔法线偏移：水平滑动在 Y 轴应形成明显自然弧度（5%~15% 距离内）
     max_y_dev = max(abs(p.y - 450) for p in pts)
@@ -219,10 +222,35 @@ def test_coordinate_mapper_rotations_and_clamp(
     assert 0 <= ry <= 1600
 
 
+def test_sample_click_session_bias_shifts_centroid_and_clamps() -> None:
+    rng = random.Random(123)
+    center = Point(500, 300)
+    area = Size(height=100, width=200)
+    samples = [
+        sample_click(center, area, session_bias=(0.18, -0.18), rng=rng)
+        for _ in range(400)
+    ]
+    avg_x = sum(s.down_point.x for s in samples) / len(samples)
+    avg_y = sum(s.down_point.y for s in samples) / len(samples)
+    # 重心向右下/右上偏移，且全部落点严格在边界内
+    assert avg_x > center.x + 20.0
+    assert avg_y < center.y - 10.0
+    for s in samples:
+        assert center.x - 100 <= s.down_point.x <= center.x + 100
+        assert center.y - 50 <= s.down_point.y <= center.y + 50
+        assert center.x - 100 <= s.up_point.x <= center.x + 100
+        assert center.y - 50 <= s.up_point.y <= center.y + 50
+
+
 def test_input_event_binary_packing_64bit_and_32bit() -> None:
-    down_64 = build_down_frame(450, 800, tracking_id=1, is_64bit=True)
-    assert len(down_64) == 5 * 24
+    down_64 = build_down_frame(450, 800, tracking_id=1, slot=0, is_64bit=True)
+    assert len(down_64) == 6 * 24
+    # 验证 tv_sec / tv_usec 均为 0，交由内核填充真实时间戳
+    for off in range(0, len(down_64), 24):
+        sec, usec, _et, _code, _val = struct.unpack_from("<QQHHi", down_64, off)
+        assert sec == 0 and usec == 0
     assert _unpack_events(down_64, is_64bit=True) == [
+        (EV_ABS, ABS_MT_SLOT, 0),
         (EV_ABS, ABS_MT_TRACKING_ID, 1),
         (EV_KEY, BTN_TOUCH, 1),
         (EV_ABS, ABS_MT_POSITION_X, 450),
@@ -361,6 +389,23 @@ def test_evdev_controller_reconnects_and_falls_back_to_adb() -> None:
     ctrl2.close()
 
 
+def test_evdev_tracking_id_monotonic_and_wraps_65535() -> None:
+    dev = _FakeAdbDevice("aarch64")
+    cfg = EvdevConfig(tracking_id_min=1, tracking_id_max=65535)
+    ctrl = EvdevController(
+        dev,  # type: ignore[arg-type]
+        config=cfg,
+        pipe_factory=lambda _cmd: _FakePipeProcess(),
+        sleep_fn=lambda _: None,
+    )
+    assert ctrl._next_tracking_id() == 1
+    assert ctrl._next_tracking_id() == 2
+    ctrl._tracking_id = 65535
+    assert ctrl._next_tracking_id() == 65535
+    assert ctrl._next_tracking_id() == 1
+    ctrl.close()
+
+
 def test_create_controller_factory_env_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     dev = _FakeAdbDevice("aarch64")
     monkeypatch.setenv("ONMYOJI_TOUCH_BACKEND", "evdev")
@@ -369,6 +414,12 @@ def test_create_controller_factory_env_overrides(monkeypatch: pytest.MonkeyPatch
     assert isinstance(c1, EvdevController)
     assert c1.mapper.rotation == 270
     c1.close()
+
+    c_cfg = create_controller(dev, config=EvdevConfig(rotation=0, up_tracking_id=50000))  # type: ignore[arg-type]
+    assert isinstance(c_cfg, EvdevController)
+    assert c_cfg.mapper.rotation == 0
+    assert c_cfg.up_tracking_id == 50000
+    c_cfg.close()
 
     monkeypatch.setenv("ONMYOJI_TOUCH_BACKEND", "adb")
     c2 = create_controller(dev)  # type: ignore[arg-type]

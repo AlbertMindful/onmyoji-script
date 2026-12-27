@@ -3324,6 +3324,7 @@ class OnmyojiTUI(App[None]):
                 logger_name.startswith("onmyoji.tasks")
                 or logger_name.startswith("onmyoji.bot")
                 or logger_name.startswith("onmyoji.dsl")
+                or logger_name.startswith("onmyoji.humanizer")
             )
         ):
             line = raw_msg.strip().splitlines()[0]
@@ -4096,8 +4097,13 @@ class OnmyojiTUI(App[None]):
         self.query_one("#top-state-pill", Static).update(
             Text(f"● {snap.run_state.value}", style=f"bold {color}")
         )
+        state_text = (
+            f"{snap.run_state.value}·{snap.attention_state}"
+            if snap.run_state is RunState.RUNNING and snap.attention_state
+            else snap.run_state.value
+        )
         self.query_one("#metric-state", Static).update(
-            Text.assemble(("状态:", "#8b949e"), (snap.run_state.value, f"bold {color}"))
+            Text.assemble(("状态:", "#8b949e"), (state_text, f"bold {color}"))
         )
         self.query_one("#metric-task", Static).update(
             f"任务:{snap.current_task_name}"

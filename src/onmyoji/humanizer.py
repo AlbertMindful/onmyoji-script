@@ -1,74 +1,349 @@
-"""无感拟人保护与节奏节律模块。
+"""宏观拟人行为节律、注意力状态机、作息控制与防卡死熔断模块。
 
-模拟真人的操作节律与作息习惯，全程自动在后台安全点执行，无需人工配置：
-1. 疲劳节奏漂移：随连续运行时长平滑放慢常规操作间隔（叠加轻微高斯抖动），休整后恢复。
-2. 短分神微停顿：每连续运行约 7~14 分钟随机停顿 5~16 秒（模拟看消息/喝水）。
-3. 长休整周期：每连续运行约 25~42 分钟在安全界面自动休息 2.5~6 分钟，期间支持随时中断/暂停。
-4. 任务切换缓冲：队列内多任务衔接时自动插入短暂自然停顿。
+提供：
+1. `HumanizerConfig`（兼容别名 `HumanPacingConfig`）：集中管理状态机、多尺度休整、
+   每日上限与作息黑名单（默认关闭）、Session Bias 重心漂移、视觉反应延迟、
+   动态轮询退避、低频不完美习惯（默认关闭）及同点连击熔断参数。
+2. `AttentionState` 状态机：`FOCUSED` / `DISTRACTED` / `FATIGUED` 替代纯线性疲劳，
+   结合对数正态分布与长尾走神停顿计算操作延迟。
+3. 多尺度休整与作息控制：泊松/指数分布短停顿（5~20s）、中休整（40~90m -> 2~6m）、
+   深度休整（2~4h -> 15~45m），以及可选的每日最大运行时长与作息黑名单。
+4. `ClickCircuitBreaker`：15 次滑动窗口同点/同元素连击检测，防止异常卡死空点。
 """
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
+from datetime import datetime, timedelta
+import enum
+import math
 import random
 import time
-from typing import Callable, Optional
+from typing import Any, Callable, Optional, Sequence, TypeVar
 
 from onmyoji.logger import get_logger
+from onmyoji.types.types import Point, Size
 
 logger = get_logger(__name__)
+
+_T = TypeVar("_T")
+
+
+class AttentionState(enum.Enum):
+    """拟人注意力状态机状态。"""
+
+    FOCUSED = "focused"
+    DISTRACTED = "distracted"
+    FATIGUED = "fatigued"
+
+    @property
+    def label(self) -> str:
+        if self is AttentionState.FOCUSED:
+            return "专注"
+        if self is AttentionState.DISTRACTED:
+            return "摸鱼"
+        return "倦怠"
+
+
+class DailyLimitReachedError(Exception):
+    """达到配置的每日最大累计运行时长后触发的安全停机信号。"""
+
+
+class CircuitBreakerTrippedError(Exception):
+    """连续同点/同元素点击触发熔断且恢复失败后抛出的安全中止信号。"""
 
 
 def _format_brief_seconds(seconds: float) -> str:
     total = max(0, int(round(seconds)))
-    m, s = divmod(total, 60)
+    h, rem = divmod(total, 3600)
+    m, s = divmod(rem, 60)
+    if h > 0:
+        return f"{h}小时{m:02d}分{s:02d}秒"
     if m > 0:
         return f"{m}分{s:02d}秒"
     return f"{s}秒"
 
 
+# 结算安全多区域点击池（严格避开战斗失败界面中部按钮 x=340..1260, y=500..750）
+SETTLEMENT_CLICK_POOL: tuple[tuple[Point, Size], ...] = (
+    (Point(180, 320), Size(height=140, width=160)),
+    (Point(1420, 320), Size(height=140, width=160)),
+    (Point(180, 780), Size(height=120, width=160)),
+    (Point(1420, 780), Size(height=120, width=160)),
+    (Point(800, 140), Size(height=90, width=420)),
+)
+
+
 @dataclass(frozen=True)
-class HumanPacingConfig:
-    """拟人保护节律参数（默认值面向日常长时间挂机，用户无感自动生效）。"""
+class HumanizerConfig:
+    """拟人保护节律、作息与熔断参数（所有阈值/概率集中管理）。"""
 
     enabled: bool = True
-    # 连续运行多少分钟后触发一次长休整
-    work_block_minutes: tuple[float, float] = (35.0, 50.0)
-    # 每次长休整持续秒数（1.5 ~ 3 分钟）
-    long_break_seconds: tuple[float, float] = (90.0, 180.0)
-    # 连续运行多少分钟后触发一次短分神停顿
-    micro_break_interval_minutes: tuple[float, float] = (10.0, 18.0)
-    # 每次短分神持续秒数
-    micro_break_seconds: tuple[float, float] = (4.0, 12.0)
-    # 疲劳最大放慢倍率（连续运行满一个工作块时平滑趋近该倍率，长休整后重置为 1.0）
+
+    # --- 注意力状态机 ---
+    focused_duration_minutes: tuple[float, float] = (10.0, 25.0)
+    focused_delay_scale: tuple[float, float] = (0.85, 1.05)
+    focused_lognormal_sigma: float = 0.06
+    focused_long_tail_prob: float = 0.02
+
+    distracted_duration_minutes: tuple[float, float] = (15.0, 40.0)
+    distracted_delay_scale: tuple[float, float] = (1.30, 2.20)
+    distracted_lognormal_sigma: float = 0.22
+    distracted_long_tail_prob: float = 0.11
+
+    fatigued_duration_minutes: tuple[float, float] = (12.0, 30.0)
+    fatigued_delay_scale: tuple[float, float] = (1.15, 1.60)
+    fatigued_lognormal_sigma: float = 0.14
+    fatigued_long_tail_prob: float = 0.05
+
+    long_tail_pause_seconds: tuple[float, float] = (3.0, 8.0)
+    fatigue_onset_hours: float = 2.0
+
+    # --- 兼容字段：疲劳线性倍率与抖动幅度 ---
     fatigue_max_scale: float = 1.15
-    # 常规短间隔的高斯相对抖动幅度（±jitter）
     delay_jitter: float = 0.15
-    # 多任务切换时的自然缓冲秒数（仅在已运行超过 min_elapsed_for_transition 秒时触发）
+
+    # --- 多尺度休整 ---
+    # 短停顿（泊松/指数分布随机穿插 5~20s）
+    micro_break_interval_minutes: tuple[float, float] = (10.0, 18.0)
+    micro_break_seconds: tuple[float, float] = (5.0, 20.0)
+    micro_break_use_exponential: bool = True
+    # 中休整（每 40~90 分钟停 2~6 分钟）
+    work_block_minutes: tuple[float, float] = (40.0, 90.0)
+    long_break_seconds: tuple[float, float] = (120.0, 360.0)
+    # 深度休整（每 2~4 小时停 15~45 分钟）
+    deep_break_interval_minutes: tuple[float, float] = (120.0, 240.0)
+    deep_break_seconds: tuple[float, float] = (900.0, 2700.0)
+    # 多任务切换自然缓冲
     task_transition_seconds: tuple[float, float] = (1.2, 3.0)
     min_elapsed_for_transition: float = 5.0
 
+    # --- 每日上限与作息黑名单（默认关闭，正式长时间挂机按需开启） ---
+    daily_limit_enabled: bool = False
+    daily_max_runtime_hours: tuple[float, float] = (8.0, 10.0)
+    quiet_hours_enabled: bool = False
+    quiet_hours_start: int = 2
+    quiet_hours_end: int = 8
 
-class HumanBehaviorGuard:
-    """自动拟人节律保护器（无感运行，随时响应协作式停止与暂停）。"""
+    # --- 点击重心漂移（Session Bias） ---
+    session_bias_enabled: bool = True
+    session_bias_range: tuple[float, float] = (-0.18, 0.18)
+    session_bias_refresh_minutes: tuple[float, float] = (20.0, 40.0)
+
+    # --- 视觉反应延迟与动态轮询退避 ---
+    visual_reaction_enabled: bool = True
+    visual_reaction_ms: tuple[int, int] = (250, 500)
+    dynamic_polling_enabled: bool = True
+    dynamic_polling_range: tuple[float, float] = (0.8, 1.5)
+
+    # --- 低频不完美习惯与任务顺序微扰（默认关闭） ---
+    imperfect_habits_enabled: bool = False
+    safe_misclick_prob: float = 0.008
+    settlement_extra_tap_prob: float = 0.065
+    settlement_extra_tap_delay_ms: tuple[int, int] = (120, 260)
+    daily_task_order_perturbation_enabled: bool = False
+
+    # --- 同点连击熔断保护 ---
+    circuit_breaker_enabled: bool = True
+    circuit_breaker_window_size: int = 15
+    circuit_breaker_consecutive_threshold: int = 8
+    circuit_breaker_radius_px: float = 36.0
+    circuit_breaker_max_recoveries: int = 1
+
+
+# 向后兼容旧配置名
+HumanPacingConfig = HumanizerConfig
+
+
+@dataclass(frozen=True)
+class ClickRecord:
+    """滑动窗口内的单次点击记录。"""
+
+    target: Optional[str]
+    x: int
+    y: int
+    timestamp: float
+
+
+@dataclass(frozen=True)
+class CircuitBreakerResult:
+    """单次点击后的熔断判定结果。"""
+
+    tripped: bool
+    consecutive_count: int
+    reason: str = ""
+
+
+class ClickCircuitBreaker:
+    """最近 N 次点击滑动窗口同点/同元素连击熔断器。"""
 
     def __init__(
         self,
-        config: Optional[HumanPacingConfig] = None,
+        *,
+        enabled: bool = True,
+        window_size: int = 15,
+        consecutive_threshold: int = 8,
+        radius_px: float = 36.0,
+        max_recoveries: int = 1,
+    ) -> None:
+        self.enabled: bool = enabled
+        self.window_size: int = max(2, int(window_size))
+        self.consecutive_threshold: int = max(2, int(consecutive_threshold))
+        self.radius_px: float = max(1.0, float(radius_px))
+        self.max_recoveries: int = max(0, int(max_recoveries))
+        self._window: deque[ClickRecord] = deque(maxlen=self.window_size)
+        self._streak: list[ClickRecord] = []
+        self._recoveries_used: int = 0
+        self._last_scene: Any = None
+
+    @property
+    def window(self) -> tuple[ClickRecord, ...]:
+        return tuple(self._window)
+
+    @property
+    def recoveries_used(self) -> int:
+        return self._recoveries_used
+
+    @property
+    def consecutive_count(self) -> int:
+        return len(self._streak)
+
+    def reset(self) -> None:
+        self._window.clear()
+        self._streak.clear()
+        self._recoveries_used = 0
+        self._last_scene = None
+
+    def clear_streak(self) -> None:
+        self._streak.clear()
+
+    def notify_scene_changed(self, scene: Any) -> bool:
+        """场景发生变化时自动重置连击计数与恢复计数。"""
+        if scene is None:
+            return False
+        if self._last_scene is None:
+            self._last_scene = scene
+            return False
+        if scene != self._last_scene:
+            self._last_scene = scene
+            self._streak.clear()
+            self._recoveries_used = 0
+            return True
+        return False
+
+    def _is_same_spot(self, prev: ClickRecord, cur: ClickRecord) -> bool:
+        if prev.target and cur.target and prev.target == cur.target:
+            return True
+        return math.hypot(cur.x - prev.x, cur.y - prev.y) <= self.radius_px
+
+    def record_click(
+        self,
+        *,
+        target: Optional[str],
+        x: int,
+        y: int,
+        timestamp: float,
+    ) -> CircuitBreakerResult:
+        rec = ClickRecord(target=target, x=int(x), y=int(y), timestamp=float(timestamp))
+        self._window.append(rec)
+
+        if not self.enabled:
+            return CircuitBreakerResult(tripped=False, consecutive_count=0)
+
+        if not self._streak:
+            self._streak = [rec]
+        elif self._is_same_spot(self._streak[-1], rec):
+            self._streak.append(rec)
+        else:
+            self._streak = [rec]
+
+        count = len(self._streak)
+        if count >= self.consecutive_threshold:
+            desc = f"元素 {target}" if target else f"坐标 ({x}, {y}) 附近"
+            return CircuitBreakerResult(
+                tripped=True,
+                consecutive_count=count,
+                reason=f"连续 {count} 次点击 {desc} 但场景未切换",
+            )
+        return CircuitBreakerResult(tripped=False, consecutive_count=count)
+
+    def can_attempt_recovery(self) -> bool:
+        return self._recoveries_used < self.max_recoveries
+
+    def mark_recovery_attempted(self) -> None:
+        self._recoveries_used += 1
+        self._streak.clear()
+
+
+def pick_settlement_click_zone(
+    rng: Optional[random.Random] = None,
+) -> tuple[Point, Size]:
+    """从结算多区域安全点击池随机选取一个落点区域。"""
+    gen = rng if rng is not None else random.Random()
+    return gen.choice(SETTLEMENT_CLICK_POOL)
+
+
+def perturb_independent_tasks(
+    tasks: Sequence[_T],
+    *,
+    enabled: bool = False,
+    rng: Optional[random.Random] = None,
+) -> list[_T]:
+    """对独立日常任务列表做轻量相邻交换扰动（默认关闭，仅在配置开启时生效）。"""
+    result = list(tasks)
+    if not enabled or len(result) < 2:
+        return result
+    gen = rng if rng is not None else random.Random()
+    for idx in range(len(result) - 1):
+        if gen.random() < 0.35:
+            result[idx], result[idx + 1] = result[idx + 1], result[idx]
+    return result
+
+
+class HumanBehaviorGuard:
+    """宏观拟人节律保护器（注意力状态机 + 多尺度休整 + Session Bias + 熔断保护）。"""
+
+    def __init__(
+        self,
+        config: Optional[HumanizerConfig] = None,
         *,
         time_fn: Callable[[], float] = time.monotonic,
+        wall_clock_fn: Optional[Callable[[], datetime]] = None,
         rng: Optional[random.Random] = None,
     ) -> None:
-        self.config = config or HumanPacingConfig()
+        self.config: HumanizerConfig = config or HumanizerConfig()
         self._now = time_fn
+        self._wall_now = wall_clock_fn or datetime.now
         self._rng = rng or random.Random()
-        self._session_started_at: float = self._now()
-        self._block_started_at: float = self._session_started_at
+
+        self._session_started_at: float = 0.0
+        self._block_started_at: float = 0.0
         self._next_micro_break_at: float = 0.0
         self._next_long_break_at: float = 0.0
+        self._next_deep_break_at: float = 0.0
+
+        self._attention_state: AttentionState = AttentionState.FOCUSED
+        self._state_expires_at: float = 0.0
+        self._session_bias: tuple[float, float] = (0.0, 0.0)
+        self._next_bias_refresh_at: float = 0.0
+        self._daily_limit_seconds: float = 0.0
+        self._active_runtime_seconds: float = 0.0
+        self._last_active_mark: float = 0.0
+        self._last_seen_scene: Any = None
+        self._dynamic_poll_ticks: int = 0
+
         self.micro_breaks_taken: int = 0
         self.long_breaks_taken: int = 0
+        self.deep_breaks_taken: int = 0
         self.total_rest_seconds: float = 0.0
+        self.circuit_breaker: ClickCircuitBreaker = ClickCircuitBreaker(
+            enabled=self.config.circuit_breaker_enabled,
+            window_size=self.config.circuit_breaker_window_size,
+            consecutive_threshold=self.config.circuit_breaker_consecutive_threshold,
+            radius_px=self.config.circuit_breaker_radius_px,
+            max_recoveries=self.config.circuit_breaker_max_recoveries,
+        )
         self.reset()
 
     def _sample_range(self, bounds: tuple[float, float]) -> float:
@@ -79,24 +354,143 @@ class HumanBehaviorGuard:
         sigma = max((high - low) / 5.0, 1e-6)
         return max(low, min(high, self._rng.gauss(mean, sigma)))
 
+    def _sample_exponential_clamped(self, bounds: tuple[float, float]) -> float:
+        low, high = bounds
+        if high <= low:
+            return max(0.0, low)
+        mean = (low + high) / 2.0
+        val = self._rng.expovariate(1.0 / max(mean, 1e-6))
+        return max(low, min(high, val))
+
     def reset(self) -> None:
         now = self._now()
         self._session_started_at = now
         self._block_started_at = now
+        self._last_active_mark = now
+        self._active_runtime_seconds = 0.0
+        self._last_seen_scene = None
+        self._dynamic_poll_ticks = 0
+        self._daily_limit_seconds = (
+            self._sample_range(self.config.daily_max_runtime_hours) * 3600.0
+        )
+        self._set_attention_state(AttentionState.FOCUSED, now)
+        self._refresh_session_bias(now)
         self._schedule_next_micro_break(now)
         self._schedule_next_long_break(now)
+        self._schedule_next_deep_break(now)
+        self.circuit_breaker.reset()
+
+    def _account_active_time(self, now: float) -> None:
+        delta = max(0.0, now - self._last_active_mark)
+        self._active_runtime_seconds += delta
+        self._last_active_mark = now
+
+    def _set_attention_state(self, state: AttentionState, now: float) -> None:
+        self._attention_state = state
+        if state is AttentionState.FOCUSED:
+            dur_min = self._sample_range(self.config.focused_duration_minutes)
+        elif state is AttentionState.DISTRACTED:
+            dur_min = self._sample_range(self.config.distracted_duration_minutes)
+        else:
+            dur_min = self._sample_range(self.config.fatigued_duration_minutes)
+        self._state_expires_at = now + max(60.0, dur_min * 60.0)
+
+    def _maybe_transition_attention_state(self, now: float) -> AttentionState:
+        if now < self._state_expires_at:
+            return self._attention_state
+
+        uptime_hours = max(0.0, self._active_runtime_seconds / 3600.0)
+        onset = max(0.25, float(self.config.fatigue_onset_hours))
+        fatigue_weight = min(0.65, 0.08 + 0.35 * (uptime_hours / onset))
+
+        if self._attention_state is AttentionState.FOCUSED:
+            candidates = (AttentionState.DISTRACTED, AttentionState.FATIGUED, AttentionState.FOCUSED)
+            weights = (max(0.15, 0.72 - fatigue_weight * 0.6), fatigue_weight, 0.15)
+        elif self._attention_state is AttentionState.DISTRACTED:
+            candidates = (AttentionState.FOCUSED, AttentionState.FATIGUED, AttentionState.DISTRACTED)
+            weights = (max(0.15, 0.65 - fatigue_weight * 0.5), fatigue_weight, 0.20)
+        else:
+            candidates = (AttentionState.DISTRACTED, AttentionState.FOCUSED, AttentionState.FATIGUED)
+            weights = (0.45, 0.25, max(0.20, fatigue_weight))
+
+        next_state = self._rng.choices(candidates, weights=weights, k=1)[0]
+        prev_state = self._attention_state
+        self._set_attention_state(next_state, now)
+        if next_state is not prev_state:
+            logger.info(
+                "拟人节律：注意力状态切换 [%s -> %s]",
+                prev_state.label,
+                next_state.label,
+            )
+        return next_state
+
+    @property
+    def attention_state(self) -> AttentionState:
+        now = self._now()
+        self._account_active_time(now)
+        return self._maybe_transition_attention_state(now)
+
+    @property
+    def state_label(self) -> str:
+        return self.attention_state.label
+
+    def _refresh_session_bias(self, now: float) -> None:
+        if not self.config.session_bias_enabled:
+            self._session_bias = (0.0, 0.0)
+        else:
+            lo, hi = self.config.session_bias_range
+            self._session_bias = (
+                self._rng.uniform(lo, hi),
+                self._rng.uniform(lo, hi),
+            )
+        interval = self._sample_range(self.config.session_bias_refresh_minutes) * 60.0
+        self._next_bias_refresh_at = now + max(60.0, interval)
+
+    @property
+    def session_bias(self) -> tuple[float, float]:
+        """当前阶段的点击重心偏移 `(bias_x_ratio, bias_y_ratio)`，定期自动刷新。"""
+        if not self.config.enabled or not self.config.session_bias_enabled:
+            return (0.0, 0.0)
+        now = self._now()
+        if now >= self._next_bias_refresh_at:
+            self._refresh_session_bias(now)
+        return self._session_bias
+
+    def apply_session_bias(self, center: Point, clickable_area: Size) -> Point:
+        """在代理层将 Session Bias 叠加到目标中心点并严格做边界 Clamp。"""
+        bx, by = self.session_bias
+        if bx == 0.0 and by == 0.0:
+            return center
+        width = max(0, int(clickable_area.width))
+        height = max(0, int(clickable_area.height))
+        half_w = width // 2
+        half_h = height // 2
+        shifted_x = int(round(center.x + width * bx))
+        shifted_y = int(round(center.y + height * by))
+        clamped_x = max(center.x - half_w, min(center.x + half_w, shifted_x))
+        clamped_y = max(center.y - half_h, min(center.y + half_h, shifted_y))
+        return Point(clamped_x, clamped_y)
 
     def _schedule_next_micro_break(self, now: float) -> None:
-        interval = self._sample_range(self.config.micro_break_interval_minutes) * 60.0
-        self._next_micro_break_at = now + interval
+        if self.config.micro_break_use_exponential:
+            interval_min = self._sample_exponential_clamped(
+                self.config.micro_break_interval_minutes
+            )
+        else:
+            interval_min = self._sample_range(self.config.micro_break_interval_minutes)
+        self._next_micro_break_at = now + interval_min * 60.0
 
     def _schedule_next_long_break(self, now: float) -> None:
         interval = self._sample_range(self.config.work_block_minutes) * 60.0
         self._next_long_break_at = now + interval
 
+    def _schedule_next_deep_break(self, now: float) -> None:
+        interval = self._sample_range(self.config.deep_break_interval_minutes) * 60.0
+        self._next_deep_break_at = now + interval
+
     @property
     def fatigue_scale(self) -> float:
-        """当前疲劳倍率：随连续运行时长从 1.0 平滑升至 fatigue_max_scale，长休整后归位。"""
+        """当前连续工作块内的疲劳倍率（休整后归位为 1.0）。"""
         if not self.config.enabled:
             return 1.0
         block_span = max(60.0, self._next_long_break_at - self._block_started_at)
@@ -104,16 +498,128 @@ class HumanBehaviorGuard:
         ratio = min(1.0, elapsed / block_span)
         return 1.0 + (max(1.0, self.config.fatigue_max_scale) - 1.0) * ratio
 
+    def _state_delay_params(
+        self, state: AttentionState
+    ) -> tuple[tuple[float, float], float, float]:
+        if state is AttentionState.FOCUSED:
+            return (
+                self.config.focused_delay_scale,
+                self.config.focused_lognormal_sigma,
+                self.config.focused_long_tail_prob,
+            )
+        if state is AttentionState.DISTRACTED:
+            return (
+                self.config.distracted_delay_scale,
+                self.config.distracted_lognormal_sigma,
+                self.config.distracted_long_tail_prob,
+            )
+        return (
+            self.config.fatigued_delay_scale,
+            self.config.fatigued_lognormal_sigma,
+            self.config.fatigued_long_tail_prob,
+        )
+
     def scale_delay(self, seconds: float) -> float:
-        """对常规短间隔应用疲劳倍率与轻微自然抖动（不干扰 0 秒或超长显式等待）。"""
+        """结合注意力状态机与对数正态分布缩放常规操作间隔（保留对外签名）。"""
         if not self.config.enabled or seconds < 0.05 or seconds > 5.0:
             return seconds
-        scale = self.fatigue_scale
-        jitter = self.config.delay_jitter
-        if jitter > 0:
-            factor = max(1.0 - jitter, min(1.0 + jitter, self._rng.gauss(1.0, jitter / 2.5)))
-            scale *= factor
-        return max(0.05, seconds * scale)
+
+        # delay_jitter == 0.0 时保持确定性行为，便于单测验证
+        if self.config.delay_jitter <= 0.0:
+            return max(0.05, seconds * self.fatigue_scale)
+
+        state = self.attention_state
+        (low_scale, high_scale), sigma, tail_prob = self._state_delay_params(state)
+        base_scale = (low_scale + high_scale) / 2.0
+        lognormal_factor = self._rng.lognormvariate(math.log(max(0.1, base_scale)), max(0.01, sigma))
+        scale = max(low_scale, min(high_scale, lognormal_factor))
+        scaled = max(0.05, seconds * scale)
+
+        if tail_prob > 0.0 and self._rng.random() < tail_prob:
+            tail_pause = self._sample_range(self.config.long_tail_pause_seconds)
+            scaled += tail_pause
+
+        return scaled
+
+    def consume_visual_reaction_delay(self, scene: Any) -> float:
+        """场景首次出现时返回 250~500ms 视觉反应延迟，持续停留在同一界面返回 0。"""
+        if not self.config.enabled or not self.config.visual_reaction_enabled:
+            self._last_seen_scene = scene
+            return 0.0
+        if scene is None or scene == self._last_seen_scene:
+            return 0.0
+        self._last_seen_scene = scene
+        self._dynamic_poll_ticks = 0
+        low_ms, high_ms = self.config.visual_reaction_ms
+        if high_ms <= low_ms:
+            return max(0.0, low_ms / 1000.0)
+        return self._rng.uniform(low_ms, high_ms) / 1000.0
+
+    def next_poll_interval(
+        self,
+        base_seconds: float,
+        *,
+        is_waiting_scene: bool = False,
+    ) -> float:
+        """战斗/加载等待期的动态轮询退避（0.8s ~ 1.5s）。"""
+        if (
+            not self.config.enabled
+            or not self.config.dynamic_polling_enabled
+            or not is_waiting_scene
+        ):
+            self._dynamic_poll_ticks = 0
+            return base_seconds
+        self._dynamic_poll_ticks += 1
+        low, high = self.config.dynamic_polling_range
+        progress = min(1.0, self._dynamic_poll_ticks / 8.0)
+        target = low + (high - low) * progress
+        jitter = self._rng.uniform(-0.08, 0.08)
+        return max(low, min(high, target + jitter))
+
+    def should_trigger_safe_misclick(self) -> bool:
+        """低频安全误触开关（默认关闭）。"""
+        if not self.config.enabled or not self.config.imperfect_habits_enabled:
+            return False
+        return self._rng.random() < max(0.0, self.config.safe_misclick_prob)
+
+    def maybe_settlement_extra_tap_delay(self) -> Optional[float]:
+        """结算页低频多点一次延迟（120~260ms，默认关闭）。"""
+        if not self.config.enabled or not self.config.imperfect_habits_enabled:
+            return None
+        if self._rng.random() >= max(0.0, self.config.settlement_extra_tap_prob):
+            return None
+        lo, hi = self.config.settlement_extra_tap_delay_ms
+        return self._rng.uniform(lo, hi) / 1000.0
+
+    def is_in_quiet_hours(self, dt: Optional[datetime] = None) -> bool:
+        if not self.config.quiet_hours_enabled:
+            return False
+        now_dt = dt or self._wall_now()
+        start_h = int(self.config.quiet_hours_start) % 24
+        end_h = int(self.config.quiet_hours_end) % 24
+        hour = now_dt.hour
+        if start_h == end_h:
+            return False
+        if start_h < end_h:
+            return start_h <= hour < end_h
+        return hour >= start_h or hour < end_h
+
+    def seconds_until_quiet_hours_end(self, dt: Optional[datetime] = None) -> float:
+        now_dt = dt or self._wall_now()
+        if not self.is_in_quiet_hours(now_dt):
+            return 0.0
+        end_h = int(self.config.quiet_hours_end) % 24
+        target = now_dt.replace(hour=end_h, minute=0, second=0, microsecond=0)
+        if target <= now_dt:
+            target = target + timedelta(days=1)
+        return max(0.0, (target - now_dt).total_seconds())
+
+    def check_daily_limit(self) -> bool:
+        """检查是否已超过每日最大累计运行时长（仅在开启时生效）。"""
+        if not self.config.enabled or not self.config.daily_limit_enabled:
+            return False
+        self._account_active_time(self._now())
+        return self._active_runtime_seconds >= self._daily_limit_seconds
 
     def _rest_with_countdown(
         self,
@@ -139,11 +645,78 @@ class HumanBehaviorGuard:
         on_status: Optional[Callable[[str], None]] = None,
         is_safe_point: bool = True,
     ) -> float:
-        """在安全界面检查是否需要短分神或长休整；返回实际休整秒数。"""
+        """在安全界面检查作息黑名单、每日上限与短/中/深三档休整；返回实际休整秒数。"""
         if not self.config.enabled or not is_safe_point:
             return 0.0
 
         now = self._now()
+        self._account_active_time(now)
+
+        # 1. 每日累计运行时长上限（默认关闭）
+        if self.config.daily_limit_enabled and self._active_runtime_seconds >= self._daily_limit_seconds:
+            hours = self._active_runtime_seconds / 3600.0
+            msg = f"已达每日运行时长上限（{hours:.1f} 小时），安全结束任务"
+            logger.warning("拟人保护：%s", msg)
+            if on_status is not None:
+                on_status(msg)
+            raise DailyLimitReachedError(msg)
+
+        # 2. 作息黑名单休眠（默认关闭）
+        if self.config.quiet_hours_enabled and self.is_in_quiet_hours():
+            wait_sec = self.seconds_until_quiet_hours_end()
+            if wait_sec > 0:
+                logger.info(
+                    "拟人保护：当前处于作息休眠时段（%02d:00~%02d:00），休眠 %s 后继续",
+                    self.config.quiet_hours_start,
+                    self.config.quiet_hours_end,
+                    _format_brief_seconds(wait_sec),
+                )
+                self._rest_with_countdown(
+                    wait_sec,
+                    sleep_fn,
+                    label="作息休眠中",
+                    on_status=on_status,
+                )
+                after = self._now()
+                self._last_active_mark = after
+                self.total_rest_seconds += wait_sec
+                self._block_started_at = after
+                self._set_attention_state(AttentionState.FOCUSED, after)
+                self._refresh_session_bias(after)
+                self._schedule_next_micro_break(after)
+                self._schedule_next_long_break(after)
+                self._schedule_next_deep_break(after)
+                return wait_sec
+
+        # 3. 深度休整（每 2~4 小时停 15~45 分钟）
+        if now >= self._next_deep_break_at:
+            worked_min = (now - self._session_started_at) / 60.0
+            duration = self._sample_range(self.config.deep_break_seconds)
+            logger.info(
+                "拟人保护：已累计运行 %.1f 分钟，进入深度休整 %s",
+                worked_min,
+                _format_brief_seconds(duration),
+            )
+            self._rest_with_countdown(
+                duration,
+                sleep_fn,
+                label="拟人深度休整中",
+                on_status=on_status,
+            )
+            after = self._now()
+            self._last_active_mark = after
+            self.deep_breaks_taken += 1
+            self.total_rest_seconds += duration
+            self._block_started_at = after
+            self._set_attention_state(AttentionState.FOCUSED, after)
+            self._refresh_session_bias(after)
+            self._schedule_next_deep_break(after)
+            self._schedule_next_long_break(after)
+            self._schedule_next_micro_break(after)
+            logger.info("拟人保护：深度休整结束，恢复专注运行")
+            return duration
+
+        # 4. 中休整（每 40~90 分钟停 2~6 分钟）
         if now >= self._next_long_break_at:
             worked_min = (now - self._block_started_at) / 60.0
             duration = self._sample_range(self.config.long_break_seconds)
@@ -159,14 +732,18 @@ class HumanBehaviorGuard:
                 on_status=on_status,
             )
             after = self._now()
+            self._last_active_mark = after
             self.long_breaks_taken += 1
             self.total_rest_seconds += duration
             self._block_started_at = after
+            self._set_attention_state(AttentionState.FOCUSED, after)
+            self._refresh_session_bias(after)
             self._schedule_next_long_break(after)
             self._schedule_next_micro_break(after)
             logger.info("拟人保护：休整结束，恢复运行")
             return duration
 
+        # 5. 短停顿（泊松/指数分布 5~20 秒）
         if now >= self._next_micro_break_at:
             duration = self._sample_range(self.config.micro_break_seconds)
             logger.info(
@@ -180,6 +757,7 @@ class HumanBehaviorGuard:
                 on_status=on_status,
             )
             after = self._now()
+            self._last_active_mark = after
             self.micro_breaks_taken += 1
             self.total_rest_seconds += duration
             self._schedule_next_micro_break(after)
@@ -207,5 +785,6 @@ class HumanBehaviorGuard:
             label="任务切换缓冲",
             on_status=on_status,
         )
+        self._last_active_mark = self._now()
         self.total_rest_seconds += duration
         return duration
