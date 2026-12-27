@@ -1869,15 +1869,15 @@ class ScriptEditorModal(ModalScreen[Optional[tuple[str, str, str]]]):
     CSS = """
     ScriptEditorModal {
         align: center middle;
-        background: rgba(0, 0, 0, 0.72);
+        background: rgba(17, 17, 27, 0.72);
     }
 
     #script-dialog {
         width: 96%;
         max-width: 128;
         height: 92%;
-        background: #161b22;
-        border: round #d4a373;
+        background: #1e1e2e;
+        border: round #b4befe;
         padding: 1 2;
     }
 
@@ -1890,7 +1890,7 @@ class ScriptEditorModal(ModalScreen[Optional[tuple[str, str, str]]]):
     #script-dialog-title {
         width: auto;
         height: 1;
-        color: #d4a373;
+        color: #f9e2af;
         text-style: bold;
         margin-right: 1;
     }
@@ -1902,15 +1902,15 @@ class ScriptEditorModal(ModalScreen[Optional[tuple[str, str, str]]]):
     #script-shortcuts {
         width: auto;
         height: 1;
-        color: #8b949e;
+        color: #9399b2;
         margin-left: 1;
     }
 
     #script-hint-bar {
         height: 1;
-        color: #79c0ff;
-        background: #0d1117;
-        border-left: thick #d4a373;
+        color: #94e2d5;
+        background: #181825;
+        border-left: thick #b4befe;
         padding: 0 1;
         margin-bottom: 1;
     }
@@ -1918,23 +1918,27 @@ class ScriptEditorModal(ModalScreen[Optional[tuple[str, str, str]]]):
     #script-code-editor {
         height: 1fr;
         min-height: 7;
-        background: #0d1117;
-        border: solid #2d3643;
+        background: #181825;
+        border: round #45475a;
+    }
+
+    #script-code-editor:focus {
+        border: round #b4befe;
     }
 
     #script-completions {
         height: auto;
         max-height: 6;
-        background: #0d1117;
-        border: solid #d4a373;
+        background: #181825;
+        border: round #f9e2af;
         margin-top: 0;
     }
 
     #script-docs-scroll {
         height: 1fr;
         min-height: 7;
-        background: #0d1117;
-        border: solid #58a6ff;
+        background: #181825;
+        border: round #89b4fa;
         padding: 0 1;
         overflow-y: auto;
         overflow-x: auto;
@@ -1953,7 +1957,7 @@ class ScriptEditorModal(ModalScreen[Optional[tuple[str, str, str]]]):
 
     #script-validation-msg {
         width: 1fr;
-        color: #8b949e;
+        color: #9399b2;
     }
 
     #script-dialog-actions {
@@ -1966,6 +1970,24 @@ class ScriptEditorModal(ModalScreen[Optional[tuple[str, str, str]]]):
         min-width: 8;
         height: 1;
         margin-left: 1;
+        border: none;
+        background: #313244;
+        color: #cdd6f4;
+    }
+
+    #script-dialog-actions Button:hover {
+        background: #45475a;
+    }
+
+    #script-dialog-actions Button.-primary {
+        background: #313244;
+        color: #b4befe;
+        text-style: bold;
+    }
+
+    #script-dialog-actions Button.-error {
+        background: #3b222c;
+        color: #f38ba8;
     }
 
     .hidden {
@@ -2299,22 +2321,128 @@ class OnmyojiTUI(App[None]):
 
     TITLE = "阴阳师 · 自动化控制台"
     CSS = """
+    /* 透明毛玻璃 + Catppuccin Mocha 柔光配色（透出终端原生毛玻璃背景） */
     Screen {
-        background: #0d1117;
-        color: #e6edf3;
+        background: ansi_default;
+        color: #cdd6f4;
+        scrollbar-background: ansi_default;
+        scrollbar-background-hover: ansi_default;
+        scrollbar-background-active: ansi_default;
+        scrollbar-color: #45475a;
+        scrollbar-color-hover: #6c7086;
+        scrollbar-color-active: #b4befe;
+        scrollbar-corner-color: ansi_default;
+    }
+
+    * {
+        scrollbar-background: ansi_default;
+        scrollbar-background-hover: ansi_default;
+        scrollbar-background-active: ansi_default;
+        scrollbar-color: #45475a;
+        scrollbar-color-hover: #6c7086;
+        scrollbar-color-active: #b4befe;
+        scrollbar-corner-color: ansi_default;
+    }
+
+    /* 全局控件去厚重底色，融入透明终端 */
+    Input {
+        background: ansi_default;
+        color: #cdd6f4;
+        border: none;
+        padding: 0 1;
+    }
+
+    Input:focus {
+        background: #313244;
+        color: #cdd6f4;
+    }
+
+    Input > .input--placeholder {
+        color: #6c7086;
+    }
+
+    Select {
+        background: ansi_default;
+        border: none;
+    }
+
+    Select > SelectCurrent {
+        background: ansi_default;
+        color: #cdd6f4;
+        border: none;
+        padding: 0 1;
+    }
+
+    Select:focus > SelectCurrent {
+        background: #313244;
+        color: #b4befe;
+    }
+
+    Select > SelectOverlay {
+        background: #1e1e2e;
+        border: round #585b70;
+        color: #cdd6f4;
+    }
+
+    Checkbox {
+        background: ansi_default;
+        color: #cdd6f4;
+        border: none;
+        padding: 0 1 0 0;
+    }
+
+    Checkbox:focus {
+        background: #313244;
+        color: #b4befe;
+    }
+
+    Checkbox > .toggle--button {
+        background: ansi_default;
+        color: #585b70;
+    }
+
+    Checkbox.-on > .toggle--button {
+        background: ansi_default;
+        color: #a6e3a1;
+        text-style: bold;
+    }
+
+    Checkbox.-on {
+        color: #a6e3a1;
+    }
+
+    Button {
+        border: none;
+        background: #313244;
+        color: #cdd6f4;
+    }
+
+    Button:hover {
+        background: #45475a;
+        color: #cdd6f4;
+    }
+
+    Button:focus {
+        text-style: bold;
+    }
+
+    Button:disabled {
+        background: #262736;
+        color: #585b70;
+        opacity: 1;
     }
 
     #top-bar {
         height: 2;
-        background: #161b22;
-        border-bottom: solid #2d3643;
+        background: ansi_default;
+        border-bottom: solid #45475a;
         padding: 0 1;
         align: left middle;
     }
 
     #brand-title {
         width: auto;
-        color: #d4a373;
+        color: #f9e2af;
         text-style: bold;
         margin-right: 2;
     }
@@ -2323,12 +2451,42 @@ class OnmyojiTUI(App[None]):
         min-width: 12;
         height: 1;
         margin-right: 1;
+        background: #233831;
+        color: #a6e3a1;
+        text-style: bold;
+    }
+
+    #btn-run-toggle:hover {
+        background: #2d4a40;
+        color: #a6e3a1;
+    }
+
+    #btn-run-toggle.-error {
+        background: #3b222c;
+        color: #f38ba8;
+    }
+
+    #btn-run-toggle.-error:hover {
+        background: #4d2a38;
+        color: #f38ba8;
     }
 
     #btn-pause {
         min-width: 8;
         height: 1;
         margin-right: 1;
+        background: #3b3224;
+        color: #f9e2af;
+    }
+
+    #btn-pause:hover {
+        background: #4d412e;
+        color: #f9e2af;
+    }
+
+    #btn-pause:disabled {
+        background: #262736;
+        color: #585b70;
     }
 
     #top-spacer {
@@ -2338,43 +2496,59 @@ class OnmyojiTUI(App[None]):
     #top-state-pill {
         width: auto;
         text-style: bold;
+        color: #9399b2;
     }
 
     TabbedContent {
         height: 1fr;
+        background: ansi_default;
     }
 
     Tabs {
         height: 2;
-        background: #161b22;
-        border-bottom: solid #2d3643;
+        background: ansi_default;
+        border-bottom: solid #45475a;
     }
 
     Tab {
         height: 1;
         padding: 0 2;
+        background: ansi_default;
+        color: #9399b2;
+    }
+
+    Tab:hover {
+        color: #cdd6f4;
     }
 
     Tab.-active {
-        color: #d4a373;
+        color: #b4befe;
         text-style: bold;
+    }
+
+    Underline > .underline--bar {
+        color: #b4befe;
+        background: #45475a;
     }
 
     ContentSwitcher {
         height: 1fr;
+        background: ansi_default;
     }
 
     TabPane {
         height: 1fr;
+        background: ansi_default;
         padding: 0 1;
     }
 
     /* 默认精简状态卡片（3 行紧凑展示：基础状态 / 资源战绩 / 独占整行实时进度） */
     #status-card {
         height: auto;
-        background: #161b22;
-        border: round #2d3643;
+        background: ansi_default;
+        border: round #45475a;
         padding: 0 1;
+        margin-bottom: 1;
     }
 
     .status-row {
@@ -2384,7 +2558,7 @@ class OnmyojiTUI(App[None]):
 
     .metric {
         width: 1fr;
-        color: #c9d1d9;
+        color: #cdd6f4;
         margin-right: 1;
         overflow: hidden;
         text-wrap: nowrap;
@@ -2392,14 +2566,14 @@ class OnmyojiTUI(App[None]):
 
     .metric-last {
         width: 1fr;
-        color: #c9d1d9;
+        color: #cdd6f4;
         overflow: hidden;
         text-wrap: nowrap;
     }
 
     #metric-progress {
         width: 1fr;
-        color: #e6edf3;
+        color: #94e2d5;
         margin-right: 1;
         overflow: hidden;
         text-wrap: nowrap;
@@ -2407,41 +2581,50 @@ class OnmyojiTUI(App[None]):
 
     #metric-eta {
         width: auto;
-        color: #8b949e;
+        color: #9399b2;
         text-wrap: nowrap;
     }
 
     /* 主体双栏：左侧配置 + 右侧执行顺序 */
     #workspace {
         height: 1fr;
+        background: ansi_default;
     }
 
     #config-card {
         width: 1.25fr;
         height: 1fr;
-        background: #161b22;
-        border: round #2d3643;
+        background: ansi_default;
+        border: round #45475a;
         padding: 0 1;
         margin-right: 1;
+    }
+
+    #config-card:focus-within {
+        border: round #b4befe;
     }
 
     #queue-card {
         width: 1fr;
         height: 1fr;
-        background: #161b22;
-        border: round #2d3643;
+        background: ansi_default;
+        border: round #45475a;
         padding: 0 1;
+    }
+
+    #queue-card:focus-within {
+        border: round #b4befe;
     }
 
     .card-header {
         height: 1;
         align: left middle;
-        margin-bottom: 0;
+        margin-bottom: 1;
     }
 
     .card-title {
         width: auto;
-        color: #d4a373;
+        color: #f9e2af;
         text-style: bold;
         margin-right: 1;
     }
@@ -2450,33 +2633,34 @@ class OnmyojiTUI(App[None]):
         width: 1fr;
     }
 
-    /* 关键修复：内层表单容器使用 height: auto，确保 ScrollableContainer 可上下/左右滚动 */
+    /* 禁止横向滚动条溢出，所有表单字段自适应宽度 */
     #config-scroll {
         height: 1fr;
         min-height: 3;
+        background: ansi_default;
         overflow-y: auto;
-        overflow-x: auto;
+        overflow-x: hidden;
         scrollbar-size: 1 1;
         padding-right: 1;
     }
 
-    #form-explore, #form-realm, #form-soul-zone, #form-equip-souls, #form-script {
+    #form-explore, #form-realm, #form-soul-zone, #form-awakening-zone,
+    #form-wanted-quests, #form-secret-zone, #form-shikigami-challenge,
+    #form-equip-souls, #form-script {
         height: auto;
-        width: auto;
-        min-width: 100%;
+        width: 100%;
     }
 
     .form-row {
         height: 1;
-        width: auto;
-        min-width: 100%;
+        width: 100%;
         margin-bottom: 0;
         align: left middle;
     }
 
     .field-label {
-        width: 12;
-        color: #8b949e;
+        width: 11;
+        color: #9399b2;
         text-wrap: nowrap;
     }
 
@@ -2487,43 +2671,52 @@ class OnmyojiTUI(App[None]):
 
     .buff-row {
         height: 1;
-        width: auto;
-        min-width: 100%;
+        width: 100%;
         margin-bottom: 0;
         align: left middle;
     }
 
     .buff-row Checkbox {
         width: auto;
-        margin-right: 0;
+        margin-right: 1;
         padding: 0 1 0 0;
     }
 
     .section-divider {
         height: 1;
-        color: #d4a373;
+        color: #f9e2af;
         text-style: bold;
         margin-top: 1;
     }
 
     #script-preview {
         height: auto;
-        background: #0d1117;
-        border: solid #26303d;
+        background: ansi_default;
+        border: round #45475a;
         padding: 0 1;
-        color: #c9d1d9;
+        color: #cdd6f4;
         margin-bottom: 1;
     }
 
     #btn-edit-current-script {
         width: auto;
         height: 1;
+        background: #313244;
+        color: #b4befe;
     }
 
     #btn-add-task {
         width: 100%;
         height: 1;
-        margin-top: 0;
+        margin-top: 1;
+        background: #313244;
+        color: #b4befe;
+        text-style: bold;
+    }
+
+    #btn-add-task:hover {
+        background: #45475a;
+        color: #cdd6f4;
     }
 
     #chk-return-courtyard {
@@ -2536,7 +2729,7 @@ class OnmyojiTUI(App[None]):
 
     #queue-empty-hint {
         height: auto;
-        color: #8b949e;
+        color: #9399b2;
         padding: 0 1;
     }
 
@@ -2544,57 +2737,81 @@ class OnmyojiTUI(App[None]):
         height: 1fr;
         min-height: 2;
         overflow-y: auto;
-        overflow-x: auto;
+        overflow-x: hidden;
         scrollbar-size: 1 1;
-        background: #0d1117;
-        border: solid #26303d;
+        background: ansi_default;
+        border: round #45475a;
         padding: 0;
     }
 
     #queue-list > ListItem {
         padding: 0 1;
         height: auto;
+        background: ansi_default;
+        color: #cdd6f4;
     }
 
     #queue-list > ListItem.--highlight {
-        background: #1f2937;
+        background: #313244;
+        color: #cdd6f4;
+    }
+
+    #queue-list:focus > ListItem.--highlight {
+        background: #3b3d54;
+        color: #cdd6f4;
     }
 
     #queue-actions {
         height: 1;
-        margin-top: 0;
+        margin-top: 1;
         align: left middle;
     }
 
     #queue-actions Button {
-        min-width: 6;
+        min-width: 7;
         height: 1;
         margin-right: 1;
+        background: #313244;
+        color: #cdd6f4;
     }
 
-    /* 独立单行提示条（不悬浮覆盖正文，彻底避免 Textual 合成层切碎宽字符与重复堆叠） */
+    #queue-actions Button:hover {
+        background: #45475a;
+    }
+
+    #btn-remove {
+        background: #3b222c;
+        color: #f38ba8;
+    }
+
+    #btn-remove:hover {
+        background: #4d2a38;
+        color: #f38ba8;
+    }
+
+    /* 独立单行提示条 */
     #app-notice-bar {
         height: 1;
         width: 100%;
         padding: 0 1;
-        background: #161b22;
-        color: #c9d1d9;
-        border-left: thick #d4a373;
+        background: ansi_default;
+        color: #cdd6f4;
+        border-left: thick #b4befe;
     }
 
     #app-notice-bar.-information {
-        border-left: thick #3fb950;
-        color: #7ee787;
+        border-left: thick #a6e3a1;
+        color: #a6e3a1;
     }
 
     #app-notice-bar.-warning {
-        border-left: thick #d29922;
-        color: #e3b341;
+        border-left: thick #f9e2af;
+        color: #f9e2af;
     }
 
     #app-notice-bar.-error {
-        border-left: thick #f85149;
-        color: #ffa198;
+        border-left: thick #f38ba8;
+        color: #f38ba8;
     }
 
     /* 日志页签（默认隐藏） */
@@ -2616,14 +2833,45 @@ class OnmyojiTUI(App[None]):
     }
 
     #log-file-hint {
-        color: #8b949e;
+        color: #9399b2;
     }
 
     #log-view {
         height: 1fr;
-        background: #0d1117;
-        border: round #2d3643;
+        background: ansi_default;
+        border: round #45475a;
         padding: 0 1;
+    }
+
+    Footer {
+        background: ansi_default;
+        color: #9399b2;
+    }
+
+    Footer > .footer--key {
+        background: ansi_default;
+        color: #b4befe;
+        text-style: bold;
+    }
+
+    Footer > .footer--description {
+        background: ansi_default;
+        color: #9399b2;
+    }
+
+    FooterKey {
+        background: ansi_default;
+    }
+
+    FooterKey > .footer-key--key {
+        background: ansi_default;
+        color: #b4befe;
+        text-style: bold;
+    }
+
+    FooterKey > .footer-key--description {
+        background: ansi_default;
+        color: #9399b2;
     }
 
     .hidden {
@@ -2797,6 +3045,8 @@ class OnmyojiTUI(App[None]):
                                     yield Label("自动加成", classes="field-label")
                                     yield Checkbox("金币50%", value=False, compact=True, id="exp-bonus-coin50")
                                     yield Checkbox("金币100%", value=False, compact=True, id="exp-bonus-coin100")
+                                with Horizontal(classes="buff-row"):
+                                    yield Label("", classes="field-label")
                                     yield Checkbox("经验100%", value=False, compact=True, id="exp-bonus-exp100")
                                     yield Checkbox("经验50%", value=False, compact=True, id="exp-bonus-exp50")
                                 with Horizontal(classes="form-row"):
@@ -2858,6 +3108,8 @@ class OnmyojiTUI(App[None]):
                                     yield Label("自动加成", classes="field-label")
                                     yield Checkbox("金币50%", value=False, compact=True, id="realm-bonus-coin50")
                                     yield Checkbox("金币100%", value=False, compact=True, id="realm-bonus-coin100")
+                                with Horizontal(classes="buff-row"):
+                                    yield Label("", classes="field-label")
                                     yield Checkbox("经验100%", value=False, compact=True, id="realm-bonus-exp100")
                                     yield Checkbox("经验50%", value=False, compact=True, id="realm-bonus-exp50")
 
@@ -2922,6 +3174,8 @@ class OnmyojiTUI(App[None]):
                                     yield Checkbox("御魂", value=False, compact=True, id="soul-bonus-soul")
                                     yield Checkbox("金币50%", value=False, compact=True, id="soul-bonus-coin50")
                                     yield Checkbox("金币100%", value=False, compact=True, id="soul-bonus-coin100")
+                                with Horizontal(classes="buff-row"):
+                                    yield Label("", classes="field-label")
                                     yield Checkbox("经验100%", value=False, compact=True, id="soul-bonus-exp100")
                                     yield Checkbox("经验50%", value=False, compact=True, id="soul-bonus-exp50")
                                 with Horizontal(classes="form-row"):
@@ -2992,6 +3246,8 @@ class OnmyojiTUI(App[None]):
                                     yield Checkbox("觉醒", value=False, compact=True, id="awakening-bonus-awakening")
                                     yield Checkbox("金币50%", value=False, compact=True, id="awakening-bonus-coin50")
                                     yield Checkbox("金币100%", value=False, compact=True, id="awakening-bonus-coin100")
+                                with Horizontal(classes="buff-row"):
+                                    yield Label("", classes="field-label")
                                     yield Checkbox("经验100%", value=False, compact=True, id="awakening-bonus-exp100")
                                     yield Checkbox("经验50%", value=False, compact=True, id="awakening-bonus-exp50")
 
@@ -3166,10 +3422,10 @@ class OnmyojiTUI(App[None]):
                         )
                         yield ListView(id="queue-list")
                         with Horizontal(id="queue-actions"):
-                            yield Button("↑上移", id="btn-move-up", compact=True)
-                            yield Button("↓下移", id="btn-move-down", compact=True)
+                            yield Button("↑ 上移", id="btn-move-up", compact=True)
+                            yield Button("↓ 下移", id="btn-move-down", compact=True)
                             yield Button(
-                                "✕删", id="btn-remove", variant="error", compact=True
+                                "× 删除", id="btn-remove", variant="error", compact=True
                             )
                             yield Button("清空", id="btn-clear", compact=True)
 
@@ -3200,6 +3456,7 @@ class OnmyojiTUI(App[None]):
         yield Footer()
 
     def on_mount(self) -> None:
+        self.theme = "catppuccin-mocha"
         setup_logging(
             level=logging.DEBUG,
             log_file=self._log_file,
