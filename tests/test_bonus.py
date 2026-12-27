@@ -604,3 +604,170 @@ def test_bonus_dismiss_uses_scene_safe_point(monkeypatch) -> None:
     assert clicked_pt == BONUS_DISMISS_POINTS[Scene.SOUL_ZONE_DETAIL]
     assert clicked_pt.x >= 1200  # 远离左侧玖层
 
+
+# ---------------------------------------------------------------------------
+# 10. Coin 50% bonus, popup scrolling & graceful missing-bonus continuation
+# ---------------------------------------------------------------------------
+def test_coin50_aliases_ordering_and_description_matching() -> None:
+    from onmyoji.tasks.bonus import _match_bonus_description
+
+    assert normalize_bonus("coin50") is BonusType.COIN_50
+    assert normalize_bonus("coin_50") is BonusType.COIN_50
+    assert normalize_bonus("gold50") is BonusType.COIN_50
+    assert normalize_bonus("金币50%") is BonusType.COIN_50
+    assert normalize_bonus("金币50%加成") is BonusType.COIN_50
+    assert normalize_bonus("coin100") is BonusType.COIN_100
+
+    res = normalize_bonuses(["exp50", "coin100", "coin50", "soul"])
+    assert res == (
+        BonusType.SOUL,
+        BonusType.COIN_50,
+        BonusType.COIN_100,
+        BonusType.EXP_50,
+    )
+    assert format_bonuses(res) == "御魂+金币50%+金币100%+经验50%"
+
+    assert _match_bonus_description("战斗胜利获得的金币增加50%") is BonusType.COIN_50
+    assert _match_bonus_description("战斗胜利获得的金币增加100%") is BonusType.COIN_100
+    assert _match_bonus_description("战斗胜利获得的经验增加50%") is BonusType.EXP_50
+    assert _match_bonus_description("战斗胜利获得的经验增加100%") is BonusType.EXP_100
+
+
+def test_apply_bonus_changes_scrolls_for_bottom_row_and_skips_missing(monkeypatch, caplog) -> None:
+    from onmyoji.tasks import bonus as bonus_mod
+    from onmyoji.tasks.bonus import (
+        BONUS_BAR_HALF_H,
+        BONUS_BAR_X_END,
+        BONUS_BAR_X_START,
+        BONUS_SCROLL_END,
+        BONUS_SCROLL_START,
+        BonusRow,
+        apply_bonus_changes,
+    )
+
+    state = {"scrolled": False, "exp50_on": False}
+
+    def make_frame() -> np.ndarray:
+        img = np.full((900, 1600, 3), (48, 50, 140), dtype=np.uint8)
+        if state["scrolled"] and state["exp50_on"]:
+            y0 = 584 - BONUS_BAR_HALF_H
+            y1 = 584 + BONUS_BAR_HALF_H
+            img[y0:y1, BONUS_BAR_X_START:BONUS_BAR_X_END] = (28, 134, 179)
+        return img
+
+    def fake_parse(_img):
+        if not state["scrolled"]:
+            # 模拟 6 项加成未滚动：EXP_50 被底部云纹遮挡在 y=623，AWAKENING 缺失
+            return [
+                BonusRow(BonusType.SOUL, 206, False),
+                BonusRow(BonusType.COIN_50, 290, False),
+                BonusRow(BonusType.COIN_100, 376, False),
+                BonusRow(BonusType.EXP_100, 458, False),
+                BonusRow(BonusType.EXP_50, 623, state["exp50_on"]),
+            ]
+        return [
+            BonusRow(BonusType.SOUL, 166, False),
+            BonusRow(BonusType.COIN_50, 250, False),
+            BonusRow(BonusType.COIN_100, 336, False),
+            BonusRow(BonusType.EXP_100, 418, False),
+            BonusRow(BonusType.EXP_50, 584, state["exp50_on"]),
+        ]
+
+    bot = MagicMock()
+    bot.capturer.capture.side_effect = lambda: make_frame()
+
+    def fake_swipe(start, end):
+        assert start == BONUS_SCROLL_START
+        assert end == BONUS_SCROLL_END
+        state["scrolled"] = True
+
+    def fake_click(pt, _size):
+        # 必须滚动后再点击露出后的 y=584，而非被遮挡的 y=623
+        if pt.y == 584:
+            state["exp50_on"] = True
+
+    bot.controller.swipe.side_effect = fake_swipe
+    bot.controller.click.side_effect = fake_click
+
+    monkeypatch.setattr(bonus_mod, "parse_bonus_popup", fake_parse)
+    monkeypatch.setattr(bonus_mod, "_dismiss_bonus_popup", lambda *a, **kw: None)
+
+    with caplog.at_level("WARNING", logger="tasks.bonus"):
+        res = apply_bonus_changes(
+            bot,
+            Scene.COURTYARD,
+            turn_on=[BonusType.AWAKENING, BonusType.EXP_50],
+            sleep_fn=lambda _: None,
+            max_scrolls=2,
+        )
+
+    assert state["scrolled"] is True
+    assert state["exp50_on"] is True
+    assert res.turned_on == (BonusType.EXP_50,)
+    assert res.missing == (BonusType.AWAKENING,)
+    assert res.success is False  # apply_bonus_changes 如实上报缺失，由 BonusManager 决定兜底/忽略
+    assert any("未找到「觉醒」" in rec.message for rec in caplog.records)
+
+
+def test_bonus_manager_warns_and_continues_when_selected_bonus_missing(caplog) -> None:
+    calls: list[tuple[Scene, tuple[BonusType, ...], tuple[BonusType, ...]]] = []
+
+    def fake_apply(bot, scene, *, turn_on=(), turn_off=(), action_retries=3):
+        on_t = normalize_bonuses(turn_on)
+        off_t = normalize_bonuses(turn_off)
+        calls.append((scene, on_t, off_t))
+        # 模拟账号没有 COIN_50，但有 COIN_100 和 EXP_100
+        available = {BonusType.COIN_100, BonusType.EXP_100}
+        missing = tuple(b for b in on_t if b not in available)
+        turned_on = tuple(b for b in on_t if b in available)
+        turned_off = tuple(b for b in off_t if b in available)
+        missing_off = tuple(b for b in off_t if b not in available)
+        all_missing = tuple(dict.fromkeys(missing + missing_off))
+        return BonusApplyResult(
+            success=not all_missing,
+            scene=scene,
+            turned_on=turned_on,
+            turned_off=turned_off,
+            missing=all_missing,
+            observed_on=turned_on,
+            observed_all=tuple(available),
+        )
+
+    bot = MagicMock()
+    bot.detect_current_scene.return_value = (Scene.COURTYARD, None)
+    bot.navigate_to.return_value = True
+
+    mgr = BonusManager(apply_fn=fake_apply)
+
+    with caplog.at_level("WARNING", logger="tasks.bonus"):
+        # 任务 1：同时请求 COIN_50（账号没有）+ EXP_100（账号有）
+        r1 = mgr.sync_for_task(
+            bot,
+            [BonusType.COIN_50, BonusType.EXP_100],
+            task_kind="exploration",
+        )
+        assert r1.success is True
+        assert r1.missing == (BonusType.COIN_50,)
+        assert mgr.active_bonuses == (BonusType.EXP_100,)
+        assert mgr.unavailable_bonuses == (BonusType.COIN_50,)
+        assert len(calls) == 1
+        assert any("金币50%" in rec.message for rec in caplog.records)
+
+        # 任务 2：再次请求相同组合 -> 已知 COIN_50 缺失且 EXP_100 已开启，0 次弹窗调用直接继续
+        r2 = mgr.sync_for_task(
+            bot,
+            [BonusType.COIN_50, BonusType.EXP_100],
+            task_kind="exploration",
+        )
+        assert r2.success is True
+        assert r2.missing == (BonusType.COIN_50,)
+        assert len(calls) == 1
+
+    # 清理时只关闭实际开启的 EXP_100，并清空 unavailable 缓存
+    rc = mgr.cleanup(bot)
+    assert rc.success is True
+    assert calls[-1] == (Scene.COURTYARD, (), (BonusType.EXP_100,))
+    assert mgr.active_bonuses == ()
+    assert mgr.unavailable_bonuses == ()
+
+

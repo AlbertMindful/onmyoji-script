@@ -60,7 +60,8 @@ finally:
   - `run <目标> [with "阵容"] [bonus ...] [for N battles|chapters|rounds]`（调用 `soul` 参数、本地 `task`、内置脚本如 `awakening_zone` / `wanted_quests` / `secret_zone` / `shikigami_challenge` 或其他 `.oas` 脚本）
   - `wait 2s`、`log "..."`、`return courtyard`、`shutdown`（或 `shutdown emulator`，通过 ADB 关机 + macOS MuMu 优雅退出兜底）、`stop ["原因"]`
 - **智能加成管理（`bonus`）**：
-  - 支持 `awakening`（觉醒）、`soul`（御魂）、`coin100` / `coin_100`（金币 100%）、`exp100` / `exp_100`（经验 100%）、`exp50` / `exp_50`（经验 50%），多个加成用括号包裹如 `bonus (soul, coin100)`，单个可省略括号如 `bonus soul`。
+  - 支持 `awakening`（觉醒）、`soul`（御魂）、`coin50` / `coin_50`（金币 50%）、`coin100` / `coin_100`（金币 100%）、`exp100` / `exp_100`（经验 100%）、`exp50` / `exp_50`（经验 50%），多个加成用括号包裹如 `bonus (soul, coin100)`，单个可省略括号如 `bonus soul`。
+  - 弹窗条目较多时会自动下滑翻页查找；若所选加成当前账号未拥有或已过期，将输出警告并跳过该项继续运行，不会中断任务。
   - 跨任务切换时按**差集**复用已开启加成，并在整个队列或脚本结束前自动关闭本次开启的所有加成。
 - **异常降级与收尾**：
   - 行内降级：缩进在动作下方写 `on <stop_reason> -> <动作>`（例如 `on storage_full -> ...`）

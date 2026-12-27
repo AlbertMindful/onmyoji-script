@@ -2795,6 +2795,7 @@ class OnmyojiTUI(App[None]):
                                     )
                                 with Horizontal(classes="buff-row"):
                                     yield Label("自动加成", classes="field-label")
+                                    yield Checkbox("金币50%", value=False, compact=True, id="exp-bonus-coin50")
                                     yield Checkbox("金币100%", value=False, compact=True, id="exp-bonus-coin100")
                                     yield Checkbox("经验100%", value=False, compact=True, id="exp-bonus-exp100")
                                     yield Checkbox("经验50%", value=False, compact=True, id="exp-bonus-exp50")
@@ -2855,6 +2856,7 @@ class OnmyojiTUI(App[None]):
                                     )
                                 with Horizontal(classes="buff-row"):
                                     yield Label("自动加成", classes="field-label")
+                                    yield Checkbox("金币50%", value=False, compact=True, id="realm-bonus-coin50")
                                     yield Checkbox("金币100%", value=False, compact=True, id="realm-bonus-coin100")
                                     yield Checkbox("经验100%", value=False, compact=True, id="realm-bonus-exp100")
                                     yield Checkbox("经验50%", value=False, compact=True, id="realm-bonus-exp50")
@@ -2918,6 +2920,7 @@ class OnmyojiTUI(App[None]):
                                 with Horizontal(classes="buff-row"):
                                     yield Label("自动加成", classes="field-label")
                                     yield Checkbox("御魂", value=False, compact=True, id="soul-bonus-soul")
+                                    yield Checkbox("金币50%", value=False, compact=True, id="soul-bonus-coin50")
                                     yield Checkbox("金币100%", value=False, compact=True, id="soul-bonus-coin100")
                                     yield Checkbox("经验100%", value=False, compact=True, id="soul-bonus-exp100")
                                     yield Checkbox("经验50%", value=False, compact=True, id="soul-bonus-exp50")
@@ -2987,6 +2990,7 @@ class OnmyojiTUI(App[None]):
                                 with Horizontal(classes="buff-row"):
                                     yield Label("自动加成", classes="field-label")
                                     yield Checkbox("觉醒", value=False, compact=True, id="awakening-bonus-awakening")
+                                    yield Checkbox("金币50%", value=False, compact=True, id="awakening-bonus-coin50")
                                     yield Checkbox("金币100%", value=False, compact=True, id="awakening-bonus-coin100")
                                     yield Checkbox("经验100%", value=False, compact=True, id="awakening-bonus-exp100")
                                     yield Checkbox("经验50%", value=False, compact=True, id="awakening-bonus-exp50")
@@ -3570,6 +3574,8 @@ class OnmyojiTUI(App[None]):
             stop_full = self.query_one("#exp-stop-full-tickets", Checkbox).value
             preset_team = self.query_one("#exp-preset-team", Input).value.strip()
             exp_bonuses: list[BonusType] = []
+            if self.query_one("#exp-bonus-coin50", Checkbox).value:
+                exp_bonuses.append(BonusType.COIN_50)
             if self.query_one("#exp-bonus-coin100", Checkbox).value:
                 exp_bonuses.append(BonusType.COIN_100)
             if self.query_one("#exp-bonus-exp100", Checkbox).value:
@@ -3605,6 +3611,8 @@ class OnmyojiTUI(App[None]):
             )
             preset_team = self.query_one("#realm-preset-team", Input).value.strip()
             realm_bonuses: list[BonusType] = []
+            if self.query_one("#realm-bonus-coin50", Checkbox).value:
+                realm_bonuses.append(BonusType.COIN_50)
             if self.query_one("#realm-bonus-coin100", Checkbox).value:
                 realm_bonuses.append(BonusType.COIN_100)
             if self.query_one("#realm-bonus-exp100", Checkbox).value:
@@ -3648,6 +3656,8 @@ class OnmyojiTUI(App[None]):
             soul_bonuses: list[BonusType] = []
             if self.query_one("#soul-bonus-soul", Checkbox).value:
                 soul_bonuses.append(BonusType.SOUL)
+            if self.query_one("#soul-bonus-coin50", Checkbox).value:
+                soul_bonuses.append(BonusType.COIN_50)
             if self.query_one("#soul-bonus-coin100", Checkbox).value:
                 soul_bonuses.append(BonusType.COIN_100)
             if self.query_one("#soul-bonus-exp100", Checkbox).value:
@@ -3690,6 +3700,8 @@ class OnmyojiTUI(App[None]):
             awk_bonuses: list[BonusType] = []
             if self.query_one("#awakening-bonus-awakening", Checkbox).value:
                 awk_bonuses.append(BonusType.AWAKENING)
+            if self.query_one("#awakening-bonus-coin50", Checkbox).value:
+                awk_bonuses.append(BonusType.COIN_50)
             if self.query_one("#awakening-bonus-coin100", Checkbox).value:
                 awk_bonuses.append(BonusType.COIN_100)
             if self.query_one("#awakening-bonus-exp100", Checkbox).value:

@@ -2,21 +2,25 @@
 
 支持按就近原则在庭院（Scene.COURTYARD）、探索大地图（Scene.EXPLORATION_MAP）、
 御魂详情页（Scene.SOUL_ZONE_DETAIL）、探索副本内（Scene.EXPLORATION_STAGE）
-及战斗准备界面（Scene.BATTLE_PREPARE）识别并切换分割线上方的 5 种可开关加成：
+及战斗准备界面（Scene.BATTLE_PREPARE）识别并切换分割线上方的 6 种可开关加成：
 - 觉醒材料加成（awakening）
 - 御魂掉落加成（soul）
+- 金币50%加成（coin_50）
 - 金币100%加成（coin_100）
 - 经验100%加成（exp_100）
 - 经验50%加成（exp_50）
 
 注意：
-1. 庭院与探索大地图可以看到并切换全部 5 种加成；御魂详情页可见御魂/金币100%/经验100%/经验50%；
-   探索副本内仅可见金币100%/经验100%/经验50%；战斗准备界面只显示当前副本相关的加成。
-2. 结界突破的战斗准备界面虽然有「加成」按钮，但游戏会提示不能开启加成，
+1. 庭院与探索大地图可以看到并切换账号拥有的全部加成（超出单屏时自动下滑翻页）；
+   御魂详情页可见御魂/金币/经验加成；探索副本内可见金币/经验加成；
+   战斗准备界面只显示当前副本相关的加成。
+2. 账号拥有的加成不固定（部分加成可能未拥有或已过期），若用户选择的某项加成在弹窗中
+   不存在，将给出警告并跳过该项继续运行，不会阻塞或中断任务。
+3. 结界突破的战斗准备界面虽然有「加成」按钮，但游戏会提示不能开启加成，
    因此结界突破及相关场景的加成切换必须回到庭院执行。
-3. 开关开启时右侧图标会持续旋转，因此状态识别仅采样开关左侧纯色条区域
+4. 开关开启时右侧图标会持续旋转，因此状态识别仅采样开关左侧纯色条区域
    （金黄色=开启，暗红色=关闭），完全不受旋转图标影响。
-4. `BonusManager` 在整条任务队列或脚本会话中共享，自动按差集复用已开启的加成，
+5. `BonusManager` 在整条任务队列或脚本会话中共享，自动按差集复用已开启的加成，
    仅在目标加成集合发生变化时关闭多余项、开启新增项，并在会话结束时统一关闭
    本次会话开启的加成。
 """
@@ -43,10 +47,11 @@ logger = get_logger("tasks.bonus")
 
 
 class BonusType(enum.Enum):
-    """阴阳师可手动开关的 5 种限时加成（位于加成弹窗分割线上方）。"""
+    """阴阳师可手动开关的 6 种限时加成（位于加成弹窗分割线上方）。"""
 
     AWAKENING = "awakening"
     SOUL = "soul"
+    COIN_50 = "coin_50"
     COIN_100 = "coin_100"
     EXP_100 = "exp_100"
     EXP_50 = "exp_50"
@@ -55,6 +60,7 @@ class BonusType(enum.Enum):
 BONUS_ORDER: tuple[BonusType, ...] = (
     BonusType.AWAKENING,
     BonusType.SOUL,
+    BonusType.COIN_50,
     BonusType.COIN_100,
     BonusType.EXP_100,
     BonusType.EXP_50,
@@ -63,6 +69,7 @@ BONUS_ORDER: tuple[BonusType, ...] = (
 BONUS_LABELS: dict[BonusType, str] = {
     BonusType.AWAKENING: "觉醒",
     BonusType.SOUL: "御魂",
+    BonusType.COIN_50: "金币50%",
     BonusType.COIN_100: "金币100%",
     BonusType.EXP_100: "经验100%",
     BonusType.EXP_50: "经验50%",
@@ -79,6 +86,10 @@ _BONUS_ALIASES: dict[str, BonusType] = {
     "yuhun": BonusType.SOUL,
     "御魂": BonusType.SOUL,
     "八岐大蛇": BonusType.SOUL,
+    "coin50": BonusType.COIN_50,
+    "gold50": BonusType.COIN_50,
+    "jinbi50": BonusType.COIN_50,
+    "金币50": BonusType.COIN_50,
     "coin100": BonusType.COIN_100,
     "coin": BonusType.COIN_100,
     "gold100": BonusType.COIN_100,
@@ -98,13 +109,13 @@ _BONUS_ALIASES: dict[str, BonusType] = {
 # 各场景下加成弹窗可见且可操作的类型集合
 COURTYARD_VISIBLE_BONUSES: frozenset[BonusType] = frozenset(BONUS_ORDER)
 EXPLORATION_PREPARE_BONUSES: frozenset[BonusType] = frozenset(
-    {BonusType.COIN_100, BonusType.EXP_100, BonusType.EXP_50}
+    {BonusType.COIN_50, BonusType.COIN_100, BonusType.EXP_100, BonusType.EXP_50}
 )
 SOUL_ZONE_PREPARE_BONUSES: frozenset[BonusType] = frozenset(
-    {BonusType.SOUL, BonusType.COIN_100, BonusType.EXP_100, BonusType.EXP_50}
+    {BonusType.SOUL, BonusType.COIN_50, BonusType.COIN_100, BonusType.EXP_100, BonusType.EXP_50}
 )
 AWAKENING_ZONE_PREPARE_BONUSES: frozenset[BonusType] = frozenset(
-    {BonusType.AWAKENING, BonusType.COIN_100, BonusType.EXP_100, BonusType.EXP_50}
+    {BonusType.AWAKENING, BonusType.COIN_50, BonusType.COIN_100, BonusType.EXP_100, BonusType.EXP_50}
 )
 # 结界突破战斗准备界面虽然能打开弹窗，但游戏禁止在此开启加成
 REALM_RAID_PREPARE_BONUSES: frozenset[BonusType] = frozenset()
@@ -150,6 +161,12 @@ BONUS_BAR_X_END = 1075
 BONUS_BAR_HALF_H = 12
 BONUS_SWITCH_CLICK_X = 1038
 BONUS_SWITCH_CLICK_SIZE = Size(28, 100)
+# 弹窗内可安全点击的开关 y 范围（避开顶部裁切边缘与底部云纹遮挡）
+BONUS_SAFE_CLICK_Y_MIN = 180
+BONUS_SAFE_CLICK_Y_MAX = 600
+# 弹窗内向下翻页手势（从下往上拖动约 240px，覆盖 2~3 行加成）
+BONUS_SCROLL_START = Point(760, 520)
+BONUS_SCROLL_END = Point(760, 280)
 BONUS_DISMISS_POINT = Point(250, 450)
 BONUS_DISMISS_POINTS: dict[Scene, Point] = {
     # 御魂/觉醒详情页左侧 x=110..310 是层数列表（玖层在 y≈423），点击右侧空白避免误触切层
@@ -268,6 +285,8 @@ def _match_bonus_description(text: str) -> Optional[BonusType]:
         return BonusType.SOUL
     if "金币" in cleaned and "100" in cleaned:
         return BonusType.COIN_100
+    if "金币" in cleaned and "50" in cleaned and "100" not in cleaned:
+        return BonusType.COIN_50
     if "经验" in cleaned and "100" in cleaned:
         return BonusType.EXP_100
     if "经验" in cleaned and "50" in cleaned and "100" not in cleaned:
@@ -377,10 +396,11 @@ def apply_bonus_changes(
     open_timeout: float = 3.0,
     toggle_confirm_timeout: float = 2.0,
     toggle_poll_interval: float = 0.10,
+    max_scrolls: int = 3,
     sleep_fn: Callable[[float], None] = time.sleep,
     time_fn: Callable[[], float] = time.monotonic,
 ) -> BonusApplyResult:
-    """在庭院或战斗准备界面打开「加成」弹窗，批量开启/关闭指定加成并校验状态。"""
+    """在庭院或战斗准备界面打开「加成」弹窗，批量开启/关闭指定加成并校验状态（支持弹窗内下滑翻页）。"""
     want_on = set(normalize_bonuses(turn_on))
     want_off = set(normalize_bonuses(turn_off)) - want_on
     if not want_on and not want_off:
@@ -432,98 +452,149 @@ def apply_bonus_changes(
 
     try:
         row_map = {row.bonus_type: row for row in rows}
-        targets: list[tuple[BonusType, bool]] = [
+        seen_rows: dict[BonusType, BonusRow] = dict(row_map)
+        ordered_targets: list[tuple[BonusType, bool]] = [
             (b, False) for b in BONUS_ORDER if b in want_off
         ] + [(b, True) for b in BONUS_ORDER if b in want_on]
+        pending: dict[BonusType, bool] = {b: state for b, state in ordered_targets}
 
-        for btype, target_state in targets:
-            row = row_map.get(btype)
-            if row is None:
+        swipe_fn = getattr(bot.controller, "swipe", None)
+        can_scroll = callable(swipe_fn) and max_scrolls > 0
+        scrolls_done = 0
+        reached_bottom = False
+
+        while pending:
+            for btype, target_state in ordered_targets:
+                if btype not in pending:
+                    continue
+                row = row_map.get(btype)
+                if row is None:
+                    continue
+                if row.is_on == target_state:
+                    pending.pop(btype, None)
+                    continue
+                # 若该行位于弹窗底部云纹遮挡区且还能继续下滑，先推迟到下滑露出后再点击
+                if (
+                    row.center_y > BONUS_SAFE_CLICK_Y_MAX
+                    and can_scroll
+                    and not reached_bottom
+                    and scrolls_done < max_scrolls
+                ):
+                    continue
+
+                toggled = False
+                for attempt in range(retries):
+                    click_pt = Point(BONUS_SWITCH_CLICK_X, row.center_y)
+                    action_name = "开启" if target_state else "关闭"
+                    logger.info(
+                        "%s加成「%s」@ (%d, %d) (%d/%d)",
+                        action_name,
+                        BONUS_LABELS[btype],
+                        click_pt.x,
+                        click_pt.y,
+                        attempt + 1,
+                        retries,
+                    )
+                    bot.controller.click(click_pt, BONUS_SWITCH_CLICK_SIZE)
+                    # 点击后轮询等待网络回包与开关滑动动画稳定，避免未落地时重复点击导致反复开关
+                    sleep_fn(random.uniform(0.35, 0.55))
+                    confirm_deadline = time_fn() + max(0.0, toggle_confirm_timeout)
+                    while True:
+                        after = bot.capturer.capture()
+                        # 优先直接采样该行开关色条（免全量 OCR，快速且稳定）
+                        h_img, w_img = after.shape[:2]
+                        x0 = max(0, min(w_img - 1, BONUS_BAR_X_START))
+                        x1 = max(x0 + 1, min(w_img, BONUS_BAR_X_END))
+                        y0 = max(0, row.center_y - BONUS_BAR_HALF_H)
+                        y1 = min(h_img, row.center_y + BONUS_BAR_HALF_H)
+                        fast_state = (
+                            classify_switch_on(after[y0:y1, x0:x1])
+                            if y1 - y0 >= 8
+                            else None
+                        )
+                        if fast_state == target_state:
+                            row = BonusRow(
+                                bonus_type=row.bonus_type,
+                                center_y=row.center_y,
+                                is_on=target_state,
+                                label=row.label,
+                            )
+                            row_map[btype] = row
+                            seen_rows[btype] = row
+                            toggled = True
+                            break
+                        if time_fn() >= confirm_deadline:
+                            new_rows = parse_bonus_popup(after)
+                            if new_rows:
+                                row_map = {r.bonus_type: r for r in new_rows}
+                                seen_rows.update(row_map)
+                                updated = row_map.get(btype)
+                                if updated is not None:
+                                    row = updated
+                                    if updated.is_on == target_state:
+                                        toggled = True
+                            break
+                        sleep_fn(max(0.05, toggle_poll_interval))
+                    if toggled:
+                        break
+                pending.pop(btype, None)
+                if toggled:
+                    if target_state:
+                        turned_on.add(btype)
+                    else:
+                        turned_off.add(btype)
+                    sleep_fn(random.uniform(0.30, 0.55))
+                else:
+                    logger.warning(
+                        "切换加成「%s」至 %s 未确认生效",
+                        BONUS_LABELS[btype],
+                        "开启" if target_state else "关闭",
+                    )
+
+            if not pending:
+                break
+            if not (can_scroll and not reached_bottom and scrolls_done < max_scrolls):
+                break
+
+            prev_sig = tuple((r.bonus_type, r.center_y) for r in rows)
+            logger.info(
+                "在 %s 加成弹窗中向下滑动查找其余加成 (%d/%d)",
+                scene.name,
+                scrolls_done + 1,
+                max_scrolls,
+            )
+            swipe_fn(BONUS_SCROLL_START, BONUS_SCROLL_END)
+            sleep_fn(random.uniform(0.40, 0.60))
+            scrolls_done += 1
+            frame = bot.capturer.capture()
+            new_rows = parse_bonus_popup(frame)
+            if not new_rows:
+                reached_bottom = True
+                break
+            rows = new_rows
+            row_map = {r.bonus_type: r for r in rows}
+            seen_rows.update(row_map)
+            new_sig = tuple((r.bonus_type, r.center_y) for r in rows)
+            if new_sig == prev_sig:
+                reached_bottom = True
+
+        for btype, _ in ordered_targets:
+            if btype in pending and btype not in seen_rows:
                 missing.add(btype)
                 logger.warning(
-                    "在 %s 的加成弹窗中未找到「%s」",
+                    "在 %s 的加成弹窗中未找到「%s」（可能当前未拥有或已过期），已跳过并继续运行",
                     scene.name,
                     BONUS_LABELS[btype],
                 )
-                continue
-            if row.is_on == target_state:
-                continue
 
-            toggled = False
-            for attempt in range(retries):
-                click_pt = Point(BONUS_SWITCH_CLICK_X, row.center_y)
-                action_name = "开启" if target_state else "关闭"
-                logger.info(
-                    "%s加成「%s」@ (%d, %d) (%d/%d)",
-                    action_name,
-                    BONUS_LABELS[btype],
-                    click_pt.x,
-                    click_pt.y,
-                    attempt + 1,
-                    retries,
-                )
-                bot.controller.click(click_pt, BONUS_SWITCH_CLICK_SIZE)
-                # 点击后轮询等待网络回包与开关滑动动画稳定，避免未落地时重复点击导致反复开关
-                sleep_fn(random.uniform(0.35, 0.55))
-                confirm_deadline = time_fn() + max(0.0, toggle_confirm_timeout)
-                while True:
-                    after = bot.capturer.capture()
-                    # 优先直接采样该行开关色条（免全量 OCR，快速且稳定）
-                    h_img, w_img = after.shape[:2]
-                    x0 = max(0, min(w_img - 1, BONUS_BAR_X_START))
-                    x1 = max(x0 + 1, min(w_img, BONUS_BAR_X_END))
-                    y0 = max(0, row.center_y - BONUS_BAR_HALF_H)
-                    y1 = min(h_img, row.center_y + BONUS_BAR_HALF_H)
-                    fast_state = (
-                        classify_switch_on(after[y0:y1, x0:x1])
-                        if y1 - y0 >= 8
-                        else None
-                    )
-                    if fast_state == target_state:
-                        row = BonusRow(
-                            bonus_type=row.bonus_type,
-                            center_y=row.center_y,
-                            is_on=target_state,
-                            label=row.label,
-                        )
-                        row_map[btype] = row
-                        toggled = True
-                        break
-                    if time_fn() >= confirm_deadline:
-                        new_rows = parse_bonus_popup(after)
-                        if new_rows:
-                            row_map = {r.bonus_type: r for r in new_rows}
-                            updated = row_map.get(btype)
-                            if updated is not None:
-                                row = updated
-                                if updated.is_on == target_state:
-                                    toggled = True
-                        break
-                    sleep_fn(max(0.05, toggle_poll_interval))
-                if toggled:
-                    break
-            if toggled:
-                if target_state:
-                    turned_on.add(btype)
-                else:
-                    turned_off.add(btype)
-                sleep_fn(random.uniform(0.30, 0.55))
-            else:
-                logger.warning(
-                    "切换加成「%s」至 %s 未确认生效",
-                    BONUS_LABELS[btype],
-                    "开启" if target_state else "关闭",
-                )
-
-        final_rows = list(row_map.values())
         observed_on = tuple(
-            b for b in BONUS_ORDER if b in row_map and row_map[b].is_on
+            b for b in BONUS_ORDER if b in seen_rows and seen_rows[b].is_on
         )
-        observed_all = tuple(b for b in BONUS_ORDER if b in row_map)
+        observed_all = tuple(b for b in BONUS_ORDER if b in seen_rows)
         all_ok = not missing and all(
-            (b in row_map and row_map[b].is_on) for b in want_on
+            (b in seen_rows and seen_rows[b].is_on) for b in want_on
         ) and all(
-            (b in row_map and not row_map[b].is_on) for b in want_off
+            (b in seen_rows and not seen_rows[b].is_on) for b in want_off
         )
         return BonusApplyResult(
             success=all_ok,
@@ -567,6 +638,7 @@ class BonusManager:
         self._sleep_fn = sleep_fn
         self._active: set[BonusType] = set()
         self._managed: set[BonusType] = set()
+        self._unavailable: set[BonusType] = set()
         self._synced: bool = False
 
     def _call_apply(
@@ -592,10 +664,16 @@ class BonusManager:
         """返回由本会话开启、结束时应自动关闭的加成。"""
         return tuple(b for b in BONUS_ORDER if b in self._managed)
 
+    @property
+    def unavailable_bonuses(self) -> tuple[BonusType, ...]:
+        """返回当前会话中已确认账号未拥有或已过期的加成。"""
+        return tuple(b for b in BONUS_ORDER if b in self._unavailable)
+
     def reset(self) -> None:
         """清空本地追踪状态（不操作游戏）。"""
         self._active.clear()
         self._managed.clear()
+        self._unavailable.clear()
         self._synced = False
 
     def _detect_scene(self, bot: Bot) -> Scene:
@@ -685,6 +763,7 @@ class BonusManager:
     ) -> None:
         observed_on_set = set(res.observed_on)
         observed_all_set = set(res.observed_all)
+        self._unavailable.difference_update(observed_all_set | set(res.turned_on) | set(res.turned_off))
         for b in to_on:
             if b in observed_on_set or b in res.turned_on or (res.success and not observed_all_set):
                 self._active.add(b)
@@ -709,17 +788,24 @@ class BonusManager:
         if not desired_set and not self._active and not force_check:
             return BonusApplyResult(success=True)
 
-        to_on = desired_set - self._active
+        skipped_unavailable = (desired_set & self._unavailable) if not force_check else set()
+        to_on = (desired_set - self._active) - skipped_unavailable
         to_off = self._active - desired_set
 
         if not to_on and not to_off and self._synced and not force_check:
-            if desired_set:
+            if skipped_unavailable:
+                logger.warning(
+                    "当前账号未拥有或已过期加成「%s」，已跳过并继续运行任务",
+                    format_bonuses(skipped_unavailable),
+                )
+            elif desired_set:
                 logger.info(
                     "加成已满足目标（%s），直接复用不重复切换",
                     format_bonuses(desired_set),
                 )
             return BonusApplyResult(
                 success=True,
+                missing=tuple(b for b in BONUS_ORDER if b in skipped_unavailable),
                 observed_on=self.active_bonuses,
             )
 
@@ -793,6 +879,30 @@ class BonusManager:
                         observed_on=fallback.observed_on,
                         observed_all=fallback.observed_all,
                     )
+
+        # 若在全量加成场景（庭院 / 探索大地图）仍未找到某项加成，说明账号当前未拥有或已过期：
+        # 给出警告并记录到 unavailable，继续运行后续任务而不阻塞
+        if res.missing and res.scene in (Scene.COURTYARD, Scene.EXPLORATION_MAP):
+            missing_set = set(res.missing)
+            self._unavailable.update(missing_set)
+            for b in missing_set:
+                self._active.discard(b)
+                self._managed.discard(b)
+            logger.warning(
+                "当前账号未拥有或已过期加成「%s」，已忽略并继续运行任务",
+                format_bonuses(missing_set),
+            )
+            effective_on = to_on - missing_set
+            effective_off = to_off - missing_set
+            if all(b in self._active for b in effective_on) and all(
+                b not in self._active for b in effective_off
+            ):
+                res.success = True
+
+        if skipped_unavailable:
+            res.missing = tuple(
+                b for b in BONUS_ORDER if b in set(res.missing) | skipped_unavailable
+            )
 
         if res.success:
             self._synced = True
@@ -882,6 +992,21 @@ class BonusManager:
                     observed_on=fallback.observed_on,
                     observed_all=fallback.observed_all,
                 )
+
+        if res.missing and res.scene in (Scene.COURTYARD, Scene.EXPLORATION_MAP):
+            missing_set = set(res.missing)
+            self._unavailable.update(missing_set)
+            for b in missing_set:
+                self._active.discard(b)
+                self._managed.discard(b)
+            logger.warning(
+                "关闭加成时未找到「%s」（可能已过期或不存在），已忽略并继续",
+                format_bonuses(missing_set),
+            )
+            effective_off = targets - missing_set
+            if all(b not in self._active for b in effective_off):
+                res.success = True
+
         return res
 
     def cleanup(
@@ -893,6 +1018,7 @@ class BonusManager:
         """队列或脚本结束时，自动关闭本次会话开启的所有加成。"""
         to_close = set(self._managed) | set(self._active)
         if not to_close:
+            self._unavailable.clear()
             return BonusApplyResult(success=True)
 
         logger.info(
@@ -903,5 +1029,6 @@ class BonusManager:
         if res.success:
             self._active.clear()
             self._managed.clear()
+            self._unavailable.clear()
             self._synced = False
         return res

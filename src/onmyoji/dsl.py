@@ -3361,7 +3361,7 @@ _EXPLORE_PARAMS: tuple[CompletionItem, ...] = (
     CompletionItem("buffs=", "buffs=", "param", "None", "Target buffs: 'exp', 'coin', 'drop' or list"),
     CompletionItem("buff_mode=", "buff_mode=", "param", "'any'", "Buff match mode: 'any' or 'all'"),
     CompletionItem("preset_team=", "preset_team=", "param", "''", "Optional in-battle preset team: 'group/team' or 'team' (empty = no switch)"),
-    CompletionItem("bonuses=", "bonuses=", "param", "None", "Smart auto-managed bonuses: ['exp_100', 'coin_100', 'exp_50']"),
+    CompletionItem("bonuses=", "bonuses=", "param", "None", "Smart auto-managed bonuses: ['exp_100', 'coin_100', 'coin_50', 'exp_50']"),
     CompletionItem("stop_on_full=", "stop_on_full=", "param", "True", "Stop when realm tickets reach cap"),
     CompletionItem("max_battles=", "max_battles=", "param", "0", "Max battles per call (0 = unlimited)"),
     CompletionItem("max_stamina=", "max_stamina=", "param", "None", "Max stamina to spend (None = unlimited)"),
@@ -3378,7 +3378,7 @@ _REALM_PARAMS: tuple[CompletionItem, ...] = (
     CompletionItem("min_tickets=", "min_tickets=", "param", "1", "Minimum realm tickets to keep"),
     CompletionItem("max_battles=", "max_battles=", "param", "0", "Max battles per call (0 = unlimited)"),
     CompletionItem("preset_team=", "preset_team=", "param", "''", "Optional in-battle preset team: 'group/team' or 'team' (empty = no switch)"),
-    CompletionItem("bonuses=", "bonuses=", "param", "None", "Smart auto-managed bonuses (switched in Courtyard): ['coin_100', 'exp_100', 'exp_50']"),
+    CompletionItem("bonuses=", "bonuses=", "param", "None", "Smart auto-managed bonuses (switched in Courtyard): ['coin_50', 'coin_100', 'exp_100', 'exp_50']"),
 )
 
 _SOUL_ZONE_PARAMS: tuple[CompletionItem, ...] = (
@@ -3388,7 +3388,7 @@ _SOUL_ZONE_PARAMS: tuple[CompletionItem, ...] = (
     CompletionItem("max_stamina=", "max_stamina=", "param", "None", "Max stamina to spend (None = unlimited)"),
     CompletionItem("min_stamina=", "min_stamina=", "param", "12", "Minimum stamina threshold to stop"),
     CompletionItem("preset_team=", "preset_team=", "param", "''", "Optional in-battle preset team: 'group/team' or 'team' (empty = no switch)"),
-    CompletionItem("bonuses=", "bonuses=", "param", "None", "Smart auto-managed bonuses: ['soul', 'coin_100', 'exp_100', 'exp_50']"),
+    CompletionItem("bonuses=", "bonuses=", "param", "None", "Smart auto-managed bonuses: ['soul', 'coin_50', 'coin_100', 'exp_100', 'exp_50']"),
     CompletionItem("stop_on_storage_full=", "stop_on_storage_full=", "param", "True", "Stop when soul storage reaches cap"),
     CompletionItem("lock_team=", "lock_team=", "param", "True", "Ensure team lock icon is locked before challenge"),
     CompletionItem("auto_battle=", "auto_battle=", "param", "True", "Switch manual battle to auto"),
@@ -3402,7 +3402,7 @@ _AWAKENING_ZONE_PARAMS: tuple[CompletionItem, ...] = (
     CompletionItem("max_stamina=", "max_stamina=", "param", "None", "Max stamina to spend (None = unlimited)"),
     CompletionItem("min_stamina=", "min_stamina=", "param", "6", "Minimum stamina threshold to stop"),
     CompletionItem("preset_team=", "preset_team=", "param", "''", "Optional in-battle preset team: 'group/team' or 'team'"),
-    CompletionItem("bonuses=", "bonuses=", "param", "None", "Smart auto-managed bonuses: ['awakening', 'coin_100', 'exp_100', 'exp_50']"),
+    CompletionItem("bonuses=", "bonuses=", "param", "None", "Smart auto-managed bonuses: ['awakening', 'coin_50', 'coin_100', 'exp_100', 'exp_50']"),
     CompletionItem("lock_team=", "lock_team=", "param", "True", "Ensure team lock icon is locked before challenge"),
     CompletionItem("auto_battle=", "auto_battle=", "param", "True", "Switch manual battle to auto"),
     CompletionItem("max_stage_scrolls=", "max_stage_scrolls=", "param", "4", "Max stage list swipes"),
@@ -3764,6 +3764,7 @@ _PARAM_VALUE_COMPLETIONS: dict[str, tuple[CompletionItem, ...]] = {
     ),
     "bonuses": (
         CompletionItem("'soul'", "'soul'", "value", "bonus", "御魂掉落加成"),
+        CompletionItem("'coin_50'", "'coin_50'", "value", "bonus", "金币50%加成"),
         CompletionItem("'coin_100'", "'coin_100'", "value", "bonus", "金币100%加成"),
         CompletionItem("'exp_100'", "'exp_100'", "value", "bonus", "经验100%加成"),
         CompletionItem("'exp_50'", "'exp_50'", "value", "bonus", "经验50%加成"),
@@ -4273,7 +4274,7 @@ repeat:
   - `sea "肆层"`（永生之海）
   - `sougenbi "痴之阵"`（业原火，不耗体力）
   - 均支持追加 `with "分组/阵容"`、`bonus soul` / `bonus (soul, coin100)`、`for N battles`、`until <条件>`、`while <条件>`。
-- **智能加成管理（`bonus`）**：支持 `awakening` / `soul` / `coin100` / `exp100` / `exp50`；跨任务自动按差集复用已开启加成，队列或脚本结束前自动关闭本次开启的所有加成。
+- **智能加成管理（`bonus`）**：支持 `awakening` / `soul` / `coin50` / `coin100` / `exp100` / `exp50`；支持弹窗内自动下滑查找，若所选加成当前账号未拥有或已过期会输出警告并继续运行，队列或脚本结束前自动关闭本次开启的所有加成。
 - **切换御魂**：`equip "分组/阵容"`（已是该阵容时自动跳过）。
 - **调用子任务/脚本**：`run <soul参数 | task名 | 脚本名> [with "分组/阵容"] [for N battles]`。
 
