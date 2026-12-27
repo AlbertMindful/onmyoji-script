@@ -368,14 +368,17 @@ def parse_stamina(text: Optional[str]) -> Optional[int]:
 
 
 def parse_realm_tickets(text: Optional[str]) -> Optional[tuple[int, int]]:
-    """解析结界突破券 OCR 文本，如 '30/30' -> (30, 30)。"""
+    """解析结界突破券 OCR 文本，如 '30/30' -> (30, 30)，过滤明显截断或图标杂字误识。"""
     if not text:
         return None
     cleaned = text.replace(" ", "")
     match = _RATIO_PATTERN.search(cleaned)
     if not match:
         return None
-    return int(match.group(1)), int(match.group(2))
+    curr, cap = int(match.group(1)), int(match.group(2))
+    if cap < 10 or curr > cap + 5:
+        return None
+    return curr, cap
 
 
 def find_all_battle_icons(

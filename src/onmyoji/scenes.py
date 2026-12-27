@@ -7,7 +7,7 @@ from .assets.path import AssetsPath
 class General:
     BTN_RETURN = Template(AssetsPath.BTN_RETURN)
     BTN_ONMYOJI_MINI = Template(AssetsPath.BTN_ONMYOJI_MINI)
-    OCR_STAMINA = OcrTemplate(roi=(Point(1170, 14), Point(1315, 66)))
+    OCR_STAMINA = OcrTemplate(roi=(Point(1115, 8), Point(1335, 80)))
     LABEL_RECONNECTING = Template(
         AssetsPath.LABEL_RECONNECTING,
         roi=(Point(680, 390), Point(1020, 515)),
@@ -97,7 +97,7 @@ class ExplorationMap:
     BTN_CONTRACT_REALM = Template(AssetsPath.BTN_CONTRACT_REALM)
     LABEL_MAIN_STORY = Template(AssetsPath.LABEL_MAIN_STORY, roi=(Point(1285, 165), Point(1495, 310)))
     OCR_CHALLENGE_TICKET = OcrTemplate(roi=(Point(660, 14), Point(835, 68)))
-    OCR_REALM_TICKET = OcrTemplate(roi=(Point(885, 6), Point(1065, 74)))
+    OCR_REALM_TICKET = OcrTemplate(roi=(Point(932, 6), Point(1065, 74)))
     BTN_RETURN = Template(AssetsPath.BTN_RETURN)
 
 

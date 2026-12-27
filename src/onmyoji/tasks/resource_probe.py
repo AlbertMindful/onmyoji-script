@@ -183,7 +183,7 @@ def read_visible_resources(
 
     if scene == Scene.REALM_RAID:
         tickets = parse_realm_tickets(
-            _get_text(bot, SceneElement.OCR_REALM_TICKET, screen)
+            _get_text(bot, SceneElement.OCR_REALM_RAID_TICKET, screen)
         )
         if tickets is not None:
             state.tickets, state.ticket_cap = tickets

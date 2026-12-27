@@ -26,6 +26,7 @@ import cv2
 import numpy as np
 
 from onmyoji.logger import get_logger
+from onmyoji.ocr_engine import ocr
 from onmyoji.scenes import Mail
 from onmyoji.types.types import Point, Size
 
@@ -42,6 +43,11 @@ _REWARD_DISMISS_ZONES: tuple[tuple[Point, Size], ...] = (
     (Point(1440, 760), Size(100, 110)),
     (Point(140, 460), Size(140, 100)),
 )
+
+# 点击「一键领取」后弹出的「全部领取」二次确认弹窗标题与底部「确定」按钮区域 (1600x900 实测)
+_CLAIM_CONFIRM_TITLE_ROI = (560, 50, 1020, 160)
+_CLAIM_CONFIRM_BTN_ROI = (820, 675, 1075, 760)
+_CLAIM_CONFIRM_FALLBACK_PT = Point(953, 716)
 
 
 @dataclass(frozen=True)
@@ -164,6 +170,31 @@ def has_mailbox_red_dot(
         if int(stats[idx, cv2.CC_STAT_AREA]) >= min_pixels:
             return True
     return False
+
+
+def find_mail_claim_confirm_button(screen: np.ndarray) -> Optional[Point]:
+    """检测点击「一键领取」后弹出的「全部领取」二次确认弹窗，命中返回「确定」按钮中心坐标。"""
+    if screen is None or getattr(screen, "ndim", 0) < 2:
+        return None
+    h, w = screen.shape[:2]
+    tx1, ty1, tx2, ty2 = _CLAIM_CONFIRM_TITLE_ROI
+    bx1, by1, bx2, by2 = _CLAIM_CONFIRM_BTN_ROI
+    if h < by2 or w < bx2:
+        return None
+    title_res = ocr.recognize(screen[ty1:ty2, tx1:tx2])
+    if not title_res:
+        return None
+    title_text = "".join(item.text.strip() for item in title_res if getattr(item, "text", None))
+    if "全部领取" not in title_text:
+        return None
+    btn_res = ocr.recognize(screen[by1:by2, bx1:bx2])
+    if btn_res:
+        for item in btn_res:
+            if "确定" in (item.text or ""):
+                xs = [float(pt[0]) for pt in item.box]
+                ys = [float(pt[1]) for pt in item.box]
+                return Point(int(bx1 + (min(xs) + max(xs)) / 2.0), int(by1 + (min(ys) + max(ys)) / 2.0))
+    return _CLAIM_CONFIRM_FALLBACK_PT
 
 
 class MailClaimer:
@@ -366,10 +397,21 @@ class MailClaimer:
                 sleep_fn(self._sample_range(cfg.click_delay_range))
                 continue
 
+            # 4.5 「全部领取」二次确认弹窗 -> 点击「确定」完成领取
+            confirm_pt = find_mail_claim_confirm_button(frame)
+            if confirm_pt is not None:
+                entered_mail_ui = True
+                if on_status is not None:
+                    on_status("确认领取全部邮件奖励...")
+                logger.info("检测到邮件「全部领取」确认弹窗，点击「确定」")
+                bot.controller.click(confirm_pt, Size(44, 120))
+                sleep_fn(self._sample_range(cfg.click_delay_range) + 0.20)
+                continue
+
             # 5. 已退出邮箱回到原场景（或点击信封未进入邮箱）
             if closed_mailbox or not entered_mail_ui:
                 return
-            # 刚点完奖励弹窗，可能正在切入万华牌动画，稍等一拍再判断一次
+            # 刚点完奖励弹窗，可能正在切入万华牌动画或确认弹窗，稍等一拍再判断一次
             sleep_fn(self._sample_range((0.25, 0.45)))
             frame2 = bot.capturer.capture()
             still_mail_flow = (
@@ -377,6 +419,7 @@ class MailClaimer:
                 or _match_template(frame2, Mail.LABEL_WANHUA_RESULT.image, cfg.template_threshold) is not None
                 or _match_template(frame2, Mail.LABEL_REWARD_POPUP.image, cfg.template_threshold) is not None
                 or _match_template(frame2, Mail.LABEL_MAIL.image, cfg.template_threshold) is not None
+                or find_mail_claim_confirm_button(frame2) is not None
             )
             if not still_mail_flow:
                 return

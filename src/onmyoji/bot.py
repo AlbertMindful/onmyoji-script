@@ -857,14 +857,47 @@ class Bot:
                     continue
             kept.append((idx, item, rect))
 
-        def _sort_key(
-            entry: tuple[int, object, Optional[tuple[float, float, float, float]]]
-        ) -> tuple[int, float, int]:
-            idx, _, rect = entry
-            if rect is not None:
-                return (int(round(rect[1] / 20.0)), rect[0], idx)
-            return (0, float(idx), idx)
+        # 按垂直重叠 / 行中心距聚成逻辑行，行间自上而下、同行内严格按 x1 从左到右排序，
+        # 避免固定像素分桶（如 round(y/20)）在边界处把同一行的框拆成两行导致左右倒序拼接
+        lines: list[list[tuple[int, object, Optional[tuple[float, float, float, float]]]]] = []
+        for entry in sorted(
+            kept,
+            key=lambda e: (
+                0.0 if e[2] is None else (e[2][1] + e[2][3]) / 2.0,
+                0.0 if e[2] is None else e[2][0],
+                e[0],
+            ),
+        ):
+            _, _, rect = entry
+            if rect is None:
+                lines.append([entry])
+                continue
+            ry1, ry2 = rect[1], rect[3]
+            rh = max(1.0, ry2 - ry1)
+            rcy = (ry1 + ry2) / 2.0
+            placed = False
+            for line in lines:
+                ref_rect = line[0][2]
+                if ref_rect is None:
+                    continue
+                ly1, ly2 = ref_rect[1], ref_rect[3]
+                lh = max(1.0, ly2 - ly1)
+                lcy = (ly1 + ly2) / 2.0
+                v_overlap = max(0.0, min(ry2, ly2) - max(ry1, ly1))
+                if (
+                    v_overlap / min(rh, lh) >= 0.40
+                    or abs(rcy - lcy) <= 0.60 * min(rh, lh)
+                ):
+                    line.append(entry)
+                    placed = True
+                    break
+            if not placed:
+                lines.append([entry])
 
-        ordered = [item for _, item, _ in sorted(kept, key=_sort_key)]
+        ordered: list[object] = []
+        for line in lines:
+            line.sort(key=lambda e: (0.0 if e[2] is None else e[2][0], e[0]))
+            ordered.extend(item for _, item, _ in line)
+
         joined = "".join(item.text.strip() for item in ordered if getattr(item, "text", None))
         return joined or None
