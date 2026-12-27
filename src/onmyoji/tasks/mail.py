@@ -411,15 +411,19 @@ class MailClaimer:
             # 5. 已退出邮箱回到原场景（或点击信封未进入邮箱）
             if closed_mailbox or not entered_mail_ui:
                 return
-            # 刚点完奖励弹窗，可能正在切入万华牌动画或确认弹窗，稍等一拍再判断一次
-            sleep_fn(self._sample_range((0.25, 0.45)))
-            frame2 = bot.capturer.capture()
-            still_mail_flow = (
-                _match_template(frame2, Mail.BTN_WANHUA_SKIP.image, cfg.template_threshold) is not None
-                or _match_template(frame2, Mail.LABEL_WANHUA_RESULT.image, cfg.template_threshold) is not None
-                or _match_template(frame2, Mail.LABEL_REWARD_POPUP.image, cfg.template_threshold) is not None
-                or _match_template(frame2, Mail.LABEL_MAIL.image, cfg.template_threshold) is not None
-                or find_mail_claim_confirm_button(frame2) is not None
-            )
+            # 刚点完确认弹窗/奖励弹窗/跳过，可能正在切入万华牌动画，最多复检 2 拍再判定退出
+            still_mail_flow = False
+            for _ in range(2):
+                sleep_fn(self._sample_range((0.35, 0.55)))
+                frame2 = bot.capturer.capture()
+                if (
+                    _match_template(frame2, Mail.BTN_WANHUA_SKIP.image, cfg.template_threshold) is not None
+                    or _match_template(frame2, Mail.LABEL_WANHUA_RESULT.image, cfg.template_threshold) is not None
+                    or _match_template(frame2, Mail.LABEL_REWARD_POPUP.image, cfg.template_threshold) is not None
+                    or _match_template(frame2, Mail.LABEL_MAIL.image, cfg.template_threshold) is not None
+                    or find_mail_claim_confirm_button(frame2) is not None
+                ):
+                    still_mail_flow = True
+                    break
             if not still_mail_flow:
                 return

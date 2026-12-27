@@ -374,6 +374,7 @@ class Bot:
         tuple[SceneElement, float, Optional[tuple[Point, Point]]], ...
     ] = (
         (SceneElement.BTN_MAIL_CLOSE, 0.78, (Point(900, 0), Point(1600, 320))),
+        (SceneElement.BTN_WANHUA_SKIP, 0.82, (Point(1350, 0), Point(1600, 160))),
         (SceneElement.BTN_WANHUA_CLOSE, 0.78, (Point(900, 0), Point(1600, 320))),
         (SceneElement.BTN_REALM_CLOSE, 0.78, (Point(900, 0), Point(1600, 320))),
         (SceneElement.BTN_BATTLE_RETRY_CANCEL, 0.82, None),
