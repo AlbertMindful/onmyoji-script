@@ -29,11 +29,27 @@ SCENE_TARGETS_MAP: dict[Scene, Sequence] = {
     Scene.SHIKIGAMI_PRESET: [SceneElement.LABEL_PRESET_PANEL],
     Scene.SHIKIGAMI_RECORDS: [SceneElement.LABEL_SHIKIGAMI_RECORDS],
     Scene.EXPLORATION_MAP: [SceneElement.LABEL_MAIN_STORY, SceneElement.BTN_REALM_RAID],
+    # 悬赏封印弹窗（详情页须排在主页之前）
+    Scene.WANTED_QUESTS_DETAIL: [
+        SceneElement.LABEL_WANTED_QUESTS,
+        SceneElement.LABEL_WANTED_DETAIL,
+    ],
+    Scene.WANTED_QUESTS: [SceneElement.LABEL_WANTED_QUESTS],
     Scene.EXPLORATION_CHAPTER: [SceneElement.BTN_EXPLORE_ENTER],
+    Scene.SHIKIGAMI_CHALLENGE: [SceneElement.BTN_SHIKIGAMI_CHALLENGE],
     Scene.EXPLORATION_STAGE: [SceneElement.LABEL_EXPLORE_STAGE],
     # 注意顺序：SOUL_ZONE_DETAIL 包含 LABEL_SOUL_ZONE + BTN_CHALLENGE，须排在 SOUL_ZONE 之前
     Scene.SOUL_ZONE_DETAIL: [SceneElement.LABEL_SOUL_ZONE, SceneElement.BTN_CHALLENGE],
     Scene.SOUL_ZONE: [SceneElement.LABEL_SOUL_ZONE],
+    # 觉醒材料详情页须排在觉醒之塔总览页之前
+    Scene.AWAKENING_ZONE_DETAIL: [SceneElement.LABEL_AWAKENING_DETAIL, SceneElement.BTN_CHALLENGE],
+    Scene.AWAKENING_ZONE: [SceneElement.LABEL_AWAKENING_ZONE],
+    # 秘闻副本详情页须排在秘闻总览之前
+    Scene.SECRET_ZONE_DETAIL: [
+        SceneElement.LABEL_SECRET_ZONE_DETAIL,
+        SceneElement.BTN_SECRET_ZONE_CHALLENGE,
+    ],
+    Scene.SECRET_ZONE: [SceneElement.LABEL_SECRET_ZONE],
     Scene.REALM_RAID: [SceneElement.LABEL_REALM_RAID],
     Scene.BATTLE_PREPARE: [SceneElement.BTN_BATTLE_PREPARE],
     Scene.BATTLE_DEFEAT: [
@@ -41,10 +57,8 @@ SCENE_TARGETS_MAP: dict[Scene, Sequence] = {
         [SceneElement.BTN_BATTLE_RETRY_CANCEL],
     ],
     # --- 以下子界面特征素材准备好后，取消注释即可自动加入场景识别 ---
-    # Scene.AWAKENING_ZONE: [SceneElement.LABEL_AWAKENING_ZONE],
     # Scene.TOTEM_ZONE: [SceneElement.LABEL_TOTEM_ZONE],
     # Scene.SHIKIGAMI_DISPATCH: [SceneElement.LABEL_SHIKIGAMI_DISPATCH],
-    # Scene.SECRET_ZONE: [SceneElement.LABEL_SECRET_ZONE],
     # Scene.DEMON_SEAL: [SceneElement.LABEL_DEMON_SEAL],
     # Scene.HERO_TRIAL: [SceneElement.LABEL_HERO_TRIAL],
     # Scene.SIX_REALMS: [SceneElement.LABEL_SIX_REALMS],
@@ -87,7 +101,8 @@ SCENE_GRAPH = Graph(
         (Scene.TOWN, Scene.COURTYARD): SceneElement.BTN_RETURN,
 
         (Scene.COURTYARD, Scene.WANTED_QUESTS): SceneElement.BTN_WANTED_QUESTS,
-        (Scene.WANTED_QUESTS, Scene.COURTYARD): SceneElement.BTN_RETURN,
+        (Scene.WANTED_QUESTS, Scene.COURTYARD): SceneElement.BTN_REALM_CLOSE,
+        (Scene.WANTED_QUESTS_DETAIL, Scene.WANTED_QUESTS): SceneElement.BTN_REALM_CLOSE,
 
         (Scene.COURTYARD, Scene.JIZO_STATUE): SceneElement.BTN_JIZO_STATUE,
         (Scene.JIZO_STATUE, Scene.COURTYARD): SceneElement.BTN_RETURN,
@@ -167,13 +182,20 @@ SCENE_GRAPH = Graph(
         (Scene.EXPLORATION_MAP, Scene.CONTRACT_REALM): SceneElement.BTN_CONTRACT_REALM,
         (Scene.CONTRACT_REALM, Scene.EXPLORATION_MAP): SceneElement.BTN_RETURN,
 
-        # --- 探索章节 & 探索副本内 ---
+        # --- 探索章节 & 探索副本内 & 式神挑战 ---
         (Scene.EXPLORATION_CHAPTER, Scene.EXPLORATION_STAGE): SceneElement.BTN_EXPLORE_ENTER,
         (Scene.EXPLORATION_CHAPTER, Scene.EXPLORATION_MAP): SceneElement.BTN_RETURN,
+        (Scene.SHIKIGAMI_CHALLENGE, Scene.EXPLORATION_MAP): SceneElement.BTN_RETURN,
         (Scene.EXPLORATION_STAGE, Scene.EXPLORATION_MAP): SceneElement.BTN_RETURN,
 
         # --- 御魂副本详情 -> 御魂总览 ---
         (Scene.SOUL_ZONE_DETAIL, Scene.SOUL_ZONE): SceneElement.BTN_RETURN,
+
+        # --- 觉醒材料详情 -> 觉醒之塔总览 ---
+        (Scene.AWAKENING_ZONE_DETAIL, Scene.AWAKENING_ZONE): SceneElement.BTN_RETURN,
+
+        # --- 秘闻副本详情 -> 秘闻总览 ---
+        (Scene.SECRET_ZONE_DETAIL, Scene.SECRET_ZONE): SceneElement.BTN_REALM_CLOSE,
 
         # --- 式神录 <-> 预设 ---
         (Scene.SHIKIGAMI_RECORDS, Scene.SHIKIGAMI_PRESET): SceneElement.LABEL_PRESET,
@@ -223,7 +245,7 @@ TEMPLATES: dict[SceneElement, Template | Sequence[Template | np.ndarray] | OcrTe
         )
     ),
     SceneElement.BTN_DAILY_TASKS: Courtyard.BTN_DAILY_TASKS,
-    SceneElement.BTN_WANTED_QUESTS: Courtyard.BTN_WANTED_QUESTS,
+    SceneElement.BTN_WANTED_QUESTS: (Courtyard.BTN_WANTED_QUESTS, Courtyard.BTN_WANTED_QUESTS_V2),
     SceneElement.BTN_JIZO_STATUE: Courtyard.BTN_JIZO_STATUE,
     SceneElement.BTN_TOWN: Courtyard.BTN_TOWN,
     SceneElement.BTN_ACTIVITY_DRAWER: Courtyard.BTN_ACTIVITY_DRAWER,
@@ -262,7 +284,8 @@ TEMPLATES: dict[SceneElement, Template | Sequence[Template | np.ndarray] | OcrTe
 
     # 子界面特征标签（懒加载）
     SceneElement.LABEL_SOUL_ZONE: SubScenes.LABEL_SOUL_ZONE,
-    SceneElement.LABEL_AWAKENING_ZONE: SubScenes.LABEL_AWAKENING_ZONE,
+    SceneElement.LABEL_AWAKENING_ZONE: AwakeningZone.LABEL_AWAKENING_ZONE,
+    SceneElement.LABEL_AWAKENING_DETAIL: AwakeningZone.LABEL_AWAKENING_DETAIL,
     SceneElement.LABEL_REALM_RAID: SubScenes.LABEL_REALM_RAID,
     SceneElement.LABEL_TOTEM_ZONE: SubScenes.LABEL_TOTEM_ZONE,
     SceneElement.LABEL_SHIKIGAMI_DISPATCH: SubScenes.LABEL_SHIKIGAMI_DISPATCH,
@@ -328,6 +351,22 @@ TEMPLATES: dict[SceneElement, Template | Sequence[Template | np.ndarray] | OcrTe
     SceneElement.OCR_SOUL_STAGE_4: SoulZone.OCR_STAGE_4,
     SceneElement.OCR_SOUL_STAGE_BOTTOM: SoulZone.OCR_STAGE_BOTTOM,
 
+    # 觉醒材料副本
+    SceneElement.OCR_AWAKENING_STAMINA: AwakeningZone.OCR_STAMINA,
+
+    # 悬赏封印
+    SceneElement.LABEL_WANTED_DETAIL: WantedQuests.LABEL_WANTED_DETAIL,
+    SceneElement.BTN_WANTED_GO: WantedQuests.BTN_GO,
+
+    # 秘闻副本
+    SceneElement.BTN_SECRET_ZONE_ENTER: SecretZone.BTN_ENTER,
+    SceneElement.LABEL_SECRET_ZONE_DETAIL: SecretZone.LABEL_DETAIL,
+    SceneElement.BTN_SECRET_ZONE_CHALLENGE: SecretZone.BTN_CHALLENGE,
+
+    # 式神挑战（式神碎片）
+    SceneElement.BTN_SHIKIGAMI_CHALLENGE: ShikigamiChallenge.BTN_CHALLENGE,
+    SceneElement.OCR_SHIKIGAMI_CHALLENGE_TICKET: ShikigamiChallenge.OCR_TICKET,
+
     # 结界突破
     SceneElement.BTN_REALM_CLOSE: RealmRaid.BTN_CLOSE,
     SceneElement.ICON_REALM_BROKEN: RealmRaid.ICON_BROKEN,
@@ -352,6 +391,7 @@ TEMPLATES: dict[SceneElement, Template | Sequence[Template | np.ndarray] | OcrTe
     # 邮箱与万华牌
     SceneElement.ICON_MAIL: Mail.ICON_MAIL,
     SceneElement.BTN_MAIL_CLAIM_ALL: Mail.BTN_CLAIM_ALL,
+    SceneElement.BTN_MAIL_READ_ALL: Mail.BTN_READ_ALL,
     SceneElement.BTN_MAIL_CLOSE: Mail.BTN_CLOSE,
     SceneElement.LABEL_REWARD_POPUP: Mail.LABEL_REWARD_POPUP,
     SceneElement.BTN_WANHUA_SKIP: Mail.BTN_WANHUA_SKIP,

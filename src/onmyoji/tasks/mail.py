@@ -11,7 +11,8 @@
    - 弹出「获得奖励」-> 点击弹窗外边缘安全区关闭
    - 若领到万华牌进入「开启万华牌」-> 点击右上角「跳过」
    - 进入「获得万华牌」展示页 -> 点击右上角关闭「X」返回邮箱
-   - 回到邮箱确认无「一键领取」-> 点击邮箱右上角「X」关闭，无缝回到原场景。
+   - 回到邮箱确认无「一键领取」后，若右侧邮箱标签仍有红点（例如纯文本未读公告）且存在「一键已读」按钮，则再点击「一键已读」清除红点
+   - 确认无待处理红点后点击邮箱右上角「X」关闭，无缝回到原场景。
 """
 
 from __future__ import annotations
@@ -32,6 +33,9 @@ logger = get_logger(__name__)
 
 # 右上角信封图标搜索区域 (x1, y1, x2, y2)
 _TOP_RIGHT_ROI = (1100, 0, 1600, 110)
+
+# 邮箱界面右侧分类标签（「系统邮件」「特别邮件」等）右上角红点搜索区域 (x1, y1, x2, y2)
+_MAILBOX_TAB_RED_DOT_ROI = (1535, 240, 1566, 620)
 
 # 「获得奖励」弹窗外侧安全点击区（避开弹窗正文与底部/右侧按钮）
 _REWARD_DISMISS_ZONES: tuple[tuple[Point, Size], ...] = (
@@ -59,9 +63,11 @@ class MailClaimConfig:
     template_threshold: float = 0.85
     wanhua_close_threshold: float = 0.80
     red_dot_min_pixels: int = 40
-    # 单次打开邮箱的最大状态步数与最大「一键领取」次数
+    tab_red_dot_min_pixels: int = 80
+    # 单次打开邮箱的最大状态步数、最大「一键领取」与最大「一键已读」次数
     max_steps: int = 20
     max_claim_clicks: int = 3
+    max_read_all_clicks: int = 2
 
 
 def _match_template(
@@ -131,6 +137,35 @@ def find_mail_icon_with_red_dot(
     return center
 
 
+def has_mailbox_red_dot(
+    screen: np.ndarray,
+    *,
+    min_pixels: int = 80,
+) -> bool:
+    """检测邮箱主界面右侧标签栏（「系统邮件」等）是否仍有未读红点。"""
+    h, w = screen.shape[:2]
+    x1, y1, x2, y2 = _MAILBOX_TAB_RED_DOT_ROI
+    rx1, ry1 = max(0, x1), max(0, y1)
+    rx2, ry2 = min(w, x2), min(h, y2)
+    if rx2 <= rx1 or ry2 <= ry1:
+        return False
+
+    patch = screen[ry1:ry2, rx1:rx2]
+    hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+    red_mask = (
+        ((hsv[:, :, 0] <= 10) | (hsv[:, :, 0] >= 170))
+        & (hsv[:, :, 1] >= 140)
+        & (hsv[:, :, 2] >= 140)
+    )
+    num_labels, _, stats, _ = cv2.connectedComponentsWithStats(
+        red_mask.astype(np.uint8)
+    )
+    for idx in range(1, num_labels):
+        if int(stats[idx, cv2.CC_STAT_AREA]) >= min_pixels:
+            return True
+    return False
+
+
 class MailClaimer:
     """带拟人化延迟与冷却控制的自动邮件奖励领取器。"""
 
@@ -148,6 +183,7 @@ class MailClaimer:
         self._planned_claim_at: float = 0.0
         self._next_allowed_at: float = 0.0
         self.claims_performed: int = 0
+        self.read_all_performed: int = 0
         self.wanhua_opened: int = 0
 
     def reset(self) -> None:
@@ -230,6 +266,7 @@ class MailClaimer:
 
         entered_mail_ui = False
         claim_clicks = 0
+        read_all_clicks = 0
         closed_mailbox = False
 
         for _ in range(max(1, cfg.max_steps)):
@@ -278,7 +315,7 @@ class MailClaimer:
                 sleep_fn(self._sample_range(cfg.click_delay_range))
                 continue
 
-            # 4. 「邮箱」主界面 -> 有「一键领取」则领取，否则点击右上角「X」关闭
+            # 4. 「邮箱」主界面 -> 有「一键领取」则领取；若红点仍在则点击「一键已读」；否则关闭
             mail_title_hit = _match_template(
                 frame, Mail.LABEL_MAIL.image, cfg.template_threshold
             )
@@ -297,6 +334,27 @@ class MailClaimer:
                     # 领取后多等一小会儿，方便「获得奖励」或万华牌动画弹出
                     sleep_fn(self._sample_range(cfg.click_delay_range) + 0.20)
                     continue
+
+                # 领取后（或无待领奖励时），若右侧标签红点仍在，则点击「一键已读」清理纯文本未读红点
+                if (
+                    read_all_clicks < cfg.max_read_all_clicks
+                    and has_mailbox_red_dot(frame, min_pixels=cfg.tab_red_dot_min_pixels)
+                ):
+                    read_all_hit = _match_template(
+                        frame,
+                        Mail.BTN_READ_ALL.image,
+                        cfg.template_threshold,
+                        roi=(180, 720, 440, 830),
+                    )
+                    if read_all_hit is not None:
+                        read_all_clicks += 1
+                        self.read_all_performed += 1
+                        if on_status is not None:
+                            on_status("点击邮箱「一键已读」...")
+                        logger.info("邮箱红点仍在，点击「一键已读」清除未读提示")
+                        bot.controller.click(read_all_hit[0], Size(36, 96))
+                        sleep_fn(self._sample_range(cfg.click_delay_range) + 0.15)
+                        continue
 
                 close_hit = _match_template(
                     frame, Mail.BTN_CLOSE.image, cfg.template_threshold

@@ -4,6 +4,7 @@ import random
 
 import cv2
 import numpy as np
+import pytest
 
 from onmyoji.assets.path import AssetsPath
 from onmyoji.bot import Bot
@@ -98,8 +99,10 @@ def test_settlement_zones_avoid_defeat_screen_buttons() -> None:
 def test_realm_raid_handle_battle_cancels_retry_popup_on_real_screenshot() -> None:
     """用真实失败「是否再次挑战？」弹窗截图验证自动点击「取消」并退出回到结界突破。"""
     popup_img = cv2.imread("captures/snap_20261221_162557_759.png")
+    if popup_img is None:
+        pytest.skip("缺少 captures/snap_20261221_162557_759.png 临时截图")
     realm_img = cv2.imread(str(AssetsPath.REALM))
-    assert popup_img is not None and realm_img is not None
+    assert realm_img is not None
 
     state = {"cancelled": False}
     clicks: list[Point] = []
@@ -141,8 +144,10 @@ def test_battle_defeat_scene_registered_and_auto_dismissed_on_navigate() -> None
     """两类战斗失败截图均识别为 Scene.BATTLE_DEFEAT，且直接从失败界面导航可自动退场。"""
     defeat_plain = cv2.imread("captures/snap_20261221_163612_358.png")
     defeat_popup = cv2.imread("captures/snap_20261221_162557_759.png")
+    if defeat_plain is None or defeat_popup is None:
+        pytest.skip("缺少 captures/ 战斗失败临时截图")
     realm_img = cv2.imread(str(AssetsPath.REALM))
-    assert defeat_plain is not None and defeat_popup is not None and realm_img is not None
+    assert realm_img is not None
 
     # 1. 验证两类失败场景都能稳定识别为 Scene.BATTLE_DEFEAT
     class _StaticCap:

@@ -4,6 +4,7 @@ import random
 
 import cv2
 import numpy as np
+import pytest
 
 from onmyoji.assets.path import AssetsPath
 from onmyoji.bot import Bot
@@ -21,6 +22,8 @@ def test_find_mail_icon_with_red_dot_across_real_screenshots() -> None:
         str(AssetsPath.EXPLORATION_MAP),
     ):
         img = cv2.imread(path)
+        if img is None and path.startswith("captures/"):
+            pytest.skip(f"缺少 {path} 临时截图")
         assert img is not None
         pt = find_mail_icon_with_red_dot(img)
         assert pt is not None, f"{path} 应检测到邮件红点"
@@ -34,6 +37,8 @@ def test_find_mail_icon_with_red_dot_across_real_screenshots() -> None:
         "captures/snap_20261221_165234_995.png",
     ):
         img = cv2.imread(path)
+        if img is None and path.startswith("captures/"):
+            pytest.skip(f"缺少 {path} 临时截图")
         assert img is not None
         assert find_mail_icon_with_red_dot(img) is None, f"{path} 不应误报邮件红点"
 
@@ -45,7 +50,8 @@ def test_mailbox_scene_detected_on_both_unclaimed_and_claimed() -> None:
         "captures/snap_20261221_165234_995.png",
     ):
         frame = cv2.imread(path)
-        assert frame is not None
+        if frame is None:
+            pytest.skip(f"缺少 {path} 临时截图")
 
         class _Cap:
             def capture(self) -> np.ndarray:
@@ -70,7 +76,8 @@ def test_mail_claimer_full_flow_with_wanhua_and_human_delay() -> None:
         cv2.imread("captures/snap_20261221_165234_995.png"),  # 5: 领完回到邮箱（无一键领取）
         cv2.imread("captures/snap_20261220_205730_285.png"),  # 6: 关闭邮箱回到无红点探索副本
     ]
-    assert all(f is not None for f in frames)
+    if not all(f is not None for f in frames):
+        pytest.skip("缺少 captures/ 邮箱连续回放临时截图")
 
     clock = {"t": 0.0}
     step = {"idx": 0}
@@ -125,3 +132,81 @@ def test_mail_claimer_full_flow_with_wanhua_and_human_delay() -> None:
     # 领取后进入 200s 冷却，即使再次看到红点也不会立刻重开
     clock["t"] = 100.0
     assert claimer.maybe_claim(bot, frames[0], lambda _: None) is False
+
+
+def test_has_mailbox_red_dot_on_unread_mail_screenshot() -> None:
+    """验证真实邮箱截图（无一键领取但有未读公告红点）的红点识别与清除后不误报。"""
+    from onmyoji.tasks.mail import has_mailbox_red_dot
+    from onmyoji.types.scene import SceneElement
+
+    mail_frame = cv2.imread("captures/snap_20261227_194952_405.png")
+    if mail_frame is None:
+        pytest.skip("缺少 captures/snap_20261227_194952_405.png 临时截图")
+    assert has_mailbox_red_dot(mail_frame) is True
+
+    # 抹除系统邮件页签右上角红点后应返回 False
+    cleared = mail_frame.copy()
+    cleared[240:280, 1530:1566] = (40, 40, 40)
+    assert has_mailbox_red_dot(cleared) is False
+
+    class _Cap:
+        def capture(self) -> np.ndarray:
+            return mail_frame
+
+    class _Ctrl:
+        def click(self, x: Point, area: Size) -> Point:
+            return x
+
+    bot = Bot(_Cap(), _Ctrl())  # type: ignore[arg-type]
+    assert bot.detect_current_scene()[0] == Scene.MAIL
+    assert bot.exists_scene_element(SceneElement.BTN_MAIL_READ_ALL, screen=mail_frame)
+
+
+def test_mail_claimer_clicks_read_all_when_red_dot_remains() -> None:
+    """打开邮箱后若无一键领取（或领取后仍有未读红点），应点击「一键已读」直到红点消失再关闭。"""
+    env_frame = cv2.imread("captures/snap_20261227_195001_902.png")
+    mail_unread = cv2.imread("captures/snap_20261227_194952_405.png")
+    if env_frame is None or mail_unread is None:
+        pytest.skip("缺少 captures/ 邮箱与探索地图临时截图")
+
+    mail_cleared = mail_unread.copy()
+    mail_cleared[240:280, 1530:1566] = (40, 40, 40)
+
+    env_cleared = env_frame.copy()
+    env_cleared[10:70, 1420:1500] = (30, 30, 30)
+
+    frames = [env_frame, mail_unread, mail_cleared, env_cleared]
+    step = {"idx": 0}
+    clicks: list[Point] = []
+
+    class _SeqCap:
+        def capture(self) -> np.ndarray:
+            return frames[step["idx"]]
+
+    class _SeqCtrl:
+        def click(self, x: Point, area: Size) -> Point:
+            clicks.append(x)
+            if step["idx"] < len(frames) - 1:
+                step["idx"] += 1
+            return x
+
+    bot = Bot(_SeqCap(), _SeqCtrl())  # type: ignore[arg-type]
+    claimer = MailClaimer(
+        MailClaimConfig(
+            first_notice_delay_seconds=(0.0, 0.0),
+            quick_notice_probability=1.0,
+            check_cooldown_seconds=(200.0, 200.0),
+            click_delay_range=(0.0, 0.0),
+        ),
+        time_fn=lambda: 100.0,
+        rng=random.Random(1),
+    )
+
+    claimer._run_claim_flow(bot, Point(1455, 38), lambda _: None)
+    assert claimer.read_all_performed == 1
+    assert step["idx"] == 3
+    # 3 次点击：信封 -> 一键已读 -> 邮箱关闭X
+    assert len(clicks) == 3
+    assert 220 <= clicks[1].x <= 400 and 740 <= clicks[1].y <= 820  # 一键已读
+    assert 1430 <= clicks[2].x <= 1510 and 110 <= clicks[2].y <= 185  # 邮箱X
+

@@ -46,6 +46,10 @@ class Courtyard:
     BTN_EXPLORATION = Template(AssetsPath.BTN_EXPLORE)
     BTN_DAILY_TASKS = Template(AssetsPath.BTN_DAILY_TASKS)
     BTN_WANTED_QUESTS = Template(AssetsPath.BTN_WANTED_QUESTS)
+    BTN_WANTED_QUESTS_V2 = Template(
+        AssetsPath.BTN_WANTED_QUESTS_V2,
+        roi=(Point(240, 220), Point(960, 560)),
+    )
     BTN_JIZO_STATUE = Template(AssetsPath.BTN_JIZO_STATUE)
     BTN_TOWN = Template(AssetsPath.BTN_TOWN)
     BTN_ACTIVITY_DRAWER = Template(AssetsPath.BTN_ACTIVITY_DRAWER)
@@ -98,11 +102,14 @@ class SubScenes:
     """其余子界面的特征标签模板（懒加载，仅在实际使用对应场景时读取磁盘）。"""
 
     LABEL_SOUL_ZONE = Template(AssetsPath.LABEL_SOUL_ZONE, roi=(Point(120, 0), Point(345, 130)))
-    LABEL_AWAKENING_ZONE = Template(AssetsPath.LABEL_AWAKENING_ZONE)
+    LABEL_AWAKENING_ZONE = Template(AssetsPath.LABEL_AWAKENING_ZONE, roi=(Point(120, 0), Point(420, 110)))
     LABEL_REALM_RAID = Template(AssetsPath.LABEL_REALM_RAID, roi=(Point(645, 45), Point(945, 205)))
     LABEL_TOTEM_ZONE = Template(AssetsPath.LABEL_TOTEM_ZONE)
     LABEL_SHIKIGAMI_DISPATCH = Template(AssetsPath.LABEL_SHIKIGAMI_DISPATCH)
-    LABEL_SECRET_ZONE = Template(AssetsPath.LABEL_SECRET_ZONE)
+    LABEL_SECRET_ZONE = Template(
+        AssetsPath.LABEL_SECRET_ZONE,
+        roi=(Point(160, 15), Point(410, 110)),
+    )
     LABEL_DEMON_SEAL = Template(AssetsPath.LABEL_DEMON_SEAL)
     LABEL_HERO_TRIAL = Template(AssetsPath.LABEL_HERO_TRIAL)
     LABEL_SIX_REALMS = Template(AssetsPath.LABEL_SIX_REALMS)
@@ -117,7 +124,10 @@ class SubScenes:
     LABEL_WAREHOUSE = Template(AssetsPath.LABEL_WAREHOUSE)
     LABEL_TRAVEL_INN = Template(AssetsPath.LABEL_TRAVEL_INN)
     LABEL_COLLECTION = Template(AssetsPath.LABEL_COLLECTION)
-    LABEL_WANTED_QUESTS = Template(AssetsPath.LABEL_WANTED_QUESTS)
+    LABEL_WANTED_QUESTS = Template(
+        AssetsPath.LABEL_WANTED_QUESTS,
+        roi=(Point(680, 45), Point(930, 130)),
+    )
     LABEL_JIZO_STATUE = Template(AssetsPath.LABEL_JIZO_STATUE)
     LABEL_MAIL = Template(AssetsPath.LABEL_MAIL)
     LABEL_SHRINE = Template(AssetsPath.LABEL_SHRINE)
@@ -184,6 +194,65 @@ class SoulZone:
     BTN_RETURN = Template(AssetsPath.BTN_RETURN)
 
 
+class AwakeningZone:
+    """觉醒材料副本（觉醒之塔总览与觉醒材料层数选择页）。"""
+
+    LABEL_AWAKENING_ZONE = Template(AssetsPath.LABEL_AWAKENING_ZONE, roi=(Point(120, 0), Point(420, 110)))
+    LABEL_AWAKENING_DETAIL = Template(AssetsPath.LABEL_AWAKENING_DETAIL, roi=(Point(120, 0), Point(420, 110)))
+    OCR_STAMINA = OcrTemplate(roi=(Point(1180, 72), Point(1325, 122)))
+    BTN_TEAM_UP = Template(AssetsPath.BTN_SOUL_TEAM_UP)
+    BTN_CHALLENGE = SoulZone.BTN_CHALLENGE
+    BTN_TEAM_PRESET = SoulZone.BTN_TEAM_PRESET
+    ICON_TEAM_UNLOCKED = SoulZone.ICON_TEAM_UNLOCKED
+    BTN_RETURN = Template(AssetsPath.BTN_RETURN)
+
+
+class WantedQuests:
+    """悬赏封印主界面与悬赏详情弹窗。"""
+
+    LABEL_WANTED_QUESTS = SubScenes.LABEL_WANTED_QUESTS
+    LABEL_WANTED_DETAIL = Template(
+        AssetsPath.LABEL_WANTED_DETAIL,
+        roi=(Point(770, 185), Point(990, 265)),
+    )
+    BTN_GO = Template(
+        AssetsPath.BTN_WANTED_GO,
+        roi=(Point(1300, 320), Point(1465, 725)),
+    )
+    BTN_CLOSE = Template(AssetsPath.BTN_REALM_CLOSE)
+
+
+class SecretZone:
+    """秘闻副本总览与具体秘闻层数详情页。"""
+
+    LABEL_SECRET_ZONE = SubScenes.LABEL_SECRET_ZONE
+    BTN_ENTER = Template(
+        AssetsPath.BTN_SECRET_ZONE_ENTER,
+        roi=(Point(1390, 715), Point(1595, 895)),
+    )
+    LABEL_DETAIL = Template(
+        AssetsPath.LABEL_SECRET_ZONE_DETAIL,
+        roi=(Point(1425, 315), Point(1520, 495)),
+    )
+    BTN_CHALLENGE = Template(
+        AssetsPath.BTN_SECRET_ZONE_CHALLENGE,
+        roi=(Point(1290, 675), Point(1485, 855)),
+    )
+    BTN_CLOSE = Template(AssetsPath.BTN_REALM_CLOSE)
+    BTN_RETURN = Template(AssetsPath.BTN_RETURN)
+
+
+class ShikigamiChallenge:
+    """探索章节内的式神挑战（式神碎片）页。"""
+
+    BTN_CHALLENGE = Template(
+        AssetsPath.BTN_SHIKIGAMI_CHALLENGE,
+        roi=(Point(1300, 690), Point(1525, 865)),
+    )
+    OCR_TICKET = OcrTemplate(roi=(Point(755, 10), Point(865, 65)))
+    BTN_RETURN = Template(AssetsPath.BTN_RETURN)
+
+
 class RealmRaid:
     """结界突破主界面与进攻弹窗。"""
 
@@ -218,6 +287,7 @@ class Mail:
     ICON_MAIL = Template(AssetsPath.ICON_MAIL)
     LABEL_MAIL = Template(AssetsPath.LABEL_MAILBOX_TITLE, roi=(Point(690, 20), Point(910, 175)))
     BTN_CLAIM_ALL = Template(AssetsPath.BTN_MAIL_CLAIM_ALL)
+    BTN_READ_ALL = Template(AssetsPath.BTN_MAIL_READ_ALL, roi=(Point(180, 720), Point(440, 830)))
     BTN_CLOSE = Template(AssetsPath.BTN_MAIL_CLOSE)
     LABEL_REWARD_POPUP = Template(AssetsPath.LABEL_REWARD_POPUP)
     BTN_WANHUA_SKIP = Template(AssetsPath.BTN_WANHUA_SKIP)

@@ -1,0 +1,16 @@
+# 内置配置：悬赏封印（Wanted Quests）
+# 自动扫描 4 个悬赏任务，跳过妖气封印，优先选择最优单人出处并复用对应副本配置完成战斗。
+
+skip_demon_seal = param("skip_demon_seal", True)
+allow_challenge_ticket = param("allow_challenge_ticket", True)
+max_bounties = param("max_bounties", 4)
+max_battles = param("max_battles", 0)
+preset_team = param("preset_team", "")
+
+wanted_quests.run(
+    skip_demon_seal=skip_demon_seal,
+    allow_challenge_ticket=allow_challenge_ticket,
+    max_bounties=max_bounties,
+    max_battles=max_battles,
+    preset_team=preset_team,
+)

@@ -28,6 +28,9 @@ from onmyoji.dsl_frontend import (
 )
 from onmyoji.logger import get_logger
 from onmyoji.tasks import (
+    AwakeningZoneConfig,
+    AwakeningZoneStats,
+    AwakeningZoneStopReason,
     EquipSoulsConfig,
     EquipSoulsStats,
     EquipSoulsStopReason,
@@ -37,10 +40,20 @@ from onmyoji.tasks import (
     RealmRaidConfig,
     RealmRaidStats,
     RealmRaidStopReason,
+    SecretZoneConfig,
+    SecretZoneStats,
+    SecretZoneStopReason,
+    ShikigamiChallengeConfig,
+    ShikigamiChallengeStats,
+    ShikigamiChallengeStopReason,
     SoulZoneConfig,
     SoulZoneStats,
     SoulZoneStopReason,
     StopReason,
+    WantedQuestsConfig,
+    WantedQuestsStats,
+    WantedQuestsStopReason,
+    normalize_awakening_dungeon,
     normalize_bonuses,
     normalize_soul_dungeon,
 )
@@ -292,6 +305,16 @@ _SOUL_ZONE_TERMINAL_REASONS = frozenset(
     }
 )
 
+_AWAKENING_ZONE_TERMINAL_REASONS = frozenset(
+    {
+        AwakeningZoneStopReason.INSUFFICIENT_STAMINA.value,
+        AwakeningZoneStopReason.STAMINA_CONSUMED_LIMIT.value,
+        AwakeningZoneStopReason.STAGE_NOT_FOUND.value,
+        AwakeningZoneStopReason.FAILED_TO_ENTER_DETAIL.value,
+        AwakeningZoneStopReason.UNSUPPORTED_SCENE.value,
+    }
+)
+
 _EXPLORE_OPTION_KEYS = frozenset(
     {
         "difficulty",
@@ -346,6 +369,63 @@ _SOUL_ZONE_OPTION_KEYS = frozenset(
         "timeout",
         "preset_team",
         "bonuses",
+    }
+)
+
+_AWAKENING_ZONE_OPTION_KEYS = frozenset(
+    {
+        "dungeon",
+        "stage",
+        "max_battles",
+        "max_stamina",
+        "min_stamina",
+        "lock_team",
+        "auto_battle",
+        "max_stage_scrolls",
+        "retries",
+        "timeout",
+        "preset_team",
+        "bonuses",
+    }
+)
+
+_SECRET_ZONE_OPTION_KEYS = frozenset(
+    {
+        "zone_name",
+        "stage",
+        "max_battles",
+        "max_stamina",
+        "min_stamina",
+        "stop_on_defeat",
+        "preset_team",
+        "retries",
+        "timeout",
+    }
+)
+
+_SHIKIGAMI_CHALLENGE_OPTION_KEYS = frozenset(
+    {
+        "chapter_name",
+        "shikigami_name",
+        "max_battles",
+        "min_tickets",
+        "max_tickets",
+        "stop_on_defeat",
+        "preset_team",
+        "retries",
+        "timeout",
+    }
+)
+
+_WANTED_QUESTS_OPTION_KEYS = frozenset(
+    {
+        "skip_demon_seal",
+        "allow_challenge_ticket",
+        "max_bounties",
+        "max_battles",
+        "preset_team",
+        "retries",
+        "timeout",
     }
 )
 
@@ -926,6 +1006,342 @@ class _SoulZoneTaskAPI:
         )
 
 
+class _AwakeningZoneTaskAPI:
+    """Script-facing `awakening_zone` object with `.run()`, `.run_when()`, `.run_until()`, `.run_while()`, `.preset()`."""
+
+    def __init__(
+        self,
+        executor: Optional[Callable[[AwakeningZoneConfig], AwakeningZoneStats]],
+        state: ScriptState,
+        checkpoint_fn: Callable[[], None],
+        defaults: Optional[dict[str, Any]] = None,
+    ) -> None:
+        self._executor = executor
+        self._state = state
+        self._checkpoint = checkpoint_fn
+        self._defaults: dict[str, Any] = dict(defaults or {})
+
+    def preset(self, **overrides: Any) -> _AwakeningZoneTaskAPI:
+        """Create a reusable configured `awakening_zone` preset with bound default options."""
+        _validate_option_keys(
+            overrides, _AWAKENING_ZONE_OPTION_KEYS, "awakening_zone.preset()"
+        )
+        merged = {**self._defaults, **overrides}
+        return _AwakeningZoneTaskAPI(
+            self._executor, self._state, self._checkpoint, defaults=merged
+        )
+
+    def _merge(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        _validate_option_keys(kwargs, _AWAKENING_ZONE_OPTION_KEYS, "awakening_zone")
+        return {**self._defaults, **kwargs}
+
+    def _build_config(
+        self,
+        *,
+        dungeon: str = "fire",
+        stage: str = "拾层",
+        max_battles: int = 1,
+        max_stamina: Optional[int] = None,
+        min_stamina: int = 6,
+        lock_team: bool = True,
+        auto_battle: bool = True,
+        max_stage_scrolls: int = 4,
+        retries: int = 3,
+        timeout: float = 25.0,
+        preset_team: str = "",
+        bonuses: Any = None,
+    ) -> AwakeningZoneConfig:
+        try:
+            parsed_dungeon = normalize_awakening_dungeon(dungeon)
+            parsed_bonuses = normalize_bonuses(bonuses)
+        except ValueError as exc:
+            raise ScriptRuntimeError(str(exc)) from exc
+        resolved_stage = str(stage or "").strip() or "拾层"
+        parsed_max_stamina = int(max_stamina) if max_stamina is not None else None
+        return AwakeningZoneConfig(
+            dungeon=parsed_dungeon,
+            stage=resolved_stage,
+            max_battles=max(0, int(max_battles)),
+            max_stamina_consume=parsed_max_stamina,
+            min_stamina=max(0, int(min_stamina)),
+            ensure_team_locked=bool(lock_team),
+            ensure_auto_battle=bool(auto_battle),
+            max_stage_scrolls=max(0, int(max_stage_scrolls)),
+            action_retries=max(1, int(retries)),
+            scene_wait_timeout=max(1.0, float(timeout)),
+            preset_team=str(preset_team or "").strip(),
+            bonuses=parsed_bonuses,
+        )
+
+    def run(self, **kwargs: Any) -> TaskRunResult:
+        self._checkpoint()
+        if self._executor is None:
+            raise ScriptRuntimeError(
+                "awakening_zone is not configured in this runtime"
+            )
+        opts = self._merge(kwargs)
+        requested_team = str(opts.get("preset_team", "") or "").strip()
+        skip_preset = bool(requested_team) and self._state.current_team == requested_team
+        if skip_preset:
+            opts["preset_team"] = ""
+        cfg = self._build_config(**opts)
+        stats = self._executor(cfg)
+        reason = stats.stop_reason.value if stats.stop_reason else "completed"
+        self._state.total_battles += stats.battles_completed
+        self._state.total_losses += stats.battles_lost
+        self._state.stamina_consumed += stats.stamina_consumed
+        self._state.last_stop_reason = reason
+        if (
+            requested_team
+            and not skip_preset
+            and stats.stop_reason is not AwakeningZoneStopReason.UNSUPPORTED_SCENE
+        ):
+            self._state.current_team = requested_team
+        if stats.last_stamina is not None:
+            self._state.stamina = stats.last_stamina
+        if stats.stop_reason in (
+            AwakeningZoneStopReason.INSUFFICIENT_STAMINA,
+            AwakeningZoneStopReason.STAMINA_CONSUMED_LIMIT,
+        ):
+            self._state.out_of_stamina = True
+        return TaskRunResult(
+            ran=True,
+            battles=stats.battles_completed,
+            losses=stats.battles_lost,
+            stamina=stats.stamina_consumed,
+            stop_reason=reason,
+        )
+
+    def run_when(
+        self,
+        condition: Optional[Callable[[], bool]] = None,
+        **kwargs: Any,
+    ) -> TaskRunResult:
+        opts = self._merge(kwargs)
+        cond_fn = condition or (lambda: self._state.has_stamina)
+        if not bool(cond_fn()):
+            logger.info("[script] awakening_zone.run_when condition is False, skipping")
+            return TaskRunResult(ran=False, stop_reason="condition_false")
+        return self.run(**opts)
+
+    def run_until(
+        self,
+        condition: Optional[Callable[[], bool]] = None,
+        *,
+        max_iterations: int = 200,
+        **kwargs: Any,
+    ) -> TaskRunResult:
+        opts = self._merge(kwargs)
+        cond_fn = condition or (lambda: not self._state.has_stamina)
+        raw_cap = opts.get("max_stamina")
+        stamina_cap = int(raw_cap) if raw_cap is not None else None
+        total = TaskRunResult(ran=False)
+        for _ in range(max(1, int(max_iterations))):
+            self._checkpoint()
+            if bool(cond_fn()):
+                break
+            step_opts = opts
+            if stamina_cap is not None and stamina_cap > 0:
+                remaining = stamina_cap - total.stamina
+                if remaining <= 0:
+                    total.stop_reason = (
+                        AwakeningZoneStopReason.STAMINA_CONSUMED_LIMIT.value
+                    )
+                    break
+                step_opts = {**opts, "max_stamina": remaining}
+            step = self.run(**step_opts)
+            total.ran = True
+            total.battles += step.battles
+            total.losses += step.losses
+            total.stamina += step.stamina
+            total.stop_reason = step.stop_reason
+            if bool(cond_fn()):
+                break
+            if step.stop_reason in _AWAKENING_ZONE_TERMINAL_REASONS:
+                break
+            if step.battles == 0:
+                break
+        return total
+
+    def run_while(
+        self,
+        condition: Optional[Callable[[], bool]] = None,
+        *,
+        max_iterations: int = 200,
+        **kwargs: Any,
+    ) -> TaskRunResult:
+        cond_fn = condition or (lambda: self._state.has_stamina)
+        return self.run_until(
+            lambda: not bool(cond_fn()),
+            max_iterations=max_iterations,
+            **kwargs,
+        )
+
+
+class _SecretZoneTaskAPI:
+    """Script-facing `secret_zone` object with `.run()` and `.preset()`."""
+
+    def __init__(
+        self,
+        executor: Optional[Callable[[SecretZoneConfig], SecretZoneStats]],
+        state: ScriptState,
+        checkpoint: Callable[[], None],
+        defaults: Optional[dict[str, Any]] = None,
+    ) -> None:
+        self._executor = executor
+        self._state = state
+        self._checkpoint = checkpoint
+        self._defaults: dict[str, Any] = dict(defaults or {})
+
+    def preset(self, **overrides: Any) -> _SecretZoneTaskAPI:
+        _validate_option_keys(overrides, _SECRET_ZONE_OPTION_KEYS, "secret_zone.preset()")
+        merged = {**self._defaults, **overrides}
+        return _SecretZoneTaskAPI(self._executor, self._state, self._checkpoint, merged)
+
+    def run(self, **kwargs: Any) -> TaskRunResult:
+        _validate_option_keys(kwargs, _SECRET_ZONE_OPTION_KEYS, "secret_zone")
+        merged = {**self._defaults, **kwargs}
+        self._checkpoint()
+        if self._executor is None:
+            raise ScriptRuntimeError("secret_zone is not configured in this runtime")
+        cfg = SecretZoneConfig(
+            zone_name=str(merged.get("zone_name", "")),
+            stage=str(merged.get("stage", "")),
+            max_battles=int(merged.get("max_battles", 10)),
+            max_stamina_consume=(
+                int(merged["max_stamina"]) if merged.get("max_stamina") is not None else None
+            ),
+            min_stamina=int(merged.get("min_stamina", 3)),
+            stop_on_defeat=bool(merged.get("stop_on_defeat", True)),
+            preset_team=str(merged.get("preset_team", "")),
+            action_retries=int(merged.get("retries", 3)),
+            scene_wait_timeout=float(merged.get("timeout", 12.0)),
+        )
+        stats = self._executor(cfg)
+        reason = stats.stop_reason.value if stats.stop_reason else "completed"
+        self._state.total_battles += stats.battles_completed
+        self._state.total_losses += stats.battles_lost
+        self._state.stamina_consumed += stats.stamina_consumed
+        self._state.last_stop_reason = reason
+        if stats.last_stamina is not None:
+            self._state.stamina = stats.last_stamina
+        return TaskRunResult(
+            ran=True,
+            battles=stats.battles_completed,
+            losses=stats.battles_lost,
+            stamina=stats.stamina_consumed,
+            stop_reason=reason,
+        )
+
+
+class _ShikigamiChallengeTaskAPI:
+    """Script-facing `shikigami_challenge` object with `.run()` and `.preset()`."""
+
+    def __init__(
+        self,
+        executor: Optional[Callable[[ShikigamiChallengeConfig], ShikigamiChallengeStats]],
+        state: ScriptState,
+        checkpoint: Callable[[], None],
+        defaults: Optional[dict[str, Any]] = None,
+    ) -> None:
+        self._executor = executor
+        self._state = state
+        self._checkpoint = checkpoint
+        self._defaults: dict[str, Any] = dict(defaults or {})
+
+    def preset(self, **overrides: Any) -> _ShikigamiChallengeTaskAPI:
+        _validate_option_keys(
+            overrides, _SHIKIGAMI_CHALLENGE_OPTION_KEYS, "shikigami_challenge.preset()"
+        )
+        merged = {**self._defaults, **overrides}
+        return _ShikigamiChallengeTaskAPI(
+            self._executor, self._state, self._checkpoint, merged
+        )
+
+    def run(self, **kwargs: Any) -> TaskRunResult:
+        _validate_option_keys(
+            kwargs, _SHIKIGAMI_CHALLENGE_OPTION_KEYS, "shikigami_challenge"
+        )
+        merged = {**self._defaults, **kwargs}
+        self._checkpoint()
+        if self._executor is None:
+            raise ScriptRuntimeError("shikigami_challenge is not configured in this runtime")
+        cfg = ShikigamiChallengeConfig(
+            chapter_name=str(merged.get("chapter_name", "")),
+            shikigami_name=str(merged.get("shikigami_name", "")),
+            max_battles=int(merged.get("max_battles", 1)),
+            min_tickets=int(merged.get("min_tickets", 1)),
+            max_tickets_consume=(
+                int(merged["max_tickets"]) if merged.get("max_tickets") is not None else None
+            ),
+            stop_on_defeat=bool(merged.get("stop_on_defeat", True)),
+            preset_team=str(merged.get("preset_team", "")),
+            action_retries=int(merged.get("retries", 3)),
+            scene_wait_timeout=float(merged.get("timeout", 12.0)),
+        )
+        stats = self._executor(cfg)
+        reason = stats.stop_reason.value if stats.stop_reason else "completed"
+        self._state.total_battles += stats.battles_completed
+        self._state.total_losses += stats.battles_lost
+        self._state.last_stop_reason = reason
+        return TaskRunResult(
+            ran=True,
+            battles=stats.battles_completed,
+            losses=stats.battles_lost,
+            stop_reason=reason,
+        )
+
+
+class _WantedQuestsTaskAPI:
+    """Script-facing `wanted_quests` object with `.run()` and `.preset()`."""
+
+    def __init__(
+        self,
+        executor: Optional[Callable[[WantedQuestsConfig], WantedQuestsStats]],
+        state: ScriptState,
+        checkpoint: Callable[[], None],
+        defaults: Optional[dict[str, Any]] = None,
+    ) -> None:
+        self._executor = executor
+        self._state = state
+        self._checkpoint = checkpoint
+        self._defaults: dict[str, Any] = dict(defaults or {})
+
+    def preset(self, **overrides: Any) -> _WantedQuestsTaskAPI:
+        _validate_option_keys(overrides, _WANTED_QUESTS_OPTION_KEYS, "wanted_quests.preset()")
+        merged = {**self._defaults, **overrides}
+        return _WantedQuestsTaskAPI(self._executor, self._state, self._checkpoint, merged)
+
+    def run(self, **kwargs: Any) -> TaskRunResult:
+        _validate_option_keys(kwargs, _WANTED_QUESTS_OPTION_KEYS, "wanted_quests")
+        merged = {**self._defaults, **kwargs}
+        self._checkpoint()
+        if self._executor is None:
+            raise ScriptRuntimeError("wanted_quests is not configured in this runtime")
+        cfg = WantedQuestsConfig(
+            skip_demon_seal=bool(merged.get("skip_demon_seal", True)),
+            allow_challenge_ticket=bool(merged.get("allow_challenge_ticket", True)),
+            max_bounties=int(merged.get("max_bounties", 4)),
+            max_battles=int(merged.get("max_battles", 0)),
+            preset_team=str(merged.get("preset_team", "")),
+            action_retries=int(merged.get("retries", 3)),
+            scene_wait_timeout=float(merged.get("timeout", 12.0)),
+        )
+        stats = self._executor(cfg)
+        reason = stats.stop_reason.value if stats.stop_reason else "completed"
+        self._state.total_battles += stats.battles_completed
+        self._state.total_losses += stats.battles_lost
+        self._state.stamina_consumed += stats.stamina_consumed
+        self._state.last_stop_reason = reason
+        return TaskRunResult(
+            ran=True,
+            battles=stats.battles_completed,
+            losses=stats.battles_lost,
+            stamina=stats.stamina_consumed,
+            stop_reason=reason,
+        )
+
+
 class _EquipSoulsTaskAPI:
     """Script-facing `equip_souls` object with `.run()`, `.use()`, `.ensure()`, `.run_when()`, `.preset()`."""
 
@@ -1251,13 +1667,29 @@ def _check_task_method_call(
     callee = f"{display_obj}.{method}()"
     n_pos = len(call.args)
 
-    if task_type in ("explore", "realm_raid", "soul_zone"):
+    if task_type in (
+        "explore",
+        "realm_raid",
+        "soul_zone",
+        "awakening_zone",
+        "secret_zone",
+        "shikigami_challenge",
+        "wanted_quests",
+    ):
         if task_type == "explore":
             opt_keys = _EXPLORE_OPTION_KEYS
         elif task_type == "realm_raid":
             opt_keys = _REALM_OPTION_KEYS
-        else:
+        elif task_type == "soul_zone":
             opt_keys = _SOUL_ZONE_OPTION_KEYS
+        elif task_type == "awakening_zone":
+            opt_keys = _AWAKENING_ZONE_OPTION_KEYS
+        elif task_type == "secret_zone":
+            opt_keys = _SECRET_ZONE_OPTION_KEYS
+        elif task_type == "shikigami_challenge":
+            opt_keys = _SHIKIGAMI_CHALLENGE_OPTION_KEYS
+        else:
+            opt_keys = _WANTED_QUESTS_OPTION_KEYS
         if method in ("run", "preset"):
             if n_pos > 0:
                 raise ScriptSyntaxError(
@@ -1447,6 +1879,10 @@ def _validate_script_calls(tree: ast.Module) -> None:
             "explore": _StaticPresetBinding("explore"),
             "realm_raid": _StaticPresetBinding("realm_raid"),
             "soul_zone": _StaticPresetBinding("soul_zone"),
+            "awakening_zone": _StaticPresetBinding("awakening_zone"),
+            "secret_zone": _StaticPresetBinding("secret_zone"),
+            "shikigami_challenge": _StaticPresetBinding("shikigami_challenge"),
+            "wanted_quests": _StaticPresetBinding("wanted_quests"),
             "equip_souls": _StaticPresetBinding("equip_souls"),
         }
     ]
@@ -1617,6 +2053,12 @@ class ScriptInterpreter:
         run_exploration: Callable[[ExplorationConfig], ExplorationStats],
         run_realm_raid: Callable[[RealmRaidConfig], RealmRaidStats],
         run_soul_zone: Optional[Callable[[SoulZoneConfig], SoulZoneStats]] = None,
+        run_awakening_zone: Optional[Callable[[AwakeningZoneConfig], AwakeningZoneStats]] = None,
+        run_secret_zone: Optional[Callable[[SecretZoneConfig], SecretZoneStats]] = None,
+        run_shikigami_challenge: Optional[
+            Callable[[ShikigamiChallengeConfig], ShikigamiChallengeStats]
+        ] = None,
+        run_wanted_quests: Optional[Callable[[WantedQuestsConfig], WantedQuestsStats]] = None,
         run_equip_souls: Optional[Callable[[EquipSoulsConfig], EquipSoulsStats]] = None,
         return_courtyard: Optional[Callable[[], None]] = None,
         shutdown_emulator: Optional[Callable[[], Any]] = None,
@@ -1646,6 +2088,16 @@ class ScriptInterpreter:
         self._explore = _ExploreTaskAPI(run_exploration, self.state, checkpoint_fn)
         self._realm_raid = _RealmRaidTaskAPI(run_realm_raid, self.state, checkpoint_fn)
         self._soul_zone = _SoulZoneTaskAPI(run_soul_zone, self.state, checkpoint_fn)
+        self._awakening_zone = _AwakeningZoneTaskAPI(
+            run_awakening_zone, self.state, checkpoint_fn
+        )
+        self._secret_zone = _SecretZoneTaskAPI(run_secret_zone, self.state, checkpoint_fn)
+        self._shikigami_challenge = _ShikigamiChallengeTaskAPI(
+            run_shikigami_challenge, self.state, checkpoint_fn
+        )
+        self._wanted_quests = _WantedQuestsTaskAPI(
+            run_wanted_quests, self.state, checkpoint_fn
+        )
         self._equip_souls = _EquipSoulsTaskAPI(run_equip_souls, self.state, checkpoint_fn)
 
         def _log_msg(*args: Any) -> None:
@@ -1766,6 +2218,10 @@ class ScriptInterpreter:
             "explore": self._explore,
             "realm_raid": self._realm_raid,
             "soul_zone": self._soul_zone,
+            "awakening_zone": self._awakening_zone,
+            "secret_zone": self._secret_zone,
+            "shikigami_challenge": self._shikigami_challenge,
+            "wanted_quests": self._wanted_quests,
             "equip_souls": self._equip_souls,
             "state": self.state,
             # High-level workflow & helper actions
@@ -2297,7 +2753,10 @@ class ScriptInterpreter:
             "run_while",
         ):
             target_obj = self._eval_expr(call.func.value)
-            if isinstance(target_obj, (_ExploreTaskAPI, _RealmRaidTaskAPI, _SoulZoneTaskAPI)):
+            if isinstance(
+                target_obj,
+                (_ExploreTaskAPI, _RealmRaidTaskAPI, _SoulZoneTaskAPI, _AwakeningZoneTaskAPI),
+            ):
                 if len(call.args) > 1:
                     raise ScriptRuntimeError(
                         f"{call.func.attr}() accepts at most 1 positional condition expression"
@@ -2590,7 +3049,16 @@ def _default_script_resolver(name: str) -> Optional[str]:
 
 
 def config_to_dsl_call(
-    config: ExplorationConfig | RealmRaidConfig | SoulZoneConfig | EquipSoulsConfig,
+    config: (
+        ExplorationConfig
+        | RealmRaidConfig
+        | SoulZoneConfig
+        | AwakeningZoneConfig
+        | SecretZoneConfig
+        | ShikigamiChallengeConfig
+        | WantedQuestsConfig
+        | EquipSoulsConfig
+    ),
 ) -> tuple[str, dict[str, Any]]:
     """Convert any built-in task config dataclass into `(builtin_script_name, params)`."""
     if isinstance(config, ExplorationConfig):
@@ -2658,6 +3126,61 @@ def config_to_dsl_call(
                 "timeout": config.scene_wait_timeout,
                 "preset_team": config.preset_team,
                 "bonuses": [b.value for b in config.bonuses] or None,
+            },
+        )
+    if isinstance(config, AwakeningZoneConfig):
+        return (
+            "awakening_zone",
+            {
+                "dungeon": config.dungeon.value,
+                "stage": config.stage,
+                "max_battles": config.max_battles,
+                "max_stamina": config.max_stamina_consume,
+                "min_stamina": config.min_stamina,
+                "lock_team": config.ensure_team_locked,
+                "auto_battle": config.ensure_auto_battle,
+                "max_stage_scrolls": config.max_stage_scrolls,
+                "retries": config.action_retries,
+                "timeout": config.scene_wait_timeout,
+                "preset_team": config.preset_team,
+                "bonuses": [b.value for b in config.bonuses] or None,
+            },
+        )
+    if isinstance(config, SecretZoneConfig):
+        return (
+            "secret_zone",
+            {
+                "zone_name": config.zone_name,
+                "stage": config.stage,
+                "max_battles": config.max_battles,
+                "max_stamina": config.max_stamina_consume,
+                "min_stamina": config.min_stamina,
+                "stop_on_defeat": config.stop_on_defeat,
+                "preset_team": config.preset_team,
+            },
+        )
+    if isinstance(config, ShikigamiChallengeConfig):
+        return (
+            "shikigami_challenge",
+            {
+                "chapter_name": config.chapter_name,
+                "shikigami_name": config.shikigami_name,
+                "max_battles": config.max_battles,
+                "min_tickets": config.min_tickets,
+                "max_tickets": config.max_tickets_consume,
+                "stop_on_defeat": config.stop_on_defeat,
+                "preset_team": config.preset_team,
+            },
+        )
+    if isinstance(config, WantedQuestsConfig):
+        return (
+            "wanted_quests",
+            {
+                "skip_demon_seal": config.skip_demon_seal,
+                "allow_challenge_ticket": config.allow_challenge_ticket,
+                "max_bounties": config.max_bounties,
+                "max_battles": config.max_battles,
+                "preset_team": config.preset_team,
             },
         )
     return (
@@ -2872,6 +3395,19 @@ _SOUL_ZONE_PARAMS: tuple[CompletionItem, ...] = (
     CompletionItem("max_stage_scrolls=", "max_stage_scrolls=", "param", "5", "Max stage list swipes"),
 )
 
+_AWAKENING_ZONE_PARAMS: tuple[CompletionItem, ...] = (
+    CompletionItem("dungeon=", "dungeon=", "param", "'fire'", "Kirin: 'fire'/火麒麟, 'wind'/风麒麟, 'water'/水麒麟, 'thunder'/雷麒麟"),
+    CompletionItem("stage=", "stage=", "param", "'拾层'", "Target stage ('壹层'~'拾层')"),
+    CompletionItem("max_battles=", "max_battles=", "param", "1", "Max battles per call (0 = unlimited)"),
+    CompletionItem("max_stamina=", "max_stamina=", "param", "None", "Max stamina to spend (None = unlimited)"),
+    CompletionItem("min_stamina=", "min_stamina=", "param", "6", "Minimum stamina threshold to stop"),
+    CompletionItem("preset_team=", "preset_team=", "param", "''", "Optional in-battle preset team: 'group/team' or 'team'"),
+    CompletionItem("bonuses=", "bonuses=", "param", "None", "Smart auto-managed bonuses: ['awakening', 'coin_100', 'exp_100', 'exp_50']"),
+    CompletionItem("lock_team=", "lock_team=", "param", "True", "Ensure team lock icon is locked before challenge"),
+    CompletionItem("auto_battle=", "auto_battle=", "param", "True", "Switch manual battle to auto"),
+    CompletionItem("max_stage_scrolls=", "max_stage_scrolls=", "param", "4", "Max stage list swipes"),
+)
+
 _EQUIP_SOULS_PARAMS: tuple[CompletionItem, ...] = (
     CompletionItem("team=", "team=", "param", "str", "Preset team name to equip"),
     CompletionItem("group=", "group=", "param", "''", "Optional preset group name"),
@@ -2927,6 +3463,13 @@ _MEMBER_COMPLETIONS: dict[str, tuple[CompletionItem, ...]] = {
         CompletionItem("run_until", "run_until(", "method", "(cond=not has_stamina, dungeon='orochi', ...)", "Loop soul zone until condition is True"),
         CompletionItem("run_while", "run_while(", "method", "(cond=has_stamina, dungeon='orochi', ...)", "Loop soul zone while condition is True"),
         CompletionItem("preset", "preset(", "method", "(dungeon='orochi', stage='悲鸣', ...)", "Create reusable configured soul_zone preset"),
+    ),
+    "awakening_zone": (
+        CompletionItem("run", "run(", "method", "(dungeon='fire', stage='拾层', max_battles=1, ...)", "Run awakening zone battles"),
+        CompletionItem("run_when", "run_when(", "method", "(cond=has_stamina, dungeon='fire', ...)", "Run awakening zone if condition is True"),
+        CompletionItem("run_until", "run_until(", "method", "(cond=not has_stamina, dungeon='fire', ...)", "Loop awakening zone until condition is True"),
+        CompletionItem("run_while", "run_while(", "method", "(cond=has_stamina, dungeon='fire', ...)", "Loop awakening zone while condition is True"),
+        CompletionItem("preset", "preset(", "method", "(dungeon='fire', stage='拾层', ...)", "Create reusable configured awakening_zone preset"),
     ),
     "equip_souls": (
         CompletionItem("run", "run(", "method", "(team, group='', return_after=True)", "Equip preset soul team"),
@@ -3019,6 +3562,7 @@ _TOP_LEVEL_COMPLETIONS: tuple[CompletionItem, ...] = (
     CompletionItem("stamina_low", "stamina_low", "state", "bool", "体力触及 keep 保底线或不足"),
     CompletionItem("realm_raid", "realm_raid", "task", "task", "底层结界突破对象"),
     CompletionItem("soul_zone", "soul_zone", "task", "task", "底层御魂副本对象"),
+    CompletionItem("awakening_zone", "awakening_zone", "task", "task", "底层觉醒材料副本对象"),
     CompletionItem("equip_souls", "equip_souls", "task", "task", "底层御魂切换对象"),
     CompletionItem("farm_cycle", "farm_cycle(", "func", "(until, ...)", "底层探索↔突破循环函数"),
     CompletionItem("param", "param(", "func", "(name, default=None)", "读取输入参数"),
@@ -3167,6 +3711,11 @@ _CALL_SIGNATURES: dict[str, str] = {
     "soul_zone.run_until": "soul_zone.run_until(cond, dungeon='orochi', stage='悲鸣', ...)  # default: not has_stamina",
     "soul_zone.run_while": "soul_zone.run_while(cond, dungeon='orochi', stage='悲鸣', ...)  # default: has_stamina",
     "soul_zone.preset": "soul_zone.preset(dungeon='orochi', stage='悲鸣', ...) -> reusable soul_zone preset",
+    "awakening_zone.run": "awakening_zone.run(dungeon='fire', stage='拾层', max_battles=1, max_stamina=None, preset_team='', bonuses=None, lock_team=True)",
+    "awakening_zone.run_when": "awakening_zone.run_when(cond, dungeon='fire', stage='拾层', ...)  # default: has_stamina",
+    "awakening_zone.run_until": "awakening_zone.run_until(cond, dungeon='fire', stage='拾层', ...)  # default: not has_stamina",
+    "awakening_zone.run_while": "awakening_zone.run_while(cond, dungeon='fire', stage='拾层', ...)  # default: has_stamina",
+    "awakening_zone.preset": "awakening_zone.preset(dungeon='fire', stage='拾层', ...) -> reusable awakening_zone preset",
     "equip_souls.run": "equip_souls.run(team, group='', return_after=True, skip_if_same=False)",
     "equip_souls.use": "equip_souls.use(team, group='', return_after=True) — Equip preset soul team",
     "equip_souls.ensure": "equip_souls.ensure(team, group='', return_after=True) — Equip only if not already active",
@@ -3189,6 +3738,7 @@ _PARAM_HINTS: dict[str, str] = {
         *_EXPLORE_PARAMS,
         *_REALM_PARAMS,
         *_SOUL_ZONE_PARAMS,
+        *_AWAKENING_ZONE_PARAMS,
         *_EQUIP_SOULS_PARAMS,
         *_FARM_CYCLE_PARAMS,
         _CONDITION_PARAM,
@@ -3281,7 +3831,7 @@ _ASSIGN_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=", re.MULTILINE)
 _DEF_RE = re.compile(r"^\s*def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", re.MULTILINE)
 _TASK_DEF_RE = re.compile(r"^\s*task\s+([A-Za-z_][A-Za-z0-9_]*)\s*:", re.MULTILINE)
 _PRESET_RE = re.compile(
-    r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(explore|realm_raid|soul_zone|equip_souls)\.preset\s*\(",
+    r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(explore|realm_raid|soul_zone|awakening_zone|equip_souls)\.preset\s*\(",
     re.MULTILINE,
 )
 
@@ -3348,6 +3898,12 @@ def _params_for_callee(callee: str) -> tuple[CompletionItem, ...]:
         return (_CONDITION_PARAM, *_SOUL_ZONE_PARAMS)
     if callee in ("soul_zone.run_until", "soul_zone.run_while"):
         return (_CONDITION_PARAM, *_SOUL_ZONE_PARAMS, _MAX_ITER_PARAM)
+    if callee in ("awakening_zone.run", "awakening_zone.preset"):
+        return _AWAKENING_ZONE_PARAMS
+    if callee == "awakening_zone.run_when":
+        return (_CONDITION_PARAM, *_AWAKENING_ZONE_PARAMS)
+    if callee in ("awakening_zone.run_until", "awakening_zone.run_while"):
+        return (_CONDITION_PARAM, *_AWAKENING_ZONE_PARAMS, _MAX_ITER_PARAM)
     if callee in ("equip_souls.run", "equip_souls.use", "equip_souls.ensure", "equip_souls.preset"):
         return _EQUIP_SOULS_PARAMS
     if callee == "equip_souls.run_when":

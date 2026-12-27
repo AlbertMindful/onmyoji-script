@@ -49,7 +49,7 @@ from textual.widgets.text_area import Selection
 
 from onmyoji.bot import Bot
 from onmyoji.capturer import ADBCapturer
-from onmyoji.controller import ADBController
+from onmyoji.controller import create_controller
 from onmyoji.debug_recorder import DebugFlightRecorder
 from onmyoji.dsl import (
     CompletionItem,
@@ -64,7 +64,15 @@ from onmyoji.dsl import (
 )
 from onmyoji.dsl_frontend import is_high_level_dsl
 from onmyoji.logger import DEFAULT_LOG_FILE, ROOT_LOGGER_NAME, get_logger, setup_logging
-from onmyoji.tasks import BonusType, MonsterBuff, SoulDungeon, stamina_cost_for_stage
+from onmyoji.tasks import (
+    AWAKENING_STAGE_OPTIONS,
+    AwakeningDungeon,
+    BonusType,
+    MonsterBuff,
+    SoulDungeon,
+    stamina_cost_for_awakening_stage,
+    stamina_cost_for_stage,
+)
 from onmyoji.tui.queue_store import DEFAULT_QUEUE_FILE, QueueStore
 from onmyoji.tui.runner import (
     ConfigMode,
@@ -77,10 +85,14 @@ from onmyoji.tui.runner import (
     TUILogHandler,
     TaskStatus,
     TaskType,
+    build_default_awakening_zone_config,
     build_default_equip_souls_config,
     build_default_exploration_config,
     build_default_realm_config,
+    build_default_secret_zone_config,
+    build_default_shikigami_challenge_config,
     build_default_soul_zone_config,
+    build_default_wanted_quests_config,
     format_stamina_display,
     format_stamina_eta,
 )
@@ -151,7 +163,7 @@ def _default_bot_factory() -> Bot:
     from onmyoji.device import connect_adb_device
 
     device = connect_adb_device()
-    return Bot(ADBCapturer(device), ADBController(device))
+    return Bot(ADBCapturer(device), create_controller(device))
 
 
 def _parse_int(raw: str, default: int, *, minimum: int = 0) -> int:
@@ -234,7 +246,17 @@ class TaskQueueItem(ListItem):
         yield Static(line)
 
 
-_DSL_TASK_NAMES = frozenset({"explore", "realm_raid", "soul_zone", "equip_souls", "state"})
+_DSL_TASK_NAMES = frozenset({
+    "explore",
+    "realm_raid",
+    "soul_zone",
+    "awakening_zone",
+    "secret_zone",
+    "shikigami_challenge",
+    "wanted_quests",
+    "equip_souls",
+    "state",
+})
 _DSL_STATE_NAMES = frozenset(
     {
         "tickets",
@@ -2625,6 +2647,10 @@ class OnmyojiTUI(App[None]):
         explore_runner_factory=None,
         realm_runner_factory=None,
         soul_zone_runner_factory=None,
+        awakening_zone_runner_factory=None,
+        secret_zone_runner_factory=None,
+        shikigami_challenge_runner_factory=None,
+        wanted_quests_runner_factory=None,
         equip_souls_runner_factory=None,
         log_file: Optional[Path] = DEFAULT_LOG_FILE,
         scripts_file: Optional[Path] = DEFAULT_SCRIPTS_FILE,
@@ -2635,6 +2661,10 @@ class OnmyojiTUI(App[None]):
         self._explore_factory = explore_runner_factory
         self._realm_factory = realm_runner_factory
         self._soul_zone_factory = soul_zone_runner_factory
+        self._awakening_zone_factory = awakening_zone_runner_factory
+        self._secret_zone_factory = secret_zone_runner_factory
+        self._shikigami_challenge_factory = shikigami_challenge_runner_factory
+        self._wanted_quests_factory = wanted_quests_runner_factory
         self._equip_souls_factory = equip_souls_runner_factory
         self._log_file = log_file
         self._script_store = ScriptStore(scripts_file)
@@ -2658,6 +2688,10 @@ class OnmyojiTUI(App[None]):
             ("探索副本", TaskType.EXPLORATION.value),
             ("结界突破", TaskType.REALM_RAID.value),
             ("御魂副本", TaskType.SOUL_ZONE.value),
+            ("觉醒材料", TaskType.AWAKENING_ZONE.value),
+            ("悬赏封印", TaskType.WANTED_QUESTS.value),
+            ("秘闻副本", TaskType.SECRET_ZONE.value),
+            ("式神挑战", TaskType.SHIKIGAMI_CHALLENGE.value),
             ("装备御魂", TaskType.EQUIP_SOULS.value),
         ]
         for script in self._script_store.list_all():
@@ -2896,7 +2930,181 @@ class OnmyojiTUI(App[None]):
                                         id="soul-stop-storage-full",
                                     )
 
+                            # --- 觉醒材料配置表单 ---
+                            with Vertical(id="form-awakening-zone", classes="hidden"):
+                                with Horizontal(classes="form-row"):
+                                    yield Label("目标麒麟", classes="field-label")
+                                    yield Select(
+                                        [
+                                            ("火麒麟", AwakeningDungeon.FIRE.value),
+                                            ("风麒麟", AwakeningDungeon.WIND.value),
+                                            ("水麒麟", AwakeningDungeon.WATER.value),
+                                            ("雷麒麟", AwakeningDungeon.THUNDER.value),
+                                        ],
+                                        value=AwakeningDungeon.FIRE.value,
+                                        allow_blank=False,
+                                        compact=True,
+                                        id="awakening-dungeon",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="form-row"):
+                                    yield Label("目标层数", classes="field-label")
+                                    yield Select(
+                                        list(AWAKENING_STAGE_OPTIONS),
+                                        value="拾层",
+                                        allow_blank=False,
+                                        compact=True,
+                                        id="awakening-stage",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="form-row"):
+                                    yield Label("刷取场数", classes="field-label")
+                                    yield Input(
+                                        value="20",
+                                        placeholder="0=不限",
+                                        compact=True,
+                                        id="awakening-max-battles",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="form-row"):
+                                    yield Label("体力上限", classes="field-label")
+                                    yield Input(
+                                        value="",
+                                        placeholder="留空不限",
+                                        compact=True,
+                                        id="awakening-max-stamina",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="form-row"):
+                                    yield Label("使用阵容", classes="field-label")
+                                    yield Input(
+                                        value="",
+                                        placeholder="留空不切，如:分组/阵容或阵容名",
+                                        compact=True,
+                                        id="awakening-preset-team",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="buff-row"):
+                                    yield Label("自动加成", classes="field-label")
+                                    yield Checkbox("觉醒", value=False, compact=True, id="awakening-bonus-awakening")
+                                    yield Checkbox("金币100%", value=False, compact=True, id="awakening-bonus-coin100")
+                                    yield Checkbox("经验100%", value=False, compact=True, id="awakening-bonus-exp100")
+                                    yield Checkbox("经验50%", value=False, compact=True, id="awakening-bonus-exp50")
 
+                            # --- 悬赏封印配置表单 ---
+                            with Vertical(id="form-wanted-quests", classes="hidden"):
+                                with Horizontal(classes="form-row"):
+                                    yield Label("最多悬赏", classes="field-label")
+                                    yield Input(
+                                        value="4",
+                                        placeholder="1~4",
+                                        compact=True,
+                                        id="wanted-max-bounties",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="form-row"):
+                                    yield Label("总战斗上限", classes="field-label")
+                                    yield Input(
+                                        value="0",
+                                        placeholder="0=不限",
+                                        compact=True,
+                                        id="wanted-max-battles",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="form-row"):
+                                    yield Label("使用阵容", classes="field-label")
+                                    yield Input(
+                                        value="",
+                                        placeholder="留空沿用各副本当前阵容",
+                                        compact=True,
+                                        id="wanted-preset-team",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="buff-row"):
+                                    yield Label("出处策略", classes="field-label")
+                                    yield Checkbox("跳过妖气封印", value=True, compact=True, id="wanted-skip-demon-seal")
+                                    yield Checkbox("允许式神挑战券", value=True, compact=True, id="wanted-allow-ticket")
+
+                            # --- 秘闻副本配置表单 ---
+                            with Vertical(id="form-secret-zone", classes="hidden"):
+                                with Horizontal(classes="form-row"):
+                                    yield Label("秘闻名称", classes="field-label")
+                                    yield Input(
+                                        value="",
+                                        placeholder="留空=左上每周百战/竞速",
+                                        compact=True,
+                                        id="secret-zone-name",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="form-row"):
+                                    yield Label("目标层数", classes="field-label")
+                                    yield Input(
+                                        value="",
+                                        placeholder="留空=当前高亮层(如:壹~拾)",
+                                        compact=True,
+                                        id="secret-zone-stage",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="form-row"):
+                                    yield Label("战斗次数", classes="field-label")
+                                    yield Input(
+                                        value="10",
+                                        placeholder="0=不限",
+                                        compact=True,
+                                        id="secret-zone-max-battles",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="form-row"):
+                                    yield Label("使用阵容", classes="field-label")
+                                    yield Input(
+                                        value="",
+                                        placeholder="留空不切，如:分组/阵容",
+                                        compact=True,
+                                        id="secret-zone-preset-team",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="buff-row"):
+                                    yield Label("战败策略", classes="field-label")
+                                    yield Checkbox("战败即停止", value=True, compact=True, id="secret-zone-stop-defeat")
+
+                            # --- 式神挑战配置表单 ---
+                            with Vertical(id="form-shikigami-challenge", classes="hidden"):
+                                with Horizontal(classes="form-row"):
+                                    yield Label("章节名称", classes="field-label")
+                                    yield Input(
+                                        value="",
+                                        placeholder="留空=当前章节(如:第五章)",
+                                        compact=True,
+                                        id="shikigami-chapter-name",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="form-row"):
+                                    yield Label("式神名称", classes="field-label")
+                                    yield Input(
+                                        value="",
+                                        placeholder="留空=当前选中式神",
+                                        compact=True,
+                                        id="shikigami-target-name",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="form-row"):
+                                    yield Label("挑战次数", classes="field-label")
+                                    yield Input(
+                                        value="1",
+                                        placeholder="消耗挑战券次数",
+                                        compact=True,
+                                        id="shikigami-max-battles",
+                                        classes="field-input",
+                                    )
+                                with Horizontal(classes="form-row"):
+                                    yield Label("使用阵容", classes="field-label")
+                                    yield Input(
+                                        value="",
+                                        placeholder="留空不切，如:分组/阵容",
+                                        compact=True,
+                                        id="shikigami-preset-team",
+                                        classes="field-input",
+                                    )
 
                             # --- 装备御魂配置表单 ---
                             with Vertical(id="form-equip-souls", classes="hidden"):
@@ -3269,12 +3477,20 @@ class OnmyojiTUI(App[None]):
         is_explore = value == TaskType.EXPLORATION.value
         is_realm = value == TaskType.REALM_RAID.value
         is_soul_zone = value == TaskType.SOUL_ZONE.value
+        is_awakening_zone = value == TaskType.AWAKENING_ZONE.value
+        is_wanted = value == TaskType.WANTED_QUESTS.value
+        is_secret = value == TaskType.SECRET_ZONE.value
+        is_shikigami = value == TaskType.SHIKIGAMI_CHALLENGE.value
         is_equip = value == TaskType.EQUIP_SOULS.value
         is_script = value.startswith(_SCRIPT_SELECT_PREFIX)
 
         self.query_one("#form-explore", Vertical).set_class(not is_explore, "hidden")
         self.query_one("#form-realm", Vertical).set_class(not is_realm, "hidden")
         self.query_one("#form-soul-zone", Vertical).set_class(not is_soul_zone, "hidden")
+        self.query_one("#form-awakening-zone", Vertical).set_class(not is_awakening_zone, "hidden")
+        self.query_one("#form-wanted-quests", Vertical).set_class(not is_wanted, "hidden")
+        self.query_one("#form-secret-zone", Vertical).set_class(not is_secret, "hidden")
+        self.query_one("#form-shikigami-challenge", Vertical).set_class(not is_shikigami, "hidden")
         self.query_one("#form-equip-souls", Vertical).set_class(not is_equip, "hidden")
         self.query_one("#form-script", Vertical).set_class(not is_script, "hidden")
 
@@ -3454,6 +3670,116 @@ class OnmyojiTUI(App[None]):
                 config_mode=ConfigMode.SIMPLE,
             )
 
+        if task_type is TaskType.AWAKENING_ZONE:
+            dungeon_raw = str(self.query_one("#awakening-dungeon", Select).value)
+            dungeon = AwakeningDungeon(dungeon_raw)
+            stage_raw = self.query_one("#awakening-stage", Select).value
+            stage = (
+                str(stage_raw).strip()
+                if stage_raw is not Select.BLANK and str(stage_raw).strip()
+                else "拾层"
+            )
+            max_battles = _parse_int(
+                self.query_one("#awakening-max-battles", Input).value, 20, minimum=0
+            )
+            max_stamina = _parse_optional_int(
+                self.query_one("#awakening-max-stamina", Input).value, minimum=1
+            )
+            preset_team = self.query_one("#awakening-preset-team", Input).value.strip()
+            awk_bonuses: list[BonusType] = []
+            if self.query_one("#awakening-bonus-awakening", Checkbox).value:
+                awk_bonuses.append(BonusType.AWAKENING)
+            if self.query_one("#awakening-bonus-coin100", Checkbox).value:
+                awk_bonuses.append(BonusType.COIN_100)
+            if self.query_one("#awakening-bonus-exp100", Checkbox).value:
+                awk_bonuses.append(BonusType.EXP_100)
+            if self.query_one("#awakening-bonus-exp50", Checkbox).value:
+                awk_bonuses.append(BonusType.EXP_50)
+
+            acfg = build_default_awakening_zone_config(
+                dungeon=dungeon,
+                stage=stage,
+                max_battles=max_battles,
+                max_stamina_consume=max_stamina,
+                min_stamina=stamina_cost_for_awakening_stage(stage),
+                preset_team=preset_team,
+                bonuses=tuple(awk_bonuses),
+            )
+            return QueuedTask(
+                task_type=TaskType.AWAKENING_ZONE,
+                config=acfg,
+                config_mode=ConfigMode.SIMPLE,
+            )
+
+        if task_type is TaskType.WANTED_QUESTS:
+            max_bounties = _parse_int(
+                self.query_one("#wanted-max-bounties", Input).value, 4, minimum=1
+            )
+            max_battles = _parse_int(
+                self.query_one("#wanted-max-battles", Input).value, 0, minimum=0
+            )
+            preset_team = self.query_one("#wanted-preset-team", Input).value.strip()
+            skip_demon_seal = bool(
+                self.query_one("#wanted-skip-demon-seal", Checkbox).value
+            )
+            allow_ticket = bool(
+                self.query_one("#wanted-allow-ticket", Checkbox).value
+            )
+            wq_cfg = build_default_wanted_quests_config(
+                skip_demon_seal=skip_demon_seal,
+                allow_challenge_ticket=allow_ticket,
+                max_bounties=max_bounties,
+                max_battles=max_battles,
+                preset_team=preset_team,
+            )
+            return QueuedTask(
+                task_type=TaskType.WANTED_QUESTS,
+                config=wq_cfg,
+                config_mode=ConfigMode.SIMPLE,
+            )
+
+        if task_type is TaskType.SECRET_ZONE:
+            zone_name = self.query_one("#secret-zone-name", Input).value.strip()
+            stage = self.query_one("#secret-zone-stage", Input).value.strip()
+            max_battles = _parse_int(
+                self.query_one("#secret-zone-max-battles", Input).value, 10, minimum=0
+            )
+            preset_team = self.query_one("#secret-zone-preset-team", Input).value.strip()
+            stop_defeat = bool(
+                self.query_one("#secret-zone-stop-defeat", Checkbox).value
+            )
+            sz_cfg = build_default_secret_zone_config(
+                zone_name=zone_name,
+                stage=stage,
+                max_battles=max_battles,
+                stop_on_defeat=stop_defeat,
+                preset_team=preset_team,
+            )
+            return QueuedTask(
+                task_type=TaskType.SECRET_ZONE,
+                config=sz_cfg,
+                config_mode=ConfigMode.SIMPLE,
+            )
+
+        if task_type is TaskType.SHIKIGAMI_CHALLENGE:
+            chapter_name = self.query_one("#shikigami-chapter-name", Input).value.strip()
+            target_name = self.query_one("#shikigami-target-name", Input).value.strip()
+            max_battles = _parse_int(
+                self.query_one("#shikigami-max-battles", Input).value, 1, minimum=0
+            )
+            preset_team = self.query_one("#shikigami-preset-team", Input).value.strip()
+            sc_cfg = build_default_shikigami_challenge_config(
+                chapter_name=chapter_name,
+                shikigami_name=target_name,
+                max_battles=max_battles,
+                preset_team=preset_team,
+            )
+            return QueuedTask(
+                task_type=TaskType.SHIKIGAMI_CHALLENGE,
+                config=sc_cfg,
+                config_mode=ConfigMode.SIMPLE,
+            )
+
         group_name = self.query_one("#equip-group-name", Input).value.strip()
         team_name = self.query_one("#equip-team-name", Input).value.strip()
         if not team_name:
@@ -3625,6 +3951,14 @@ class OnmyojiTUI(App[None]):
             kwargs["realm_runner_factory"] = self._realm_factory
         if self._soul_zone_factory is not None:
             kwargs["soul_zone_runner_factory"] = self._soul_zone_factory
+        if self._awakening_zone_factory is not None:
+            kwargs["awakening_zone_runner_factory"] = self._awakening_zone_factory
+        if self._secret_zone_factory is not None:
+            kwargs["secret_zone_runner_factory"] = self._secret_zone_factory
+        if self._shikigami_challenge_factory is not None:
+            kwargs["shikigami_challenge_runner_factory"] = self._shikigami_challenge_factory
+        if self._wanted_quests_factory is not None:
+            kwargs["wanted_quests_runner_factory"] = self._wanted_quests_factory
         if self._equip_souls_factory is not None:
             kwargs["equip_souls_runner_factory"] = self._equip_souls_factory
         if self._log_file is not None:

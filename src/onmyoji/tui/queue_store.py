@@ -8,12 +8,18 @@ from typing import Any, Literal, Optional, Sequence
 
 from onmyoji.logger import get_logger
 from onmyoji.tasks import (
+    AwakeningDungeon,
+    AwakeningZoneConfig,
     EquipSoulsConfig,
     ExplorationConfig,
     MonsterBuff,
     RealmRaidConfig,
+    SecretZoneConfig,
+    ShikigamiChallengeConfig,
     SoulDungeon,
     SoulZoneConfig,
+    WantedQuestsConfig,
+    normalize_awakening_dungeon,
     normalize_bonuses,
 )
 from onmyoji.tui.runner import ConfigMode, CustomScriptConfig, QueuedTask, TaskType
@@ -56,6 +62,53 @@ def _serialize_queued_task(task: QueuedTask) -> dict[str, Any]:
             "scene_wait_timeout": cfg.scene_wait_timeout,
             "preset_team": cfg.preset_team,
             "bonuses": [b.value for b in cfg.bonuses],
+        }
+    elif isinstance(task.config, AwakeningZoneConfig):
+        cfg = task.config
+        cfg_data = {
+            "dungeon": cfg.dungeon.value,
+            "stage": cfg.stage,
+            "max_battles": cfg.max_battles,
+            "max_stamina_consume": cfg.max_stamina_consume,
+            "min_stamina": cfg.min_stamina,
+            "ensure_team_locked": cfg.ensure_team_locked,
+            "ensure_auto_battle": cfg.ensure_auto_battle,
+            "max_stage_scrolls": cfg.max_stage_scrolls,
+            "action_retries": cfg.action_retries,
+            "scene_wait_timeout": cfg.scene_wait_timeout,
+            "preset_team": cfg.preset_team,
+            "bonuses": [b.value for b in cfg.bonuses],
+        }
+    elif isinstance(task.config, SecretZoneConfig):
+        cfg = task.config
+        cfg_data = {
+            "zone_name": cfg.zone_name,
+            "stage": cfg.stage,
+            "max_battles": cfg.max_battles,
+            "max_stamina_consume": cfg.max_stamina_consume,
+            "min_stamina": cfg.min_stamina,
+            "stop_on_defeat": cfg.stop_on_defeat,
+            "preset_team": cfg.preset_team,
+        }
+    elif isinstance(task.config, ShikigamiChallengeConfig):
+        cfg = task.config
+        cfg_data = {
+            "chapter_name": cfg.chapter_name,
+            "shikigami_name": cfg.shikigami_name,
+            "max_battles": cfg.max_battles,
+            "min_tickets": cfg.min_tickets,
+            "max_tickets_consume": cfg.max_tickets_consume,
+            "stop_on_defeat": cfg.stop_on_defeat,
+            "preset_team": cfg.preset_team,
+        }
+    elif isinstance(task.config, WantedQuestsConfig):
+        cfg = task.config
+        cfg_data = {
+            "skip_demon_seal": cfg.skip_demon_seal,
+            "allow_challenge_ticket": cfg.allow_challenge_ticket,
+            "max_bounties": cfg.max_bounties,
+            "max_battles": cfg.max_battles,
+            "preset_team": cfg.preset_team,
         }
     elif isinstance(task.config, ExplorationConfig):
         cfg = task.config
@@ -177,6 +230,85 @@ def _deserialize_queued_task(
             return QueuedTask(
                 task_type=TaskType.SOUL_ZONE,
                 config=scfg,
+                config_mode=mode,
+            )
+
+        if task_type is TaskType.AWAKENING_ZONE:
+            dungeon = normalize_awakening_dungeon(
+                str(cfg_data.get("dungeon", AwakeningDungeon.FIRE.value))
+            )
+            max_stamina_raw = cfg_data.get("max_stamina_consume")
+            acfg = AwakeningZoneConfig(
+                dungeon=dungeon,
+                stage=str(cfg_data.get("stage", "拾层")).strip() or "拾层",
+                max_battles=max(0, int(cfg_data.get("max_battles", 20))),
+                max_stamina_consume=(
+                    int(max_stamina_raw) if max_stamina_raw is not None else None
+                ),
+                min_stamina=max(0, int(cfg_data.get("min_stamina", 6))),
+                ensure_team_locked=bool(cfg_data.get("ensure_team_locked", True)),
+                ensure_auto_battle=bool(cfg_data.get("ensure_auto_battle", True)),
+                max_stage_scrolls=max(0, int(cfg_data.get("max_stage_scrolls", 4))),
+                action_retries=max(1, int(cfg_data.get("action_retries", 4))),
+                scene_wait_timeout=float(cfg_data.get("scene_wait_timeout", 25.0)),
+                preset_team=str(cfg_data.get("preset_team", "") or "").strip(),
+                bonuses=normalize_bonuses(cfg_data.get("bonuses")),
+            )
+            return QueuedTask(
+                task_type=TaskType.AWAKENING_ZONE,
+                config=acfg,
+                config_mode=mode,
+            )
+
+        if task_type is TaskType.SECRET_ZONE:
+            max_stamina_raw = cfg_data.get("max_stamina_consume")
+            sz_cfg = SecretZoneConfig(
+                zone_name=str(cfg_data.get("zone_name", "") or "").strip(),
+                stage=str(cfg_data.get("stage", "") or "").strip(),
+                max_battles=max(0, int(cfg_data.get("max_battles", 10))),
+                max_stamina_consume=(
+                    int(max_stamina_raw) if max_stamina_raw is not None else None
+                ),
+                min_stamina=max(0, int(cfg_data.get("min_stamina", 3))),
+                stop_on_defeat=bool(cfg_data.get("stop_on_defeat", True)),
+                preset_team=str(cfg_data.get("preset_team", "") or "").strip(),
+            )
+            return QueuedTask(
+                task_type=TaskType.SECRET_ZONE,
+                config=sz_cfg,
+                config_mode=mode,
+            )
+
+        if task_type is TaskType.SHIKIGAMI_CHALLENGE:
+            max_tickets_raw = cfg_data.get("max_tickets_consume")
+            sc_cfg = ShikigamiChallengeConfig(
+                chapter_name=str(cfg_data.get("chapter_name", "") or "").strip(),
+                shikigami_name=str(cfg_data.get("shikigami_name", "") or "").strip(),
+                max_battles=max(0, int(cfg_data.get("max_battles", 1))),
+                min_tickets=max(0, int(cfg_data.get("min_tickets", 1))),
+                max_tickets_consume=(
+                    int(max_tickets_raw) if max_tickets_raw is not None else None
+                ),
+                stop_on_defeat=bool(cfg_data.get("stop_on_defeat", True)),
+                preset_team=str(cfg_data.get("preset_team", "") or "").strip(),
+            )
+            return QueuedTask(
+                task_type=TaskType.SHIKIGAMI_CHALLENGE,
+                config=sc_cfg,
+                config_mode=mode,
+            )
+
+        if task_type is TaskType.WANTED_QUESTS:
+            wq_cfg = WantedQuestsConfig(
+                skip_demon_seal=bool(cfg_data.get("skip_demon_seal", True)),
+                allow_challenge_ticket=bool(cfg_data.get("allow_challenge_ticket", True)),
+                max_bounties=max(1, int(cfg_data.get("max_bounties", 4))),
+                max_battles=max(0, int(cfg_data.get("max_battles", 0))),
+                preset_team=str(cfg_data.get("preset_team", "") or "").strip(),
+            )
+            return QueuedTask(
+                task_type=TaskType.WANTED_QUESTS,
+                config=wq_cfg,
                 config_mode=mode,
             )
 

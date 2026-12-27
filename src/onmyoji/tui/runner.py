@@ -28,6 +28,10 @@ import numpy as np
 
 from onmyoji.tasks.exploration import DEFAULT_BATTLE_TIMING_CACHE
 from onmyoji.tasks import (
+    AwakeningDungeon,
+    AwakeningZoneConfig,
+    AwakeningZoneRunner,
+    AwakeningZoneStats,
     BonusInput,
     BonusManager,
     EquipSoulsConfig,
@@ -42,11 +46,21 @@ from onmyoji.tasks import (
     RealmRaidConfig,
     RealmRaidRunner,
     RealmRaidStats,
+    SecretZoneConfig,
+    SecretZoneRunner,
+    SecretZoneStats,
+    ShikigamiChallengeConfig,
+    ShikigamiChallengeRunner,
+    ShikigamiChallengeStats,
     SoulDungeon,
     SoulZoneConfig,
     SoulZoneRunner,
     SoulZoneStats,
+    WantedQuestsConfig,
+    WantedQuestsRunner,
+    WantedQuestsStats,
     format_bonuses,
+    normalize_awakening_dungeon,
     normalize_bonuses,
     normalize_soul_dungeon,
 )
@@ -73,6 +87,12 @@ _SCENE_LABELS: dict[Scene, str] = {
     Scene.SOUL_ZONE: "御魂",
     Scene.SOUL_ZONE_DETAIL: "御魂详情",
     Scene.AWAKENING_ZONE: "觉醒",
+    Scene.AWAKENING_ZONE_DETAIL: "觉醒详情",
+    Scene.SECRET_ZONE: "秘闻",
+    Scene.SECRET_ZONE_DETAIL: "秘闻详情",
+    Scene.SHIKIGAMI_CHALLENGE: "式神挑战",
+    Scene.WANTED_QUESTS: "悬赏封印",
+    Scene.WANTED_QUESTS_DETAIL: "悬赏详情",
     Scene.UNKNOWN: "加载中",
 }
 
@@ -96,7 +116,14 @@ _STOP_REASON_LABELS: dict[str, str] = {
     "team_not_found": "未找到阵容",
     "invalid_config": "未填阵容名",
     "failed_to_open_preset": "未打开预设",
-    "insufficient_tickets": "卷轴不足",
+    "insufficient_tickets": "券数不足",
+    "tickets_consumed_limit": "达券耗上限",
+    "battle_defeat": "战败停止",
+    "zone_not_found": "未找到秘闻",
+    "shikigami_not_found": "未找到式神",
+    "all_completed": "全部完成",
+    "no_supported_source": "无可用单人出处",
+    "max_bounties_reached": "达悬赏上限",
     "storage_full": "御魂满仓",
     "stage_not_found": "未找到层数",
     "failed_to_enter_detail": "进详情失败",
@@ -337,6 +364,10 @@ class TaskType(enum.Enum):
     EXPLORATION = "exploration"
     REALM_RAID = "realm_raid"
     SOUL_ZONE = "soul_zone"
+    AWAKENING_ZONE = "awakening_zone"
+    SECRET_ZONE = "secret_zone"
+    SHIKIGAMI_CHALLENGE = "shikigami_challenge"
+    WANTED_QUESTS = "wanted_quests"
     EQUIP_SOULS = "equip_souls"
     CUSTOM_SCRIPT = "custom_script"
 
@@ -348,6 +379,14 @@ class TaskType(enum.Enum):
             return "结界突破"
         if self is TaskType.SOUL_ZONE:
             return "御魂副本"
+        if self is TaskType.AWAKENING_ZONE:
+            return "觉醒材料"
+        if self is TaskType.SECRET_ZONE:
+            return "秘闻副本"
+        if self is TaskType.SHIKIGAMI_CHALLENGE:
+            return "式神挑战"
+        if self is TaskType.WANTED_QUESTS:
+            return "悬赏封印"
         if self is TaskType.EQUIP_SOULS:
             return "装备御魂"
         return "自定义脚本"
@@ -399,6 +438,10 @@ class QueuedTask:
         ExplorationConfig,
         RealmRaidConfig,
         SoulZoneConfig,
+        AwakeningZoneConfig,
+        SecretZoneConfig,
+        ShikigamiChallengeConfig,
+        WantedQuestsConfig,
         EquipSoulsConfig,
         CustomScriptConfig,
     ]
@@ -429,6 +472,47 @@ class QueuedTask:
                 parts.append(f"加成:{format_bonuses(cfg.bonuses)}")
             if not cfg.ensure_team_locked:
                 parts.append("不锁阵容")
+            return " · ".join(parts)
+        if isinstance(self.config, AwakeningZoneConfig):
+            cfg = self.config
+            parts = [f"{cfg.dungeon.label}·{cfg.resolved_stage}"]
+            parts.append(f"{cfg.max_battles}场" if cfg.max_battles > 0 else "无限场")
+            if cfg.max_stamina_consume:
+                parts.append(f"体力≤{cfg.max_stamina_consume}")
+            if cfg.preset_team.strip():
+                parts.append(f"阵容:{cfg.preset_team.strip()}")
+            if cfg.bonuses:
+                parts.append(f"加成:{format_bonuses(cfg.bonuses)}")
+            if not cfg.ensure_team_locked:
+                parts.append("不锁阵容")
+            return " · ".join(parts)
+        if isinstance(self.config, SecretZoneConfig):
+            cfg = self.config
+            zone_desc = cfg.zone_name.strip() or "每周百战/竞速"
+            stage_desc = f"·{cfg.resolved_stage}" if cfg.resolved_stage else ""
+            parts = [f"{zone_desc}{stage_desc}"]
+            parts.append(f"{cfg.max_battles}场" if cfg.max_battles > 0 else "无限场")
+            if cfg.max_stamina_consume:
+                parts.append(f"体力≤{cfg.max_stamina_consume}")
+            if cfg.preset_team.strip():
+                parts.append(f"阵容:{cfg.preset_team.strip()}")
+            return " · ".join(parts)
+        if isinstance(self.config, ShikigamiChallengeConfig):
+            cfg = self.config
+            tgt = cfg.shikigami_name.strip() or cfg.chapter_name.strip() or "当前式神"
+            parts = [tgt, f"{cfg.max_battles}场" if cfg.max_battles > 0 else "无限场"]
+            if cfg.preset_team.strip():
+                parts.append(f"阵容:{cfg.preset_team.strip()}")
+            return " · ".join(parts)
+        if isinstance(self.config, WantedQuestsConfig):
+            cfg = self.config
+            parts = [f"最多{cfg.max_bounties}个"]
+            if cfg.skip_demon_seal:
+                parts.append("跳妖气")
+            if not cfg.allow_challenge_ticket:
+                parts.append("不用挑战券")
+            if cfg.preset_team.strip():
+                parts.append(f"阵容:{cfg.preset_team.strip()}")
             return " · ".join(parts)
         if isinstance(self.config, EquipSoulsConfig):
             cfg = self.config
@@ -735,6 +819,8 @@ class QueueExecutor:
             Scene.REALM_RAID,
             Scene.SOUL_ZONE,
             Scene.SOUL_ZONE_DETAIL,
+            Scene.AWAKENING_ZONE,
+            Scene.AWAKENING_ZONE_DETAIL,
         }
     )
     _SAFE_MAIL_SCENES = frozenset(
@@ -745,6 +831,8 @@ class QueueExecutor:
             Scene.EXPLORATION_STAGE,
             Scene.SOUL_ZONE,
             Scene.SOUL_ZONE_DETAIL,
+            Scene.AWAKENING_ZONE,
+            Scene.AWAKENING_ZONE_DETAIL,
         }
     )
 
@@ -758,6 +846,10 @@ class QueueExecutor:
         explore_runner_factory=ExplorationRunner,
         realm_runner_factory=RealmRaidRunner,
         soul_zone_runner_factory=SoulZoneRunner,
+        awakening_zone_runner_factory=AwakeningZoneRunner,
+        secret_zone_runner_factory=SecretZoneRunner,
+        shikigami_challenge_runner_factory=ShikigamiChallengeRunner,
+        wanted_quests_runner_factory=WantedQuestsRunner,
         equip_souls_runner_factory=EquipSoulsRunner,
         return_to_courtyard_on_finish: bool = False,
         human_guard: Optional[HumanBehaviorGuard] = None,
@@ -773,6 +865,10 @@ class QueueExecutor:
         self._explore_factory = explore_runner_factory
         self._realm_factory = realm_runner_factory
         self._soul_zone_factory = soul_zone_runner_factory
+        self._awakening_zone_factory = awakening_zone_runner_factory
+        self._secret_zone_factory = secret_zone_runner_factory
+        self._shikigami_challenge_factory = shikigami_challenge_runner_factory
+        self._wanted_quests_factory = wanted_quests_runner_factory
         self._equip_souls_factory = equip_souls_runner_factory
         self._return_to_courtyard = return_to_courtyard_on_finish
         self._human_guard = human_guard if human_guard is not None else HumanBehaviorGuard()
@@ -893,6 +989,28 @@ class QueueExecutor:
                 live_stamina_delta = stats.stamina_consumed
                 if stats.last_stamina is not None:
                     snapshot.current_stamina = stats.last_stamina
+            elif isinstance(stats, AwakeningZoneStats):
+                snapshot.total_battles = base_battles + stats.battles_completed
+                snapshot.total_losses = base_losses + stats.battles_lost
+                snapshot.stamina_consumed = base_stamina + stats.stamina_consumed
+                live_stamina_delta = stats.stamina_consumed
+                if stats.last_stamina is not None:
+                    snapshot.current_stamina = stats.last_stamina
+            elif isinstance(stats, SecretZoneStats):
+                snapshot.total_battles = base_battles + stats.battles_completed
+                snapshot.total_losses = base_losses + stats.battles_lost
+                snapshot.stamina_consumed = base_stamina + stats.stamina_consumed
+                live_stamina_delta = stats.stamina_consumed
+                if stats.last_stamina is not None:
+                    snapshot.current_stamina = stats.last_stamina
+            elif isinstance(stats, ShikigamiChallengeStats):
+                snapshot.total_battles = base_battles + stats.battles_completed
+                snapshot.total_losses = base_losses + stats.battles_lost
+            elif isinstance(stats, WantedQuestsStats):
+                snapshot.total_battles = base_battles + stats.battles_completed
+                snapshot.total_losses = base_losses + stats.battles_lost
+                snapshot.stamina_consumed = base_stamina + stats.stamina_consumed
+                live_stamina_delta = stats.stamina_consumed
             est_sps = rate_estimator.estimate_sec_per_stamina(
                 live_stamina_delta=live_stamina_delta,
                 now=time.monotonic(),
@@ -1069,6 +1187,10 @@ class QueueExecutor:
                 last_explore_stats: Optional[ExplorationStats] = None
                 last_realm_stats: Optional[RealmRaidStats] = None
                 last_soul_stats: Optional[SoulZoneStats] = None
+                last_awakening_stats: Optional[AwakeningZoneStats] = None
+                last_secret_stats: Optional[SecretZoneStats] = None
+                last_shikigami_stats: Optional[ShikigamiChallengeStats] = None
+                last_wanted_stats: Optional[WantedQuestsStats] = None
                 last_equip_stats: Optional[EquipSoulsStats] = None
 
                 def _sync_bonuses(
@@ -1383,6 +1505,179 @@ class QueueExecutor:
                         )
                     return sstats_local
 
+                def _script_run_awakening_zone(
+                    awk_cfg: AwakeningZoneConfig,
+                ) -> AwakeningZoneStats:
+                    nonlocal active_runner, base_battles, base_losses, base_stamina, last_awakening_stats
+                    _sync_bonuses(
+                        awk_cfg.bonuses,
+                        task_kind="awakening_zone",
+                        allow_battle_prepare=True,
+                    )
+                    cur_scene, _ = bot.detect_current_scene()
+                    if cur_scene == Scene.TITLE_SCREEN:
+                        _navigate_with_control(
+                            bot, Scene.COURTYARD, self.controller
+                        )
+                        cur_scene = Scene.COURTYARD
+                    if cur_scene not in (Scene.AWAKENING_ZONE, Scene.AWAKENING_ZONE_DETAIL):
+                        _navigate_with_control(
+                            bot, Scene.AWAKENING_ZONE, self.controller
+                        )
+                    snapshot.progress_text = (
+                        f"[{dsl_name}] 觉醒({awk_cfg.dungeon.label}·{awk_cfg.resolved_stage})"
+                        if is_custom_script
+                        else f"觉醒中：{task.config_summary()}"
+                    )
+                    snapshot.last_stop_reason = "—"
+                    self._emit_snapshot(snapshot)
+                    awk_kwargs: dict[str, Any] = {"sleep_fn": _live_sleep}
+                    if _supports_kwarg(self._awakening_zone_factory, "on_battle_prepare"):
+                        awk_kwargs["on_battle_prepare"] = lambda _b=awk_cfg.bonuses: _sync_bonuses(
+                            _b,
+                            task_kind="awakening_zone",
+                            allow_battle_prepare=True,
+                        )
+                    runner = self._awakening_zone_factory(
+                        bot, awk_cfg, **awk_kwargs
+                    )
+                    active_runner = runner
+                    rate_estimator.begin_segment("soul_stamina", time.monotonic())
+                    astats_opt: Optional[AwakeningZoneStats] = None
+                    try:
+                        astats_local: AwakeningZoneStats = runner.run()
+                        astats_opt = astats_local
+                    finally:
+                        active_runner = None
+                        rate_estimator.end_segment(
+                            time.monotonic(),
+                            stamina_delta=astats_opt.stamina_consumed if astats_opt else 0,
+                        )
+                    last_awakening_stats = astats_local
+                    base_battles += astats_local.battles_completed
+                    base_losses += astats_local.battles_lost
+                    base_stamina += astats_local.stamina_consumed
+                    snapshot.total_battles = base_battles
+                    snapshot.total_losses = base_losses
+                    snapshot.stamina_consumed = base_stamina
+                    est_sps = rate_estimator.estimate_sec_per_stamina()
+                    if est_sps is not None:
+                        snapshot.estimated_sec_per_stamina = est_sps
+                    if astats_local.last_stamina is not None:
+                        snapshot.current_stamina = astats_local.last_stamina
+                    snapshot.current_scene = format_scene_name(
+                        astats_local.stopped_scene
+                    )
+                    raw_reason = (
+                        astats_local.stop_reason.value
+                        if astats_local.stop_reason is not None
+                        else "completed"
+                    )
+                    snapshot.last_stop_reason = format_stop_reason(raw_reason)
+                    self._emit_snapshot(snapshot)
+                    if recorder is not None and raw_reason in ABNORMAL_STOP_REASONS:
+                        recorder.dump_incident(
+                            f"abnormal_{raw_reason}",
+                            detail=f"觉醒材料异常停止: {raw_reason}",
+                            snapshot=_debug_snapshot_dict(),
+                            task_info=_debug_task_dict(),
+                        )
+                    return astats_local
+
+                def _script_run_secret_zone(
+                    sz_cfg: SecretZoneConfig,
+                ) -> SecretZoneStats:
+                    nonlocal active_runner, base_battles, base_losses, base_stamina, last_secret_stats
+                    cur_scene, _ = bot.detect_current_scene()
+                    if cur_scene not in (Scene.SECRET_ZONE, Scene.SECRET_ZONE_DETAIL):
+                        _navigate_with_control(bot, Scene.SECRET_ZONE, self.controller)
+                    runner = self._secret_zone_factory(
+                        bot, sz_cfg, sleep_fn=_live_sleep
+                    )
+                    active_runner = runner
+                    try:
+                        sz_stats: SecretZoneStats = runner.run()
+                    finally:
+                        active_runner = None
+                    last_secret_stats = sz_stats
+                    base_battles += sz_stats.battles_completed
+                    base_losses += sz_stats.battles_lost
+                    base_stamina += sz_stats.stamina_consumed
+                    snapshot.total_battles = base_battles
+                    snapshot.total_losses = base_losses
+                    snapshot.stamina_consumed = base_stamina
+                    if sz_stats.last_stamina is not None:
+                        snapshot.current_stamina = sz_stats.last_stamina
+                    snapshot.current_scene = format_scene_name(sz_stats.stopped_scene)
+                    raw_reason = (
+                        sz_stats.stop_reason.value if sz_stats.stop_reason else "completed"
+                    )
+                    snapshot.last_stop_reason = format_stop_reason(raw_reason)
+                    self._emit_snapshot(snapshot)
+                    return sz_stats
+
+                def _script_run_shikigami_challenge(
+                    sc_cfg: ShikigamiChallengeConfig,
+                ) -> ShikigamiChallengeStats:
+                    nonlocal active_runner, base_battles, base_losses, last_shikigami_stats
+                    runner = self._shikigami_challenge_factory(
+                        bot, sc_cfg, sleep_fn=_live_sleep
+                    )
+                    active_runner = runner
+                    try:
+                        sc_stats: ShikigamiChallengeStats = runner.run()
+                    finally:
+                        active_runner = None
+                    last_shikigami_stats = sc_stats
+                    base_battles += sc_stats.battles_completed
+                    base_losses += sc_stats.battles_lost
+                    snapshot.total_battles = base_battles
+                    snapshot.total_losses = base_losses
+                    snapshot.current_scene = format_scene_name(sc_stats.stopped_scene)
+                    raw_reason = (
+                        sc_stats.stop_reason.value if sc_stats.stop_reason else "completed"
+                    )
+                    snapshot.last_stop_reason = format_stop_reason(raw_reason)
+                    self._emit_snapshot(snapshot)
+                    return sc_stats
+
+                def _script_run_wanted_quests(
+                    wq_cfg: WantedQuestsConfig,
+                ) -> WantedQuestsStats:
+                    nonlocal active_runner, base_battles, base_losses, base_stamina, last_wanted_stats
+                    cur_scene, _ = bot.detect_current_scene()
+                    if cur_scene not in (Scene.WANTED_QUESTS, Scene.WANTED_QUESTS_DETAIL):
+                        _navigate_with_control(bot, Scene.WANTED_QUESTS, self.controller)
+                    runner = self._wanted_quests_factory(
+                        bot,
+                        wq_cfg,
+                        sleep_fn=_live_sleep,
+                        secret_zone_runner_factory=self._secret_zone_factory,
+                        shikigami_challenge_runner_factory=self._shikigami_challenge_factory,
+                        exploration_runner_factory=self._explore_factory,
+                        soul_zone_runner_factory=self._soul_zone_factory,
+                        awakening_zone_runner_factory=self._awakening_zone_factory,
+                    )
+                    active_runner = runner
+                    try:
+                        wq_stats: WantedQuestsStats = runner.run()
+                    finally:
+                        active_runner = None
+                    last_wanted_stats = wq_stats
+                    base_battles += wq_stats.battles_completed
+                    base_losses += wq_stats.battles_lost
+                    base_stamina += wq_stats.stamina_consumed
+                    snapshot.total_battles = base_battles
+                    snapshot.total_losses = base_losses
+                    snapshot.stamina_consumed = base_stamina
+                    snapshot.current_scene = format_scene_name(wq_stats.stopped_scene)
+                    raw_reason = (
+                        wq_stats.stop_reason.value if wq_stats.stop_reason else "completed"
+                    )
+                    snapshot.last_stop_reason = format_stop_reason(raw_reason)
+                    self._emit_snapshot(snapshot)
+                    return wq_stats
+
                 def _script_return_courtyard() -> None:
                     _navigate_with_control(
                         bot, Scene.COURTYARD, self.controller
@@ -1415,6 +1710,10 @@ class QueueExecutor:
                     run_exploration=_script_run_explore,
                     run_realm_raid=_script_run_realm,
                     run_soul_zone=_script_run_soul_zone,
+                    run_awakening_zone=_script_run_awakening_zone,
+                    run_secret_zone=_script_run_secret_zone,
+                    run_shikigami_challenge=_script_run_shikigami_challenge,
+                    run_wanted_quests=_script_run_wanted_quests,
                     run_equip_souls=_script_run_equip_souls,
                     return_courtyard=_script_return_courtyard,
                     shutdown_emulator=_script_shutdown_emulator,
@@ -1445,6 +1744,30 @@ class QueueExecutor:
                             f"{last_soul_stats.battles_completed}战/"
                             f"体力-{last_soul_stats.stamina_consumed}"
                         )
+                elif task.task_type is TaskType.AWAKENING_ZONE and last_awakening_stats is not None:
+                    task.result_summary = (
+                        f"{last_awakening_stats.battles_completed}战/"
+                        f"体力-{last_awakening_stats.stamina_consumed}"
+                    )
+                elif task.task_type is TaskType.SECRET_ZONE and last_secret_stats is not None:
+                    task.result_summary = (
+                        f"{last_secret_stats.battles_completed}战/"
+                        f"体力-{last_secret_stats.stamina_consumed}"
+                    )
+                elif (
+                    task.task_type is TaskType.SHIKIGAMI_CHALLENGE
+                    and last_shikigami_stats is not None
+                ):
+                    task.result_summary = (
+                        f"{last_shikigami_stats.battles_completed}战/"
+                        f"券-{last_shikigami_stats.tickets_consumed}"
+                    )
+                elif task.task_type is TaskType.WANTED_QUESTS and last_wanted_stats is not None:
+                    task.result_summary = (
+                        f"完成{last_wanted_stats.bounties_completed}个/"
+                        f"{last_wanted_stats.battles_completed}战/"
+                        f"领奖{last_wanted_stats.rewards_claimed}"
+                    )
                 elif task.task_type is TaskType.EQUIP_SOULS and last_equip_stats is not None:
                     assert isinstance(task.config, EquipSoulsConfig)
                     raw_reason = (
@@ -1692,4 +2015,100 @@ def build_default_soul_zone_config(
         scene_wait_timeout=max(1.0, scene_wait_timeout),
         preset_team=preset_team.strip(),
         bonuses=normalize_bonuses(bonuses),
+    )
+
+
+def build_default_awakening_zone_config(
+    *,
+    dungeon: Union[AwakeningDungeon, str] = AwakeningDungeon.FIRE,
+    stage: str = "拾层",
+    max_battles: int = 20,
+    max_stamina_consume: Optional[int] = None,
+    min_stamina: int = 6,
+    ensure_team_locked: bool = True,
+    ensure_auto_battle: bool = True,
+    max_stage_scrolls: int = 4,
+    action_retries: int = 4,
+    scene_wait_timeout: float = 25.0,
+    preset_team: str = "",
+    bonuses: BonusInput = (),
+) -> AwakeningZoneConfig:
+    """构造 TUI 觉醒材料副本任务配置。"""
+    parsed_dungeon = normalize_awakening_dungeon(dungeon)
+    resolved_stage = stage.strip() or "拾层"
+    return AwakeningZoneConfig(
+        dungeon=parsed_dungeon,
+        stage=resolved_stage,
+        max_battles=max(0, max_battles),
+        max_stamina_consume=max_stamina_consume,
+        min_stamina=max(0, min_stamina),
+        ensure_team_locked=ensure_team_locked,
+        ensure_auto_battle=ensure_auto_battle,
+        max_stage_scrolls=max(0, max_stage_scrolls),
+        action_retries=max(1, action_retries),
+        scene_wait_timeout=max(1.0, scene_wait_timeout),
+        preset_team=preset_team.strip(),
+        bonuses=normalize_bonuses(bonuses),
+    )
+
+
+def build_default_secret_zone_config(
+    *,
+    zone_name: str = "",
+    stage: str = "",
+    max_battles: int = 10,
+    max_stamina_consume: Optional[int] = None,
+    min_stamina: int = 3,
+    stop_on_defeat: bool = True,
+    preset_team: str = "",
+) -> SecretZoneConfig:
+    """构造 TUI 秘闻副本任务配置。"""
+    return SecretZoneConfig(
+        zone_name=zone_name.strip(),
+        stage=stage.strip(),
+        max_battles=max(0, max_battles),
+        max_stamina_consume=max_stamina_consume,
+        min_stamina=max(0, min_stamina),
+        stop_on_defeat=stop_on_defeat,
+        preset_team=preset_team.strip(),
+    )
+
+
+def build_default_shikigami_challenge_config(
+    *,
+    chapter_name: str = "",
+    shikigami_name: str = "",
+    max_battles: int = 1,
+    min_tickets: int = 1,
+    max_tickets_consume: Optional[int] = None,
+    stop_on_defeat: bool = True,
+    preset_team: str = "",
+) -> ShikigamiChallengeConfig:
+    """构造 TUI 式神挑战任务配置。"""
+    return ShikigamiChallengeConfig(
+        chapter_name=chapter_name.strip(),
+        shikigami_name=shikigami_name.strip(),
+        max_battles=max(0, max_battles),
+        min_tickets=max(0, min_tickets),
+        max_tickets_consume=max_tickets_consume,
+        stop_on_defeat=stop_on_defeat,
+        preset_team=preset_team.strip(),
+    )
+
+
+def build_default_wanted_quests_config(
+    *,
+    skip_demon_seal: bool = True,
+    allow_challenge_ticket: bool = True,
+    max_bounties: int = 4,
+    max_battles: int = 0,
+    preset_team: str = "",
+) -> WantedQuestsConfig:
+    """构造 TUI 悬赏封印任务配置。"""
+    return WantedQuestsConfig(
+        skip_demon_seal=skip_demon_seal,
+        allow_challenge_ticket=allow_challenge_ticket,
+        max_bounties=max(1, max_bounties),
+        max_battles=max(0, max_battles),
+        preset_team=preset_team.strip(),
     )

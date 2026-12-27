@@ -271,7 +271,7 @@ def test_click_scene_element_ocr_template_succeeds(bot_env, text, is_precise):
     clicked = bot.click_scene_element(SceneElement.LABEL_PRESET, text=text, is_precise=is_precise)
 
     assert clicked == Point(60, 40)
-    assert ctrl.clicks == [(Point(60, 40), Size(height=300, width=400))]
+    assert ctrl.clicks == [(Point(60, 40), Size(height=20, width=40))]
     assert bot_env.ocr.calls[-1][0] == OcrTarget(text, bot_env.ocr_roi, is_precise)
 
 

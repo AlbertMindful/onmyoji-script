@@ -101,6 +101,9 @@ EXPLORATION_PREPARE_BONUSES: frozenset[BonusType] = frozenset(
 SOUL_ZONE_PREPARE_BONUSES: frozenset[BonusType] = frozenset(
     {BonusType.SOUL, BonusType.COIN_100, BonusType.EXP_100, BonusType.EXP_50}
 )
+AWAKENING_ZONE_PREPARE_BONUSES: frozenset[BonusType] = frozenset(
+    {BonusType.AWAKENING, BonusType.COIN_100, BonusType.EXP_100, BonusType.EXP_50}
+)
 # 结界突破战斗准备界面虽然能打开弹窗，但游戏禁止在此开启加成
 REALM_RAID_PREPARE_BONUSES: frozenset[BonusType] = frozenset()
 
@@ -109,6 +112,8 @@ TASK_PREPARE_VISIBLE_BONUSES: dict[str, frozenset[BonusType]] = {
     "exploration": EXPLORATION_PREPARE_BONUSES,
     "soul_zone": SOUL_ZONE_PREPARE_BONUSES,
     "soul": SOUL_ZONE_PREPARE_BONUSES,
+    "awakening_zone": AWAKENING_ZONE_PREPARE_BONUSES,
+    "awakening": AWAKENING_ZONE_PREPARE_BONUSES,
     "realm_raid": REALM_RAID_PREPARE_BONUSES,
     "raid": REALM_RAID_PREPARE_BONUSES,
 }
@@ -118,6 +123,7 @@ SCENE_VISIBLE_BONUSES: dict[Scene, frozenset[BonusType]] = {
     Scene.COURTYARD: COURTYARD_VISIBLE_BONUSES,
     Scene.EXPLORATION_MAP: COURTYARD_VISIBLE_BONUSES,
     Scene.SOUL_ZONE_DETAIL: SOUL_ZONE_PREPARE_BONUSES,
+    Scene.AWAKENING_ZONE_DETAIL: AWAKENING_ZONE_PREPARE_BONUSES,
     Scene.EXPLORATION_STAGE: EXPLORATION_PREPARE_BONUSES,
 }
 
@@ -126,6 +132,7 @@ BONUS_ENTRY_BUTTONS: dict[Scene, tuple[Point, Size]] = {
     Scene.COURTYARD: (Point(473, 68), Size(56, 56)),
     Scene.EXPLORATION_MAP: (Point(531, 57), Size(56, 56)),
     Scene.SOUL_ZONE_DETAIL: (Point(550, 63), Size(56, 56)),
+    Scene.AWAKENING_ZONE_DETAIL: (Point(681, 62), Size(56, 56)),
     Scene.EXPLORATION_STAGE: (Point(793, 55), Size(56, 56)),
     Scene.BATTLE_PREPARE: (Point(170, 854), Size(54, 62)),
 }
@@ -143,8 +150,9 @@ BONUS_SWITCH_CLICK_X = 1038
 BONUS_SWITCH_CLICK_SIZE = Size(28, 100)
 BONUS_DISMISS_POINT = Point(250, 450)
 BONUS_DISMISS_POINTS: dict[Scene, Point] = {
-    # 御魂详情页左侧 x=110..310 是层数列表（玖层在 y≈423），点击右侧空白避免误触切层
+    # 御魂/觉醒详情页左侧 x=110..310 是层数列表（玖层在 y≈423），点击右侧空白避免误触切层
     Scene.SOUL_ZONE_DETAIL: Point(1380, 580),
+    Scene.AWAKENING_ZONE_DETAIL: Point(1380, 580),
     # 探索大地图左下角有结界突破等入口，点击左上天空空白区域更安全
     Scene.EXPLORATION_MAP: Point(250, 200),
 }

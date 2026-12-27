@@ -1,0 +1,20 @@
+# 内置配置：式神挑战 / 式神碎片（Shikigami Challenge）
+# 消耗挑战券刷取指定探索章节中的式神挑战（支持从悬赏封印跳转复用）。
+
+chapter_name = param("chapter_name", "")
+shikigami_name = param("shikigami_name", "")
+max_battles = param("max_battles", 1)
+min_tickets = param("min_tickets", 1)
+max_tickets = param("max_tickets", None)
+stop_on_defeat = param("stop_on_defeat", True)
+preset_team = param("preset_team", "")
+
+shikigami_challenge.run(
+    chapter_name=chapter_name,
+    shikigami_name=shikigami_name,
+    max_battles=max_battles,
+    min_tickets=min_tickets,
+    max_tickets=max_tickets,
+    stop_on_defeat=stop_on_defeat,
+    preset_team=preset_team,
+)

@@ -51,25 +51,29 @@ class BattlePresetLayout:
     equip_icon_x: Optional[int] = None
 
 
+_SOUL_ZONE_PRESET_LAYOUT = BattlePresetLayout(
+    entry_center=Point(975, 742),
+    entry_size=Size(54, 62),
+    popup_roi=(Point(500, 190), Point(1165, 675)),
+    group_roi=(Point(508, 195), Point(656, 660)),
+    team_roi=(Point(675, 195), Point(1080, 585)),
+    deploy_roi=(Point(810, 590), Point(1010, 670)),
+    default_deploy_center=Point(909, 629),
+    group_swipe_start=Point(580, 580),
+    group_swipe_end=Point(580, 260),
+    team_swipe_start=Point(910, 530),
+    team_swipe_end=Point(910, 250),
+    dismiss_point=Point(420, 450),
+    has_deploy_button=True,
+    equip_icon_x=1109,
+)
+
 # 各战斗场景实测弹窗布局（1600×900 基准坐标系）
 # 注意：不同战斗场景的「队伍预设」弹窗锚点不同，不能共用同一套 ROI。
 BATTLE_PRESET_LAYOUTS: dict[Scene, BattlePresetLayout] = {
-    Scene.SOUL_ZONE_DETAIL: BattlePresetLayout(
-        entry_center=Point(975, 742),
-        entry_size=Size(54, 62),
-        popup_roi=(Point(500, 190), Point(1165, 675)),
-        group_roi=(Point(508, 195), Point(656, 660)),
-        team_roi=(Point(675, 195), Point(1080, 585)),
-        deploy_roi=(Point(810, 590), Point(1010, 670)),
-        default_deploy_center=Point(909, 629),
-        group_swipe_start=Point(580, 580),
-        group_swipe_end=Point(580, 260),
-        team_swipe_start=Point(910, 530),
-        team_swipe_end=Point(910, 250),
-        dismiss_point=Point(420, 450),
-        has_deploy_button=True,
-        equip_icon_x=1109,
-    ),
+    Scene.SOUL_ZONE_DETAIL: _SOUL_ZONE_PRESET_LAYOUT,
+    Scene.AWAKENING_ZONE_DETAIL: _SOUL_ZONE_PRESET_LAYOUT,
+    Scene.SHIKIGAMI_CHALLENGE: _SOUL_ZONE_PRESET_LAYOUT,
     Scene.REALM_RAID: BattlePresetLayout(
         entry_center=Point(1538, 704),
         entry_size=Size(54, 62),

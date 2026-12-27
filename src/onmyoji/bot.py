@@ -17,8 +17,11 @@ logger = get_logger(__name__)
 
 _OVERLAY_PRIORITY_SCENES: tuple[Scene, ...] = (
     Scene.MAIL,
+    Scene.WANTED_QUESTS_DETAIL,
     Scene.SHIKIGAMI_PRESET,
     Scene.SOUL_ZONE_DETAIL,
+    Scene.AWAKENING_ZONE_DETAIL,
+    Scene.SECRET_ZONE_DETAIL,
 )
 
 _RECONNECT_OCR_KEYWORDS: tuple[str, ...] = ("正在连接", "重新连接", "连接中")
@@ -150,9 +153,9 @@ class Bot:
         return True, frame
 
     def _click_text_on_current_screen(
-            self, 
-            text: str, 
-            element: SceneElement, 
+            self,
+            text: str,
+            element: SceneElement,
             is_precise: bool = True,
             *,
             screen: Optional[np.ndarray] = None,
@@ -160,19 +163,20 @@ class Bot:
         template = TEMPLATES[element]
         if isinstance(template, OcrTemplate):
             frame = self.capturer.capture() if screen is None else screen
-            center = ocr.find_text(
-                OcrTarget(
-                    text, 
-                    template.roi, 
-                    is_precise
-                    ),
-                frame)
+            target = OcrTarget(text, template.roi, is_precise)
+            find_box = getattr(ocr, "find_text_box", None)
+            if callable(find_box):
+                matched = find_box(target, frame)
+                if matched is None:
+                    return None
+                center, box_size = matched
+                return self.controller.click(center, box_size)
+            center = ocr.find_text(target, frame)
             if center is None:
                 return None
-            return self.controller.click(center, Size(*frame.shape[0:2]))
+            return self.controller.click(center, Size(height=20, width=40))
 
         return None
-
 
     def _click_template(
             self,
@@ -183,7 +187,8 @@ class Bot:
     ) -> Optional[Point]:
         """返回点击的位置，失败返回None"""
         screenshot = self.capturer.capture() if screen is None else screen
-        size = Size(*template.shape[0:2])
+        h, w = template.shape[0:2]
+        size = Size(height=h, width=w)
 
         center = find_image(screenshot, template, roi=roi)
         if not center:
@@ -737,15 +742,18 @@ class Bot:
                     if isinstance(version, Template):
                         center = find_image(screen, version.image, roi=version.roi)
                         if center:
-                            return center, Size(*version.image.shape[0:2])
+                            h, w = version.image.shape[0:2]
+                            return center, Size(height=h, width=w)
                     else:
                         center = find_image(screen, version)
                         if center:
-                            return center, Size(*version.shape[0:2])
+                            h, w = version.shape[0:2]
+                            return center, Size(height=h, width=w)
             else:
                 center = find_image(screen, template.image, roi=template.roi)
                 if center:
-                    return center, Size(*template.image.shape[0:2])
+                    h, w = template.image.shape[0:2]
+                    return center, Size(height=h, width=w)
 
             self._sleep(interval)
 

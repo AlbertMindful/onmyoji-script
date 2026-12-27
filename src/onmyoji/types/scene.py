@@ -12,6 +12,7 @@ class Scene(enum.Enum):
     # 庭院直达子界面
     TOWN = enum.auto()
     WANTED_QUESTS = enum.auto()
+    WANTED_QUESTS_DETAIL = enum.auto()
     JIZO_STATUE = enum.auto()
     MAIL = enum.auto()
 
@@ -33,12 +34,14 @@ class Scene(enum.Enum):
 
     # 探索地图子界面
     AWAKENING_ZONE = enum.auto()
+    AWAKENING_ZONE_DETAIL = enum.auto()
     SOUL_ZONE = enum.auto()
     SOUL_ZONE_DETAIL = enum.auto()
     REALM_RAID = enum.auto()
     TOTEM_ZONE = enum.auto()
     SHIKIGAMI_DISPATCH = enum.auto()
     SECRET_ZONE = enum.auto()
+    SECRET_ZONE_DETAIL = enum.auto()
     DEMON_SEAL = enum.auto()
     HERO_TRIAL = enum.auto()
     SIX_REALMS = enum.auto()
@@ -47,6 +50,7 @@ class Scene(enum.Enum):
     # 探索章节 & 副本内
     EXPLORATION_CHAPTER = enum.auto()
     EXPLORATION_STAGE = enum.auto()
+    SHIKIGAMI_CHALLENGE = enum.auto()
 
     # 战斗流程
     BATTLE_PREPARE = enum.auto()
@@ -125,6 +129,7 @@ class SceneElement(enum.Enum):
     # 子界面特征标签（按需准备素材）
     LABEL_SOUL_ZONE = enum.auto()
     LABEL_AWAKENING_ZONE = enum.auto()
+    LABEL_AWAKENING_DETAIL = enum.auto()
     LABEL_REALM_RAID = enum.auto()
     LABEL_TOTEM_ZONE = enum.auto()
     LABEL_SHIKIGAMI_DISPATCH = enum.auto()
@@ -190,6 +195,22 @@ class SceneElement(enum.Enum):
     OCR_SOUL_STAGE_4 = enum.auto()
     OCR_SOUL_STAGE_BOTTOM = enum.auto()
 
+    # 觉醒材料副本
+    OCR_AWAKENING_STAMINA = enum.auto()
+
+    # 悬赏封印
+    LABEL_WANTED_DETAIL = enum.auto()
+    BTN_WANTED_GO = enum.auto()
+
+    # 秘闻副本
+    BTN_SECRET_ZONE_ENTER = enum.auto()
+    LABEL_SECRET_ZONE_DETAIL = enum.auto()
+    BTN_SECRET_ZONE_CHALLENGE = enum.auto()
+
+    # 式神挑战（式神碎片）
+    BTN_SHIKIGAMI_CHALLENGE = enum.auto()
+    OCR_SHIKIGAMI_CHALLENGE_TICKET = enum.auto()
+
     # 结界突破
     BTN_REALM_CLOSE = enum.auto()
     ICON_REALM_BROKEN = enum.auto()
@@ -214,6 +235,7 @@ class SceneElement(enum.Enum):
     # 邮箱与万华牌
     ICON_MAIL = enum.auto()
     BTN_MAIL_CLAIM_ALL = enum.auto()
+    BTN_MAIL_READ_ALL = enum.auto()
     BTN_MAIL_CLOSE = enum.auto()
     LABEL_REWARD_POPUP = enum.auto()
     BTN_WANHUA_SKIP = enum.auto()
