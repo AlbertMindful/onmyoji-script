@@ -2321,105 +2321,106 @@ class OnmyojiTUI(App[None]):
 
     TITLE = "阴阳师 · 自动化控制台"
     CSS = """
-    /* 透明毛玻璃 + Catppuccin Mocha 柔光配色（透出终端原生毛玻璃背景） */
+    /* Catppuccin Macchiato 柔光雾面配色（更通透的灰蓝紫层次，避免纯黑死板） */
     Screen {
-        background: ansi_default;
-        color: #cdd6f4;
-        scrollbar-background: ansi_default;
-        scrollbar-background-hover: ansi_default;
-        scrollbar-background-active: ansi_default;
-        scrollbar-color: #45475a;
-        scrollbar-color-hover: #6c7086;
-        scrollbar-color-active: #b4befe;
-        scrollbar-corner-color: ansi_default;
+        background: #24273a;
+        color: #cad3f5;
+        scrollbar-background: #24273a;
+        scrollbar-background-hover: #24273a;
+        scrollbar-background-active: #24273a;
+        scrollbar-color: #494d64;
+        scrollbar-color-hover: #6e738d;
+        scrollbar-color-active: #b7bdf8;
+        scrollbar-corner-color: #24273a;
     }
 
     * {
-        scrollbar-background: ansi_default;
-        scrollbar-background-hover: ansi_default;
-        scrollbar-background-active: ansi_default;
-        scrollbar-color: #45475a;
-        scrollbar-color-hover: #6c7086;
-        scrollbar-color-active: #b4befe;
-        scrollbar-corner-color: ansi_default;
+        scrollbar-background: #24273a;
+        scrollbar-background-hover: #24273a;
+        scrollbar-background-active: #24273a;
+        scrollbar-color: #494d64;
+        scrollbar-color-hover: #6e738d;
+        scrollbar-color-active: #b7bdf8;
+        scrollbar-corner-color: #24273a;
     }
 
-    /* 全局控件去厚重底色，融入透明终端 */
+    /* 全局输入与下拉控件 */
     Input {
-        background: ansi_default;
-        color: #cdd6f4;
+        background: transparent;
+        color: #cad3f5;
         border: none;
         padding: 0 1;
     }
 
     Input:focus {
-        background: #313244;
-        color: #cdd6f4;
+        background: #363a4f;
+        color: #cad3f5;
     }
 
     Input > .input--placeholder {
-        color: #6c7086;
+        color: #6e738d;
     }
 
     Select {
-        background: ansi_default;
+        background: transparent;
         border: none;
     }
 
     Select > SelectCurrent {
-        background: ansi_default;
-        color: #cdd6f4;
+        background: transparent;
+        color: #cad3f5;
         border: none;
         padding: 0 1;
     }
 
     Select:focus > SelectCurrent {
-        background: #313244;
-        color: #b4befe;
+        background: #363a4f;
+        color: #b7bdf8;
     }
 
     Select > SelectOverlay {
-        background: #1e1e2e;
-        border: round #585b70;
-        color: #cdd6f4;
+        background: #24273a;
+        border: round #6e738d;
+        color: #cad3f5;
     }
 
+    /* 复选框：使用实心底色渲染左右半块，消除 Textual ansi_default 导致的白竖条 */
     Checkbox {
-        background: ansi_default;
-        color: #cdd6f4;
+        background: transparent;
+        color: #cad3f5;
         border: none;
         padding: 0 1 0 0;
     }
 
     Checkbox:focus {
-        background: #313244;
-        color: #b4befe;
+        background: #363a4f;
+        color: #b7bdf8;
     }
 
     Checkbox > .toggle--button {
-        background: ansi_default;
-        color: #585b70;
+        background: #363a4f;
+        color: #6e738d;
     }
 
     Checkbox.-on > .toggle--button {
-        background: ansi_default;
-        color: #a6e3a1;
+        background: #363a4f;
+        color: #a6da95;
         text-style: bold;
     }
 
     Checkbox.-on {
-        color: #a6e3a1;
+        color: #a6da95;
     }
 
     Button {
         border: none;
-        background: #313244;
-        color: #cdd6f4;
+        background: #363a4f;
+        color: #cad3f5;
     }
 
     Button:hover {
-        background: #45475a;
-        color: #cdd6f4;
+        background: #494d64;
+        color: #cad3f5;
     }
 
     Button:focus {
@@ -2427,22 +2428,22 @@ class OnmyojiTUI(App[None]):
     }
 
     Button:disabled {
-        background: #262736;
-        color: #585b70;
+        background: #2e3248;
+        color: #5b6078;
         opacity: 1;
     }
 
     #top-bar {
         height: 2;
-        background: ansi_default;
-        border-bottom: solid #45475a;
+        background: #1e2030;
+        border-bottom: solid #363a4f;
         padding: 0 1;
         align: left middle;
     }
 
     #brand-title {
         width: auto;
-        color: #f9e2af;
+        color: #eed49f;
         text-style: bold;
         margin-right: 2;
     }
@@ -2451,42 +2452,42 @@ class OnmyojiTUI(App[None]):
         min-width: 12;
         height: 1;
         margin-right: 1;
-        background: #233831;
-        color: #a6e3a1;
+        background: #274038;
+        color: #a6da95;
         text-style: bold;
     }
 
     #btn-run-toggle:hover {
-        background: #2d4a40;
-        color: #a6e3a1;
+        background: #315247;
+        color: #a6da95;
     }
 
     #btn-run-toggle.-error {
-        background: #3b222c;
-        color: #f38ba8;
+        background: #442733;
+        color: #ed8796;
     }
 
     #btn-run-toggle.-error:hover {
-        background: #4d2a38;
-        color: #f38ba8;
+        background: #573141;
+        color: #ed8796;
     }
 
     #btn-pause {
         min-width: 8;
         height: 1;
         margin-right: 1;
-        background: #3b3224;
-        color: #f9e2af;
+        background: #423929;
+        color: #eed49f;
     }
 
     #btn-pause:hover {
-        background: #4d412e;
-        color: #f9e2af;
+        background: #544934;
+        color: #eed49f;
     }
 
     #btn-pause:disabled {
-        background: #262736;
-        color: #585b70;
+        background: #2e3248;
+        color: #5b6078;
     }
 
     #top-spacer {
@@ -2496,57 +2497,57 @@ class OnmyojiTUI(App[None]):
     #top-state-pill {
         width: auto;
         text-style: bold;
-        color: #9399b2;
+        color: #939ab7;
     }
 
     TabbedContent {
         height: 1fr;
-        background: ansi_default;
+        background: #24273a;
     }
 
     Tabs {
         height: 2;
-        background: ansi_default;
-        border-bottom: solid #45475a;
+        background: #1e2030;
+        border-bottom: solid #363a4f;
     }
 
     Tab {
         height: 1;
         padding: 0 2;
-        background: ansi_default;
-        color: #9399b2;
+        background: #1e2030;
+        color: #939ab7;
     }
 
     Tab:hover {
-        color: #cdd6f4;
+        color: #cad3f5;
     }
 
     Tab.-active {
-        color: #b4befe;
+        color: #b7bdf8;
         text-style: bold;
     }
 
     Underline > .underline--bar {
-        color: #b4befe;
-        background: #45475a;
+        color: #b7bdf8;
+        background: #363a4f;
     }
 
     ContentSwitcher {
         height: 1fr;
-        background: ansi_default;
+        background: #24273a;
     }
 
     TabPane {
         height: 1fr;
-        background: ansi_default;
-        padding: 0 1;
+        background: #24273a;
+        padding: 1 1 0 1;
     }
 
     /* 默认精简状态卡片（3 行紧凑展示：基础状态 / 资源战绩 / 独占整行实时进度） */
     #status-card {
         height: auto;
-        background: ansi_default;
-        border: round #45475a;
+        background: #2b2f45;
+        border: round #494d64;
         padding: 0 1;
         margin-bottom: 1;
     }
@@ -2558,7 +2559,7 @@ class OnmyojiTUI(App[None]):
 
     .metric {
         width: 1fr;
-        color: #cdd6f4;
+        color: #cad3f5;
         margin-right: 1;
         overflow: hidden;
         text-wrap: nowrap;
@@ -2566,14 +2567,14 @@ class OnmyojiTUI(App[None]):
 
     .metric-last {
         width: 1fr;
-        color: #cdd6f4;
+        color: #cad3f5;
         overflow: hidden;
         text-wrap: nowrap;
     }
 
     #metric-progress {
         width: 1fr;
-        color: #94e2d5;
+        color: #8bd5ca;
         margin-right: 1;
         overflow: hidden;
         text-wrap: nowrap;
@@ -2581,39 +2582,39 @@ class OnmyojiTUI(App[None]):
 
     #metric-eta {
         width: auto;
-        color: #9399b2;
+        color: #939ab7;
         text-wrap: nowrap;
     }
 
     /* 主体双栏：左侧配置 + 右侧执行顺序 */
     #workspace {
         height: 1fr;
-        background: ansi_default;
+        background: #24273a;
     }
 
     #config-card {
         width: 1.25fr;
         height: 1fr;
-        background: ansi_default;
-        border: round #45475a;
+        background: #2b2f45;
+        border: round #494d64;
         padding: 0 1;
         margin-right: 1;
     }
 
     #config-card:focus-within {
-        border: round #b4befe;
+        border: round #b7bdf8;
     }
 
     #queue-card {
         width: 1fr;
         height: 1fr;
-        background: ansi_default;
-        border: round #45475a;
+        background: #2b2f45;
+        border: round #494d64;
         padding: 0 1;
     }
 
     #queue-card:focus-within {
-        border: round #b4befe;
+        border: round #b7bdf8;
     }
 
     .card-header {
@@ -2624,7 +2625,7 @@ class OnmyojiTUI(App[None]):
 
     .card-title {
         width: auto;
-        color: #f9e2af;
+        color: #eed49f;
         text-style: bold;
         margin-right: 1;
     }
@@ -2637,7 +2638,7 @@ class OnmyojiTUI(App[None]):
     #config-scroll {
         height: 1fr;
         min-height: 3;
-        background: ansi_default;
+        background: #2b2f45;
         overflow-y: auto;
         overflow-x: hidden;
         scrollbar-size: 1 1;
@@ -2659,8 +2660,8 @@ class OnmyojiTUI(App[None]):
     }
 
     .field-label {
-        width: 11;
-        color: #9399b2;
+        width: 10;
+        color: #939ab7;
         text-wrap: nowrap;
     }
 
@@ -2678,45 +2679,45 @@ class OnmyojiTUI(App[None]):
 
     .buff-row Checkbox {
         width: auto;
-        margin-right: 1;
+        margin-right: 0;
         padding: 0 1 0 0;
     }
 
     .section-divider {
         height: 1;
-        color: #f9e2af;
+        color: #eed49f;
         text-style: bold;
         margin-top: 1;
     }
 
     #script-preview {
         height: auto;
-        background: ansi_default;
-        border: round #45475a;
+        background: #24273a;
+        border: round #494d64;
         padding: 0 1;
-        color: #cdd6f4;
+        color: #cad3f5;
         margin-bottom: 1;
     }
 
     #btn-edit-current-script {
         width: auto;
         height: 1;
-        background: #313244;
-        color: #b4befe;
+        background: #363a4f;
+        color: #b7bdf8;
     }
 
     #btn-add-task {
         width: 100%;
         height: 1;
         margin-top: 1;
-        background: #313244;
-        color: #b4befe;
+        background: #363a4f;
+        color: #b7bdf8;
         text-style: bold;
     }
 
     #btn-add-task:hover {
-        background: #45475a;
-        color: #cdd6f4;
+        background: #494d64;
+        color: #cad3f5;
     }
 
     #chk-return-courtyard {
@@ -2729,7 +2730,7 @@ class OnmyojiTUI(App[None]):
 
     #queue-empty-hint {
         height: auto;
-        color: #9399b2;
+        color: #939ab7;
         padding: 0 1;
     }
 
@@ -2739,26 +2740,32 @@ class OnmyojiTUI(App[None]):
         overflow-y: auto;
         overflow-x: hidden;
         scrollbar-size: 1 1;
-        background: ansi_default;
-        border: round #45475a;
+        background: #24273a;
+        border: round #494d64;
         padding: 0;
     }
 
     #queue-list > ListItem {
         padding: 0 1;
         height: auto;
-        background: ansi_default;
-        color: #cdd6f4;
+        background: transparent;
+        color: #cad3f5;
     }
 
-    #queue-list > ListItem.--highlight {
-        background: #313244;
-        color: #cdd6f4;
+    #queue-list > ListItem.-hovered {
+        background: #30344b;
     }
 
-    #queue-list:focus > ListItem.--highlight {
-        background: #3b3d54;
-        color: #cdd6f4;
+    #queue-list > ListItem.-highlight {
+        background: #3b405d;
+        color: #f4dbd6;
+        border-left: thick #b7bdf8;
+    }
+
+    #queue-list:focus > ListItem.-highlight {
+        background: #454b6e;
+        color: #ffffff;
+        border-left: thick #eed49f;
     }
 
     #queue-actions {
@@ -2771,22 +2778,22 @@ class OnmyojiTUI(App[None]):
         min-width: 7;
         height: 1;
         margin-right: 1;
-        background: #313244;
-        color: #cdd6f4;
+        background: #363a4f;
+        color: #cad3f5;
     }
 
     #queue-actions Button:hover {
-        background: #45475a;
+        background: #494d64;
     }
 
     #btn-remove {
-        background: #3b222c;
-        color: #f38ba8;
+        background: #442733;
+        color: #ed8796;
     }
 
     #btn-remove:hover {
-        background: #4d2a38;
-        color: #f38ba8;
+        background: #573141;
+        color: #ed8796;
     }
 
     /* 独立单行提示条 */
@@ -2794,24 +2801,24 @@ class OnmyojiTUI(App[None]):
         height: 1;
         width: 100%;
         padding: 0 1;
-        background: ansi_default;
-        color: #cdd6f4;
-        border-left: thick #b4befe;
+        background: #2b2f45;
+        color: #cad3f5;
+        border-left: thick #b7bdf8;
     }
 
     #app-notice-bar.-information {
-        border-left: thick #a6e3a1;
-        color: #a6e3a1;
+        border-left: thick #a6da95;
+        color: #a6da95;
     }
 
     #app-notice-bar.-warning {
-        border-left: thick #f9e2af;
-        color: #f9e2af;
+        border-left: thick #eed49f;
+        color: #eed49f;
     }
 
     #app-notice-bar.-error {
-        border-left: thick #f38ba8;
-        color: #f38ba8;
+        border-left: thick #ed8796;
+        color: #ed8796;
     }
 
     /* 日志页签（默认隐藏） */
@@ -2838,40 +2845,40 @@ class OnmyojiTUI(App[None]):
 
     #log-view {
         height: 1fr;
-        background: ansi_default;
-        border: round #45475a;
+        background: #24273a;
+        border: round #494d64;
         padding: 0 1;
     }
 
     Footer {
-        background: ansi_default;
-        color: #9399b2;
+        background: #1e2030;
+        color: #939ab7;
     }
 
     Footer > .footer--key {
-        background: ansi_default;
-        color: #b4befe;
+        background: #1e2030;
+        color: #b7bdf8;
         text-style: bold;
     }
 
     Footer > .footer--description {
-        background: ansi_default;
-        color: #9399b2;
+        background: #1e2030;
+        color: #939ab7;
     }
 
     FooterKey {
-        background: ansi_default;
+        background: #1e2030;
     }
 
     FooterKey > .footer-key--key {
-        background: ansi_default;
-        color: #b4befe;
+        background: #1e2030;
+        color: #b7bdf8;
         text-style: bold;
     }
 
     FooterKey > .footer-key--description {
-        background: ansi_default;
-        color: #9399b2;
+        background: #1e2030;
+        color: #939ab7;
     }
 
     .hidden {
@@ -3456,7 +3463,7 @@ class OnmyojiTUI(App[None]):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.theme = "catppuccin-mocha"
+        self.theme = "catppuccin-macchiato"
         setup_logging(
             level=logging.DEBUG,
             log_file=self._log_file,
