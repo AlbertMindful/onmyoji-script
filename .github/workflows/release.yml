@@ -1,0 +1,56 @@
+name: Build Cross-Platform Installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  package-installers:
+    name: Build macOS DMG & Windows Installer Zip
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build macOS DMG and Windows ZIP
+        run: python3 scripts/build_installers.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: onmyoji-console-installers
+          path: |
+            dist/*.dmg
+            dist/*.zip
+
+  tauri-desktop:
+    name: Build Native Tauri App (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: ""
+          - platform: windows-latest
+            args: ""
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm install
+      - name: Build Tauri bundle
+        working-directory: desktop
+        run: npm run tauri build -- ${{ matrix.args }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tauri-desktop-${{ matrix.platform }}
+          path: |
+            desktop/src-tauri/target/release/bundle/dmg/*.dmg
+            desktop/src-tauri/target/release/bundle/nsis/*.exe
+            desktop/src-tauri/target/release/bundle/msi/*.msi

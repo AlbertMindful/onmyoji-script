@@ -90,6 +90,16 @@ def _sanitize_slug(text: str) -> str:
     return cleaned[:40] or "incident"
 
 
+def _write_image_unicode(path: Path, image: np.ndarray, params: Optional[list[int]] = None) -> bool:
+    """兼容 Windows 中文路径的图片写入函数。"""
+    ext = path.suffix or ".png"
+    ok, encoded = cv2.imencode(ext, image, params or [])
+    if not ok:
+        return False
+    path.write_bytes(encoded.tobytes())
+    return True
+
+
 class DebugFlightRecorder:
     """后台静默飞行记录器：在卡住、报错或异常停止时自动保留截图、操作轨迹与上下文。"""
 
@@ -352,8 +362,8 @@ class DebugFlightRecorder:
                     f"{_sanitize_slug(item.scene_name)}.jpg"
                 )
                 fpath = frames_dir / fname
-                cv2.imwrite(
-                    str(fpath),
+                _write_image_unicode(
+                    fpath,
                     item.image,
                     [int(cv2.IMWRITE_JPEG_QUALITY), 88],
                 )
@@ -371,7 +381,7 @@ class DebugFlightRecorder:
                     f"{_sanitize_slug(latest.scene_name)}.png"
                 )
                 latest_path = frames_dir / latest_name
-                cv2.imwrite(str(latest_path), latest.image)
+                _write_image_unicode(latest_path, latest.image)
                 saved_frames.append(
                     {
                         "file": f"frames/{latest_name}",

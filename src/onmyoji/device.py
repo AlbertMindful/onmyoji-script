@@ -88,11 +88,73 @@ _ADB_SHELL_ERROR_MARKERS: tuple[str, ...] = (
 )
 
 
-def ensure_adb_executable() -> Optional[str]:
-    """确保 adbutils 能找到 adb 可执行文件（兼容精简 PATH 环境）。"""
+_WINDOWS_MUMU_SUBDIRS: tuple[str, ...] = (
+    r"Netease\MuMuPlayer-12.0",
+    r"Netease\MuMu Player 12",
+    r"Netease\MuMuPlayerGlobal-12.0",
+    r"Netease\MuMuPlayer",
+)
+
+
+def _windows_mumu_base_dirs() -> list[str]:
+    """构造 Windows 上 MuMu 模拟器的常见安装根目录候选列表。"""
+    roots: list[str] = []
+    for env_key in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        val = os.environ.get(env_key, "").strip().rstrip("\\/")
+        if val:
+            roots.append(val)
+    for drive in ("C", "D", "E", "F"):
+        roots.append(f"{drive}:\\Program Files")
+        roots.append(f"{drive}:\\Program Files (x86)")
+        roots.append(f"{drive}:")
+
+    dirs: list[str] = []
+    seen: set[str] = set()
+    for root in roots:
+        for sub in _WINDOWS_MUMU_SUBDIRS:
+            candidate = f"{root}\\{sub}"
+            key = candidate.lower()
+            if key not in seen:
+                seen.add(key)
+                dirs.append(candidate)
+    return dirs
+
+
+def ensure_adb_executable(*, platform: Optional[str] = None) -> Optional[str]:
+    """确保 adbutils 能找到 adb 可执行文件（兼容精简 PATH 环境与 Windows/macOS）。"""
     env_path = os.environ.get("ADBUTILS_ADB_PATH", "").strip()
     if env_path and Path(env_path).is_file():
         return env_path
+
+    plat = sys.platform if platform is None else platform
+    if plat == "win32":
+        for name in ("adb.exe", "adb"):
+            which_adb = shutil.which(name)
+            if which_adb:
+                return which_adb
+
+        win_candidates: list[str] = []
+        for base in _windows_mumu_base_dirs():
+            win_candidates.append(f"{base}\\shell\\adb.exe")
+            win_candidates.append(f"{base}\\nx_main\\adb.exe")
+        local_app_data = os.environ.get("LOCALAPPDATA", "").strip().rstrip("\\/")
+        if local_app_data:
+            win_candidates.append(f"{local_app_data}\\Android\\Sdk\\platform-tools\\adb.exe")
+        try:
+            bundled = Path(adbutils.__file__).resolve().parent / "binaries" / "adb.exe"
+            win_candidates.append(str(bundled))
+        except Exception:
+            pass
+
+        for path in win_candidates:
+            try:
+                if Path(path).is_file():
+                    os.environ["ADBUTILS_ADB_PATH"] = path
+                    logger.debug("自动定位 Windows adb 可执行文件: %s", path)
+                    return path
+            except OSError:
+                continue
+        return None
 
     which_adb = shutil.which("adb")
     if which_adb:
@@ -212,11 +274,11 @@ def find_mumu_tool(
             found = which_fn(name)
             if found:
                 return found
-        for path in (
-            r"C:\Program Files\Netease\MuMuPlayer-12.0\shell\MuMuManager.exe",
-            r"C:\Program Files\Netease\MuMu Player 12\shell\MuMuManager.exe",
-            r"D:\Program Files\Netease\MuMuPlayer-12.0\shell\MuMuManager.exe",
-        ):
+        win_candidates: list[str] = []
+        for base in _windows_mumu_base_dirs():
+            win_candidates.append(f"{base}\\shell\\MuMuManager.exe")
+            win_candidates.append(f"{base}\\nx_main\\MuMuManager.exe")
+        for path in win_candidates:
             try:
                 if exists_fn(path):
                     return path
@@ -364,21 +426,52 @@ def start_emulator(
                 except Exception as exc:
                     logger.debug("open -a %s 失败: %s", app_name, exc)
 
-    elif plat == "win32" and tool:
-        target_idx = explicit_index or "0"
-        try:
-            res = run_cmd(
-                [tool, "control", "-v", target_idx, "launch"],
-                capture_output=True,
-                text=True,
-                timeout=10.0,
-                check=False,
-            )
-            if getattr(res, "returncode", 1) == 0:
-                logger.info("已通过 MuMuManager 启动安卓实例: %s", target_idx)
-                launched = True
-        except Exception as exc:
-            logger.debug("调用 MuMuManager 启动失败: %s", exc)
+    elif plat == "win32":
+        win_kwargs: dict[str, Any] = {}
+        if sys.platform == "win32":
+            no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            if no_window:
+                win_kwargs["creationflags"] = no_window
+        if tool:
+            target_idx = explicit_index or "0"
+            try:
+                res = run_cmd(
+                    [tool, "control", "-v", target_idx, "launch"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10.0,
+                    check=False,
+                    **win_kwargs,
+                )
+                if getattr(res, "returncode", 1) == 0:
+                    logger.info("已通过 MuMuManager 启动安卓实例: %s", target_idx)
+                    launched = True
+            except Exception as exc:
+                logger.debug("调用 MuMuManager 启动失败: %s", exc)
+
+        if not launched:
+            for base in _windows_mumu_base_dirs():
+                for rel_exe in (r"shell\MuMuPlayer.exe", r"nx_main\MuMuNxMain.exe"):
+                    exe_path = f"{base}\\{rel_exe}"
+                    try:
+                        has_exe = exists_fn(exe_path)
+                    except OSError:
+                        has_exe = False
+                    if has_exe:
+                        try:
+                            subprocess.Popen(
+                                [exe_path],
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                **win_kwargs,
+                            )
+                            logger.info("已直接拉起 Windows MuMu 模拟器: %s", exe_path)
+                            launched = True
+                            break
+                        except Exception as exc:
+                            logger.debug("启动 %s 失败: %s", exe_path, exc)
+                if launched:
+                    break
 
     if not launched:
         logger.warning(
@@ -680,6 +773,28 @@ def shutdown_emulator(
                     host_closed = True
             except Exception as exc:
                 logger.debug("osascript 优雅退出 %s 失败: %s", app_name, exc)
+    elif plat == "win32":
+        win_tool = find_mumu_tool(platform="win32")
+        if win_tool:
+            win_kwargs: dict[str, Any] = {}
+            if sys.platform == "win32":
+                no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                if no_window:
+                    win_kwargs["creationflags"] = no_window
+            try:
+                res = run_cmd(
+                    [win_tool, "control", "-v", "all", "shutdown"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5.0,
+                    check=False,
+                    **win_kwargs,
+                )
+                if getattr(res, "returncode", 1) == 0:
+                    logger.info("已通过 MuMuManager 关闭模拟器实例")
+                    host_closed = True
+            except Exception as exc:
+                logger.debug("调用 MuMuManager 关闭失败: %s", exc)
 
     return adb_sent or host_closed
 

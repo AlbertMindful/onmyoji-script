@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import threading
 from typing import Any, Callable, Optional
 
@@ -25,14 +27,31 @@ _FALLBACK_BIN_PATHS = (
     "/usr/local/bin/cloudflared",
     "/usr/bin/cloudflared",
 )
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _windows_cloudflared_candidates() -> list[str]:
+    candidates: list[str] = [
+        str(_PROJECT_ROOT / "bin" / "cloudflared.exe"),
+        str(_PROJECT_ROOT / "cloudflared.exe"),
+    ]
+    for env_key in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        base = os.environ.get(env_key, "").strip()
+        if base:
+            candidates.append(str(Path(base) / "cloudflared" / "cloudflared.exe"))
+            candidates.append(str(Path(base) / "Cloudflare" / "cloudflared" / "cloudflared.exe"))
+    return candidates
 
 
 def find_cloudflared_binary() -> Optional[str]:
-    """查找本机已安装的 cloudflared 可执行文件路径。"""
-    found = shutil.which("cloudflared")
+    """查找本机已安装的 cloudflared 可执行文件路径（兼容 macOS / Windows / Linux）。"""
+    found = shutil.which("cloudflared") or shutil.which("cloudflared.exe")
     if found:
         return found
-    for candidate in _FALLBACK_BIN_PATHS:
+    candidates: list[str] = list(_FALLBACK_BIN_PATHS)
+    if sys.platform == "win32":
+        candidates = _windows_cloudflared_candidates() + candidates
+    for candidate in candidates:
         if Path(candidate).is_file():
             return candidate
     return None
@@ -108,7 +127,13 @@ class CloudflareTunnelManager:
                 binary = self._resolve_binary()
                 if not binary:
                     self._status = "error"
-                    self._error = "未检测到 cloudflared，请先执行 brew install cloudflared"
+                    if sys.platform == "win32":
+                        self._error = (
+                            "未检测到 cloudflared，请执行 winget install Cloudflare.cloudflared "
+                            "或将 cloudflared.exe 放入程序目录 bin/ 下"
+                        )
+                    else:
+                        self._error = "未检测到 cloudflared，请先执行 brew install cloudflared"
                     self._public_url = ""
                     return self.status_dict()
 
@@ -121,17 +146,23 @@ class CloudflareTunnelManager:
                     "--url",
                     f"{_HTTP_SCHEME}127.0.0.1:{target_port}",
                 ]
-                try:
-                    proc = subprocess.Popen(
-                        cmd,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.STDOUT,
-                        text=True,
-                        encoding="utf-8",
-                        errors="replace",
-                        bufsize=1,
-                        start_new_session=True,
+                popen_kwargs: dict[str, Any] = {
+                    "stdout": subprocess.PIPE,
+                    "stderr": subprocess.STDOUT,
+                    "text": True,
+                    "encoding": "utf-8",
+                    "errors": "replace",
+                    "bufsize": 1,
+                }
+                if sys.platform == "win32":
+                    popen_kwargs["creationflags"] = (
+                        getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+                        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
                     )
+                else:
+                    popen_kwargs["start_new_session"] = True
+                try:
+                    proc = subprocess.Popen(cmd, **popen_kwargs)
                 except OSError as exc:
                     self._status = "error"
                     self._error = f"启动 cloudflared 失败：{exc}"

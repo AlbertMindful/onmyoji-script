@@ -14,6 +14,7 @@ import re
 import secrets
 import socket
 import subprocess
+import sys
 from typing import Any, Optional
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -45,6 +46,12 @@ _IGNORED_IFACE_PREFIXES = (
     "ap",
     "gif",
     "stf",
+    "vethernet",
+    "vmware",
+    "virtualbox",
+    "wsl",
+    "hyper-v",
+    "loopback",
 )
 
 
@@ -55,12 +62,25 @@ def _build_url(host: str, port: int, *, token: Optional[str] = None) -> str:
     return base
 
 
+_IGNORED_IFACE_CONTAINS = (
+    "vethernet",
+    "vmware",
+    "virtualbox",
+    "wsl",
+    "hyper-v",
+    "loopback",
+)
+
+
 def _classify_ipv4(
     ip_str: str, iface: str = ""
 ) -> Optional[tuple[int, str, str]]:
     """过滤无效/代理虚拟/VM 网桥 IP，返回 (优先级, kind, 中文标签)。"""
     clean_iface = iface.strip().rstrip(":").lower()
-    if clean_iface and clean_iface.startswith(_IGNORED_IFACE_PREFIXES):
+    if clean_iface and (
+        clean_iface.startswith(_IGNORED_IFACE_PREFIXES)
+        or any(token in clean_iface for token in _IGNORED_IFACE_CONTAINS)
+    ):
         return None
     try:
         addr = ipaddress.IPv4Address(ip_str.strip())
@@ -111,6 +131,21 @@ def _parse_ip_addr_output(text: str) -> list[tuple[str, str]]:
     return results
 
 
+def _parse_ipconfig_output(text: str) -> list[tuple[str, str]]:
+    """解析 Windows `ipconfig` 输出（同时兼容中英文系统）。"""
+    results: list[tuple[str, str]] = []
+    cur_iface = ""
+    for line in text.splitlines():
+        if line and not line[0].isspace() and line.rstrip().endswith(":"):
+            cur_iface = line.rstrip()[:-1].strip()
+            continue
+        if "IPv4" in line:
+            m_ip = re.search(r":\s*(\d+\.\d+\.\d+\.\d+)", line)
+            if m_ip:
+                results.append((cur_iface, m_ip.group(1)))
+    return results
+
+
 def discover_remote_endpoints() -> list[dict[str, str]]:
     """探测本机可用于手机远程访问的 Tailscale 与局域网 IPv4 端点（自动过滤代理假 IP 与虚拟机网桥）。"""
     seen: dict[str, tuple[int, dict[str, str]]] = {}
@@ -131,18 +166,29 @@ def discover_remote_endpoints() -> list[dict[str, str]]:
                 },
             )
 
-    for cmd, parser in (
-        (["ifconfig"], _parse_ifconfig_output),
-        (["ip", "-4", "addr"], _parse_ip_addr_output),
-    ):
+    if sys.platform == "win32":
+        cmds: tuple[tuple[list[str], Any], ...] = (
+            (["ipconfig"], _parse_ipconfig_output),
+        )
+    else:
+        cmds = (
+            (["ifconfig"], _parse_ifconfig_output),
+            (["ip", "-4", "addr"], _parse_ip_addr_output),
+        )
+
+    run_kwargs: dict[str, Any] = {
+        "capture_output": True,
+        "text": True,
+        "errors": "replace",
+        "timeout": 1.5,
+        "check": False,
+    }
+    if sys.platform == "win32":
+        run_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+    for cmd, parser in cmds:
         try:
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=1.5,
-                check=False,
-            )
+            proc = subprocess.run(cmd, **run_kwargs)
             if proc.returncode == 0 and proc.stdout.strip():
                 for iface, ip in parser(proc.stdout):
                     _consider(ip, iface)

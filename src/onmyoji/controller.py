@@ -14,6 +14,7 @@ import os
 import random
 import struct
 import subprocess
+import sys
 import threading
 import time
 from typing import Any, Callable, Literal, Optional, Protocol, Sequence
@@ -319,12 +320,14 @@ class EvdevController:
 
     @staticmethod
     def _default_pipe_factory(cmd: list[str]) -> subprocess.Popen[bytes]:
-        return subprocess.Popen(
-            cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-        )
+        kwargs: dict[str, Any] = {
+            "stdin": subprocess.PIPE,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.PIPE,
+        }
+        if sys.platform == "win32":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        return subprocess.Popen(cmd, **kwargs)
 
     def _build_shell_command(self) -> list[str]:
         adb_bin = ensure_adb_executable() or "adb"

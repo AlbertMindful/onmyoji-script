@@ -70,8 +70,12 @@ class Template:
 
     @cached_property
     def image(self) -> np.ndarray:
-        """首次访问时读取并缓存在实例的__dict__中"""
-        img = cv2.imread(self.path)
+        """首次访问时读取并缓存在实例的__dict__中（兼容 Windows 中文路径）。"""
+        path_obj = Path(self.path)
+        if not path_obj.is_file():
+            raise FileNotFoundError(f"无法读取图片：{self.path}")
+        raw = np.fromfile(str(path_obj), dtype=np.uint8)
+        img = cv2.imdecode(raw, cv2.IMREAD_COLOR) if raw.size > 0 else None
         if img is None:
             raise FileNotFoundError(f"无法读取图片：{self.path}")
         return np.asarray(img)

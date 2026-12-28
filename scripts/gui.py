@@ -68,6 +68,12 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     args = parse_args()
     setup_logging(log_file=DEFAULT_LOG_FILE)
     host = args.host or ("0.0.0.0" if args.remote else "127.0.0.1")
