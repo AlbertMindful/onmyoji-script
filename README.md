@@ -11,7 +11,7 @@
 
 ## 快速开始
 
-**环境要求**：Python `>= 3.12`、可用 `adb`、模拟器推荐横屏 `1600 × 900`。
+**环境要求**：Python `>= 3.12`、可用 `adb`、模拟器推使用横屏 `1600 × 900`。
 
 ```bash
 python3.12 -m venv .venv
@@ -49,7 +49,7 @@ return_courtyard()
 | `ONMYOJI_TOUCH_NODE` | `/dev/input/event1` | `evdev` 输入设备节点 |
 | `ONMYOJI_TOUCH_ROTATION` | `90` | 触控坐标旋转角度：`0` / `90` / `270` |
 
-> 拟人保护参数集中收口于 `src/onmyoji/humanizer.py` 的 `HumanizerConfig`（每日上限、夜间休眠、不完美习惯/结算连点默认关闭，按需开启）。
+> 拟人保护参数集中收口于 `src/onmyoji/humanizer.py` 的 `HumanizerConfig`（每日上限与夜间休眠默认关闭，按需开启）。
 
 ## 目录结构
 

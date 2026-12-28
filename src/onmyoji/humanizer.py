@@ -3,7 +3,7 @@
 提供：
 1. `HumanizerConfig`（兼容别名 `HumanPacingConfig`）：集中管理状态机、多尺度休整、
    每日上限与作息黑名单（默认关闭）、Session Bias 重心漂移、视觉反应延迟、
-   动态轮询退避、低频不完美习惯（默认关闭）及同点连击熔断参数。
+   动态轮询退避、低频不完美习惯（默认开启）及同点连击熔断参数。
 2. `AttentionState` 状态机：`FOCUSED` / `DISTRACTED` / `FATIGUED` 替代纯线性疲劳，
    结合对数正态分布与长尾走神停顿计算操作延迟。
 3. 多尺度休整与作息控制：泊松/指数分布短停顿（5~20s）、中休整（40~90m -> 2~6m）、
@@ -186,8 +186,8 @@ class HumanizerConfig:
     dynamic_polling_enabled: bool = True
     dynamic_polling_range: tuple[float, float] = (0.8, 1.5)
 
-    # --- 低频不完美习惯与任务顺序微扰（默认关闭） ---
-    imperfect_habits_enabled: bool = False
+    # --- 低频不完美习惯（默认开启）与任务顺序微扰（默认关闭） ---
+    imperfect_habits_enabled: bool = True
     safe_misclick_prob: float = 0.008
     settlement_extra_tap_prob: float = 0.065
     settlement_extra_tap_delay_ms: tuple[int, int] = (120, 260)
@@ -638,7 +638,7 @@ class HumanBehaviorGuard:
         return max(low, min(high, target + jitter))
 
     def should_trigger_safe_misclick(self) -> bool:
-        """低频安全误触开关（默认关闭）。"""
+        """低频安全误触开关（随 imperfect_habits_enabled 默认开启）。"""
         if not self.config.enabled or not self.config.imperfect_habits_enabled:
             return False
         return self._rng.random() < max(0.0, self.config.safe_misclick_prob)

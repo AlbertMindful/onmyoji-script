@@ -131,7 +131,7 @@ def test_daily_limit_and_quiet_hours_default_off_and_work_when_enabled() -> None
     cfg_default = HumanizerConfig()
     assert cfg_default.daily_limit_enabled is False
     assert cfg_default.quiet_hours_enabled is False
-    assert cfg_default.imperfect_habits_enabled is False
+    assert cfg_default.imperfect_habits_enabled is True
     assert cfg_default.circuit_breaker_consecutive_threshold == 8
 
     # 开启作息黑名单（02:00~08:00），当前 03:30 应休眠 4.5 小时
