@@ -28,6 +28,7 @@ from onmyoji.humanizer import (
     HumanBehaviorGuard,
     perturb_independent_tasks,
 )
+from onmyoji.trajectory import ClickSample, sample_click
 from onmyoji.logger import DEFAULT_DATE_FORMAT, DEFAULT_FORMAT, get_logger
 import numpy as np
 
@@ -687,7 +688,7 @@ class TUILogHandler(logging.Handler):
 
 
 class _LiveControllerProxy:
-    """透明代理 Controller：叠加 Session Bias、记录黑匣子、接入连击熔断与可选拟人习惯。"""
+    """透明代理 Controller：叠加 Session Bias、记录黑匣子、接入连击熔断与独立结算不耐烦连点。"""
 
     def __init__(
         self,
@@ -700,6 +701,7 @@ class _LiveControllerProxy:
         consume_visual_reaction: Optional[Callable[[], float]] = None,
         on_circuit_breaker: Optional[Callable[[str, int], None]] = None,
         sleep_fn: Optional[Callable[[float], None]] = None,
+        raw_sleep_fn: Optional[Callable[[float], None]] = None,
     ) -> None:
         self._controller = controller
         self._recorder = recorder
@@ -709,6 +711,7 @@ class _LiveControllerProxy:
         self._consume_visual_reaction = consume_visual_reaction
         self._on_circuit_breaker = on_circuit_breaker
         self._sleep = sleep_fn or time.sleep
+        self._raw_sleep = raw_sleep_fn or sleep_fn or time.sleep
 
     def _apply_bias_and_clamp(
         self, point: Point, size: Size
@@ -722,7 +725,108 @@ class _LiveControllerProxy:
         rem_h = max(0, (half_h - abs(biased.y - point.y)) * 2)
         return biased, Size(height=rem_h, width=rem_w)
 
+    def _execute_settlement_rage_click(
+        self,
+        safe_center: Point,
+        safe_area: Size,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Point:
+        """执行独立的结算不耐烦连点（Rage Click / Multi-Tap）动作。
+
+        - 不走 `scale_delay()` 与视觉反应延迟，连点间隔使用 `_raw_sleep` 开环执行；
+        - 单次按压覆盖为 35~65ms，以第 1 次实际落点为圆心做 2~6px 小团簇漂移并严格 Clamp；
+        - 整套 2~4 连点在 `ClickCircuitBreaker` 中只计为 1 次逻辑点击。
+        """
+        assert self._human_guard is not None
+        call_point, call_size = self._apply_bias_and_clamp(safe_center, safe_area)
+        has_tap_sample = hasattr(self._controller, "tap_sample")
+
+        if has_tap_sample:
+            base_sample = sample_click(call_point, call_size, rng=self._human_guard._rng)
+            plan = self._human_guard.build_rage_click_plan(
+                anchor_point=base_sample.down_point,
+                safe_center=safe_center,
+                safe_area=safe_area,
+            )
+            first_sample = ClickSample(
+                down_point=plan.anchor_point,
+                up_point=base_sample.up_point,
+                press_duration_ms=plan.first_press_duration_ms,
+            )
+            first_res = self._controller.tap_sample(first_sample, post_delay=False)
+            first_pt = (
+                first_res
+                if hasattr(first_res, "x") and hasattr(first_res, "y")
+                else plan.anchor_point
+            )
+        else:
+            first_res = self._controller.click(call_point, call_size, *args, **kwargs)
+            first_pt = (
+                first_res
+                if hasattr(first_res, "x") and hasattr(first_res, "y")
+                else call_point
+            )
+            plan = self._human_guard.build_rage_click_plan(
+                anchor_point=Point(int(first_pt.x), int(first_pt.y)),
+                safe_center=safe_center,
+                safe_area=safe_area,
+            )
+
+        for tap in plan.extra_taps:
+            self._raw_sleep(tap.delay_before_ms / 1000.0)
+            if has_tap_sample:
+                self._controller.tap_sample(
+                    ClickSample(
+                        down_point=tap.down_point,
+                        up_point=tap.up_point,
+                        press_duration_ms=tap.press_duration_ms,
+                    ),
+                    post_delay=False,
+                )
+            else:
+                self._controller.click(
+                    tap.down_point, Size(height=0, width=0), *args, **kwargs
+                )
+
+        x = int(first_pt.x)
+        y = int(first_pt.y)
+        if self._recorder is not None:
+            self._recorder.record_event(
+                "rage_click",
+                f"({x}, {y}) x{plan.total_taps}",
+                x=x,
+                y=y,
+                taps=plan.total_taps,
+            )
+
+        cb_res = self._human_guard.circuit_breaker.record_click(
+            target=None,
+            x=x,
+            y=y,
+            timestamp=self._human_guard._now(),
+        )
+        if cb_res.tripped and self._on_circuit_breaker is not None:
+            self._on_circuit_breaker(cb_res.reason, cb_res.consecutive_count)
+        return Point(x, y)
+
     def click(self, point: Any, size: Any = None, *args: Any, **kwargs: Any) -> Any:
+        target_name = (
+            self._get_active_target() if self._get_active_target is not None else None
+        )
+        cur_scene = (
+            self._get_current_scene() if self._get_current_scene is not None else None
+        )
+        if (
+            self._human_guard is not None
+            and isinstance(point, Point)
+            and isinstance(size, Size)
+            and target_name is None
+            and cur_scene in (Scene.UNKNOWN, Scene.BATTLE_RUNNING)
+            and self._human_guard.should_trigger_settlement_rage_click(point, size)
+        ):
+            return self._execute_settlement_rage_click(point, size, *args, **kwargs)
+
         if self._consume_visual_reaction is not None:
             reaction = self._consume_visual_reaction()
             if reaction > 0.0:
@@ -753,9 +857,6 @@ class _LiveControllerProxy:
             self._recorder.record_event("click", f"({x}, {y})", x=x, y=y)
 
         if self._human_guard is not None and x is not None and y is not None:
-            target_name = (
-                self._get_active_target() if self._get_active_target is not None else None
-            )
             cb_res = self._human_guard.circuit_breaker.record_click(
                 target=target_name,
                 x=int(x),
@@ -764,15 +865,6 @@ class _LiveControllerProxy:
             )
             if cb_res.tripped and self._on_circuit_breaker is not None:
                 self._on_circuit_breaker(cb_res.reason, cb_res.consecutive_count)
-
-            cur_scene = (
-                self._get_current_scene() if self._get_current_scene is not None else None
-            )
-            if cur_scene in (Scene.UNKNOWN, Scene.BATTLE_RUNNING) and target_name is None:
-                extra_delay = self._human_guard.maybe_settlement_extra_tap_delay()
-                if extra_delay is not None and call_size is not None:
-                    self._sleep(extra_delay)
-                    self._controller.click(call_point, call_size, *args, **kwargs)
         return res
 
     def swipe(self, *args: Any, **kwargs: Any) -> Any:
@@ -796,6 +888,7 @@ class _LiveBotProxy:
             "_on_nav_error",
             "_human_guard",
             "_sleep_fn",
+            "_raw_sleep_fn",
             "_on_circuit_breaker",
             "_active_target",
             "_current_scene",
@@ -813,6 +906,7 @@ class _LiveBotProxy:
         on_nav_error: Optional[Callable[[Scene, Exception], None]] = None,
         human_guard: Optional[HumanBehaviorGuard] = None,
         sleep_fn: Optional[Callable[[float], None]] = None,
+        raw_sleep_fn: Optional[Callable[[float], None]] = None,
         on_circuit_breaker: Optional[Callable[[str, int], None]] = None,
     ) -> None:
         object.__setattr__(self, "_bot", bot)
@@ -822,6 +916,7 @@ class _LiveBotProxy:
         object.__setattr__(self, "_on_nav_error", on_nav_error)
         object.__setattr__(self, "_human_guard", human_guard)
         object.__setattr__(self, "_sleep_fn", sleep_fn)
+        object.__setattr__(self, "_raw_sleep_fn", raw_sleep_fn)
         object.__setattr__(self, "_on_circuit_breaker", on_circuit_breaker)
         object.__setattr__(self, "_active_target", None)
         object.__setattr__(self, "_current_scene", Scene.UNKNOWN)
@@ -892,6 +987,7 @@ class _LiveBotProxy:
                 consume_visual_reaction=self._take_pending_visual_reaction,
                 on_circuit_breaker=self._on_circuit_breaker,
                 sleep_fn=self._sleep_fn,
+                raw_sleep_fn=self._raw_sleep_fn,
             )
         return attr
 
@@ -1333,6 +1429,7 @@ class QueueExecutor:
                 on_nav_error=_on_live_nav_error,
                 human_guard=self._human_guard,
                 sleep_fn=_scaled_sleep,
+                raw_sleep_fn=self.controller.sleep,
                 on_circuit_breaker=_on_circuit_breaker,
             )
             live_bot_ref.append(bot)

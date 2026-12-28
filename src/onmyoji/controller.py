@@ -22,7 +22,7 @@ import adbutils
 
 from onmyoji.device import ensure_adb_executable
 from onmyoji.logger import get_logger
-from onmyoji.trajectory import EasingMode, sample_click, sample_swipe
+from onmyoji.trajectory import ClickSample, EasingMode, sample_click, sample_swipe
 from onmyoji.types.types import Point, Size
 
 logger = get_logger(__name__)
@@ -227,15 +227,20 @@ class ADBController:
         self._sleep = sleep_fn
         self._rng = rng if rng is not None else random.Random()
 
-    def click(self, x: Point, clickable_area: Size) -> Point:
-        sample = sample_click(x, clickable_area, rng=self._rng)
+    def tap_sample(self, sample: ClickSample, *, post_delay: bool = True) -> Point:
+        """直接按给定采样点与按压时长执行单次触控点击（不重新做 3-sigma 采样）。"""
         down_pt = sample.down_point
         up_pt = sample.up_point
         self.device.shell(
             f"input swipe {down_pt.x} {down_pt.y} {up_pt.x} {up_pt.y} {sample.press_duration_ms}"
         )
-        self._sleep(self._rng.uniform(0.02, 0.05))
+        if post_delay:
+            self._sleep(self._rng.uniform(0.02, 0.05))
         return down_pt
+
+    def click(self, x: Point, clickable_area: Size) -> Point:
+        sample = sample_click(x, clickable_area, rng=self._rng)
+        return self.tap_sample(sample, post_delay=True)
 
     def swipe(self, start: Point, end: Point, duration: float = 0.5) -> None:
         """模拟手指在屏幕上从 start 滑动到 end。"""
@@ -426,8 +431,8 @@ class EvdevController:
         if remaining > 0.0:
             self._sleep(remaining)
 
-    def click(self, x: Point, clickable_area: Size) -> Point:
-        sample = sample_click(x, clickable_area, rng=self._rng)
+    def tap_sample(self, sample: ClickSample, *, post_delay: bool = True) -> Point:
+        """直接按给定采样点与按压时长执行单次 evdev 触控点击（不重新做 3-sigma 采样）。"""
         down_rx, down_ry = self.mapper.map_point(sample.down_point)
         up_rx, up_ry = self.mapper.map_point(sample.up_point)
 
@@ -461,10 +466,15 @@ class EvdevController:
                 if not self.auto_fallback or not isinstance(exc, OSError):
                     raise
                 logger.warning("evdev 点击失败，自动降级为 ADB input swipe: %s", exc)
-                return self._fallback.click(x, clickable_area)
+                return self._fallback.tap_sample(sample, post_delay=post_delay)
 
-        self._sleep(self._rng.uniform(0.02, 0.05))
+        if post_delay:
+            self._sleep(self._rng.uniform(0.02, 0.05))
         return sample.down_point
+
+    def click(self, x: Point, clickable_area: Size) -> Point:
+        sample = sample_click(x, clickable_area, rng=self._rng)
+        return self.tap_sample(sample, post_delay=True)
 
     def swipe(self, start: Point, end: Point, duration: float = 0.5) -> None:
         trajectory = sample_swipe(

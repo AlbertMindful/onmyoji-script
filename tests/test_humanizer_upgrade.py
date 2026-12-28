@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime
+import math
 import random
 from typing import Any
 
@@ -16,10 +18,13 @@ from onmyoji.humanizer import (
     HumanBehaviorGuard,
     HumanizerConfig,
     SETTLEMENT_CLICK_POOL,
+    SETTLEMENT_SAFE_ZONES,
+    is_in_settlement_safe_zone,
     perturb_independent_tasks,
     pick_settlement_click_zone,
 )
 from onmyoji.tasks.exploration import ExplorationConfig, ExplorationStats
+from onmyoji.trajectory import ClickSample
 from onmyoji.tui.runner import (
     ExecutionController,
     QueueExecutor,
@@ -334,3 +339,269 @@ def test_proxy_applies_session_bias_strict_clamp_and_circuit_breaker_recovery_st
     assert snap.run_state is RunState.IDLE
     assert snap.last_stop_reason == "连击熔断停止"
     assert "熔断安全停止" in snap.progress_text
+
+
+def test_rage_click_weighted_count_distribution() -> None:
+    cfg = HumanizerConfig(imperfect_habits_enabled=True)
+    assert cfg.rage_click_extra_tap_weights == ((1, 0.40), (2, 0.40), (3, 0.20))
+    assert cfg.rage_click_interval_ms == (120, 250)
+    assert cfg.rage_click_final_buffer_ms == (30, 60)
+    assert cfg.rage_click_press_ms == (35, 65)
+    assert cfg.rage_click_cluster_drift_px == (2.0, 6.0)
+
+    guard = HumanBehaviorGuard(cfg, time_fn=lambda: 0.0, rng=random.Random(2026))
+    samples = [guard.sample_rage_click_extra_count() for _ in range(3000)]
+    counts = Counter(samples)
+    assert set(counts.keys()) == {1, 2, 3}
+    assert 0.36 <= counts[1] / len(samples) <= 0.44
+    assert 0.36 <= counts[2] / len(samples) <= 0.44
+    assert 0.16 <= counts[3] / len(samples) <= 0.24
+
+
+def test_rage_click_short_press_open_loop_pacing_and_bypass_regular_delays() -> None:
+    clock = [0.0]
+    scaled_sleeps: list[float] = []
+    raw_sleeps: list[float] = []
+    scale_delay_calls = [0]
+    visual_reaction_calls = [0]
+    tap_samples: list[ClickSample] = []
+
+    class _SpyGuard(HumanBehaviorGuard):
+        def scale_delay(self, seconds: float) -> float:
+            scale_delay_calls[0] += 1
+            return super().scale_delay(seconds)
+
+    guard = _SpyGuard(
+        HumanizerConfig(
+            enabled=True,
+            imperfect_habits_enabled=True,
+            settlement_extra_tap_prob=1.0,
+            rage_click_extra_tap_weights=((3, 1.0),),
+            visual_reaction_enabled=True,
+            visual_reaction_ms=(300, 500),
+            session_bias_enabled=False,
+        ),
+        time_fn=lambda: clock[0],
+        rng=random.Random(42),
+    )
+
+    class _SampleCtrl:
+        def tap_sample(self, sample: ClickSample, *, post_delay: bool = True) -> Point:
+            assert post_delay is False
+            tap_samples.append(sample)
+            return sample.down_point
+
+        def click(self, pt: Point, area: Size) -> Point:
+            raise AssertionError("Rage Click 应直发 tap_sample，不应走常规 click 采样")
+
+        def swipe(self, start: Point, end: Point, duration: float = 0.5) -> None:
+            pass
+
+    def _fake_scaled_sleep(sec: float) -> None:
+        scaled_sleeps.append(sec)
+        clock[0] += sec
+
+    def _fake_raw_sleep(sec: float) -> None:
+        raw_sleeps.append(sec)
+        clock[0] += sec
+
+    def _fake_visual_reaction() -> float:
+        visual_reaction_calls[0] += 1
+        return 0.40
+
+    zone_center, zone_size = SETTLEMENT_CLICK_POOL[0]
+    proxy = _LiveControllerProxy(
+        _SampleCtrl(),
+        human_guard=guard,
+        get_active_target=lambda: None,
+        get_current_scene=lambda: Scene.UNKNOWN,
+        consume_visual_reaction=_fake_visual_reaction,
+        sleep_fn=_fake_scaled_sleep,
+        raw_sleep_fn=_fake_raw_sleep,
+    )
+
+    proxy.click(zone_center, zone_size)
+
+    # 总计 1 + 3 = 4 次点击，全部短按压 35~65ms
+    assert len(tap_samples) == 4
+    assert all(35 <= s.press_duration_ms <= 65 for s in tap_samples)
+
+    # 连点内部完全绕过 scale_delay 与 250~500ms 视觉反应延迟
+    assert scale_delay_calls[0] == 0
+    assert scaled_sleeps == []
+    assert visual_reaction_calls[0] == 0
+
+    # 开环间隔前快后慢：前两次在 120~250ms 且非递减，最后一次含 30~60ms 缓冲（150~310ms 且严格慢于前一次）
+    assert len(raw_sleeps) == 3
+    ms_intervals = [int(round(s * 1000)) for s in raw_sleeps]
+    assert 120 <= ms_intervals[0] <= 250
+    assert 120 <= ms_intervals[1] <= 250
+    assert ms_intervals[0] <= ms_intervals[1]
+    assert 150 <= ms_intervals[2] <= 310
+    assert ms_intervals[2] >= ms_intervals[1] + 30
+
+
+def test_rage_click_cluster_drift_and_strict_boundary_clamp() -> None:
+    guard = HumanBehaviorGuard(
+        HumanizerConfig(
+            enabled=True,
+            imperfect_habits_enabled=True,
+            rage_click_cluster_drift_px=(2.0, 6.0),
+        ),
+        time_fn=lambda: 0.0,
+        rng=random.Random(101),
+    )
+    center, area = Point(180, 320), Size(height=140, width=160)
+    x_min, x_max = center.x - area.width // 2, center.x + area.width // 2
+    y_min, y_max = center.y - area.height // 2, center.y + area.height // 2
+
+    # 1. 安全区内部落点：每次补点相对首点偏移严格在 2~6px 且落在安全区内
+    interior_anchor = Point(180, 320)
+    for _ in range(50):
+        plan = guard.build_rage_click_plan(interior_anchor, center, area, extra_count=3)
+        assert plan.total_taps == 4
+        for tap in plan.extra_taps:
+            dist = math.hypot(
+                tap.down_point.x - interior_anchor.x,
+                tap.down_point.y - interior_anchor.y,
+            )
+            assert 2.0 <= dist <= 6.0
+            assert x_min <= tap.down_point.x <= x_max
+            assert y_min <= tap.down_point.y <= y_max
+            assert x_min <= tap.up_point.x <= x_max
+            assert y_min <= tap.up_point.y <= y_max
+
+    # 2. 安全区右下角极值落点：补点必须严格 Clamp 在边界内，绝不越界
+    corner_anchor = Point(x_max, y_max)
+    for _ in range(50):
+        plan = guard.build_rage_click_plan(corner_anchor, center, area, extra_count=3)
+        for tap in plan.extra_taps:
+            assert x_min <= tap.down_point.x <= x_max
+            assert y_min <= tap.down_point.y <= y_max
+            assert x_min <= tap.up_point.x <= x_max
+            assert y_min <= tap.up_point.y <= y_max
+            dist = math.hypot(
+                tap.down_point.x - corner_anchor.x,
+                tap.down_point.y - corner_anchor.y,
+            )
+            assert dist <= 6.0
+
+
+def test_rage_click_circuit_breaker_counts_as_single_logical_click() -> None:
+    clock = [0.0]
+    physical_taps: list[ClickSample] = []
+    cb_tripped = [False]
+
+    guard = HumanBehaviorGuard(
+        HumanizerConfig(
+            enabled=True,
+            imperfect_habits_enabled=True,
+            settlement_extra_tap_prob=1.0,
+            rage_click_extra_tap_weights=((3, 1.0),),  # 每次触发 4 连点
+            circuit_breaker_enabled=True,
+            circuit_breaker_consecutive_threshold=8,
+            session_bias_enabled=False,
+        ),
+        time_fn=lambda: clock[0],
+        rng=random.Random(77),
+    )
+
+    class _SampleCtrl:
+        def tap_sample(self, sample: ClickSample, *, post_delay: bool = True) -> Point:
+            physical_taps.append(sample)
+            return sample.down_point
+
+        def click(self, pt: Point, area: Size) -> Point:
+            return pt
+
+    # 选取白名单安全区内的 20x20 小子区，确保两次首点必然落在 36px 熔断半径内
+    zone_center, zone_size = SETTLEMENT_SAFE_ZONES[0][0], Size(height=20, width=20)
+    proxy = _LiveControllerProxy(
+        _SampleCtrl(),
+        human_guard=guard,
+        get_active_target=lambda: None,
+        get_current_scene=lambda: Scene.UNKNOWN,
+        on_circuit_breaker=lambda reason, cnt: cb_tripped.__setitem__(0, True),
+        raw_sleep_fn=lambda sec: clock.__setitem__(0, clock[0] + sec),
+    )
+
+    # 连续两次结算都触发 4 连点（共 8 次物理点击），熔断器只应计为 2 次逻辑点击，绝不误触发 8 次阈值
+    proxy.click(zone_center, zone_size)
+    assert len(physical_taps) == 4
+    assert guard.circuit_breaker.consecutive_count == 1
+    assert len(guard.circuit_breaker.window) == 1
+
+    proxy.click(zone_center, zone_size)
+    assert len(physical_taps) == 8
+    assert guard.circuit_breaker.consecutive_count == 2
+    assert len(guard.circuit_breaker.window) == 2
+    assert cb_tripped[0] is False
+
+
+def test_rage_click_attention_state_coupling_and_whitelist() -> None:
+    clock = [0.0]
+    guard = HumanBehaviorGuard(
+        HumanizerConfig(
+            enabled=True,
+            imperfect_habits_enabled=True,
+            settlement_extra_tap_prob=0.50,
+            rage_click_fatigued_prob_scale=0.40,
+            focused_duration_minutes=(60.0, 60.0),
+            fatigued_duration_minutes=(60.0, 60.0),
+            distracted_duration_minutes=(60.0, 60.0),
+        ),
+        time_fn=lambda: clock[0],
+        rng=random.Random(314),
+    )
+
+    # 所有白名单安全区均避开战败弹窗区 (x=340..1260, y=500..750) 且能通过白名单校验
+    for z_center, z_size in SETTLEMENT_SAFE_ZONES:
+        x1, x2 = z_center.x - z_size.width // 2, z_center.x + z_size.width // 2
+        y1, y2 = z_center.y - z_size.height // 2, z_center.y + z_size.height // 2
+        assert not (not (x2 < 340 or x1 > 1260) and not (y2 < 500 or y1 > 750))
+        assert is_in_settlement_safe_zone(z_center, z_size) is True
+
+    # 非白名单区域（例如战败区或战斗操作区）强制拒绝
+    non_safe_center, non_safe_size = Point(800, 620), Size(height=80, width=160)
+    assert is_in_settlement_safe_zone(non_safe_center, non_safe_size) is False
+    guard._set_attention_state(AttentionState.FOCUSED, clock[0])
+    assert all(
+        guard.plan_settlement_rage_click(non_safe_center, non_safe_center, non_safe_size) is None
+        for _ in range(100)
+    )
+
+    safe_center, safe_size = SETTLEMENT_SAFE_ZONES[0]
+    # FOCUSED 态：按配置概率正常触发 (0.50)
+    guard._set_attention_state(AttentionState.FOCUSED, clock[0])
+    assert guard.rage_click_probability() == pytest.approx(0.50)
+    focused_hits = sum(
+        1 for _ in range(1000) if guard.should_trigger_settlement_rage_click(safe_center, safe_size)
+    )
+    assert 440 <= focused_hits <= 560
+
+    # FATIGUED 态：降低触发概率 (0.50 * 0.40 = 0.20)
+    guard._set_attention_state(AttentionState.FATIGUED, clock[0])
+    assert guard.rage_click_probability() == pytest.approx(0.20)
+    fatigued_hits = sum(
+        1 for _ in range(1000) if guard.should_trigger_settlement_rage_click(safe_center, safe_size)
+    )
+    assert 150 <= fatigued_hits <= 250
+    assert fatigued_hits < focused_hits
+
+    # DISTRACTED（摸鱼态）：触发概率强制为 0，即使配置概率 1.0 也绝不触发
+    guard_distracted = HumanBehaviorGuard(
+        HumanizerConfig(
+            enabled=True,
+            imperfect_habits_enabled=True,
+            settlement_extra_tap_prob=1.0,
+            distracted_duration_minutes=(60.0, 60.0),
+        ),
+        time_fn=lambda: clock[0],
+        rng=random.Random(999),
+    )
+    guard_distracted._set_attention_state(AttentionState.DISTRACTED, clock[0])
+    assert guard_distracted.rage_click_probability() == 0.0
+    assert all(
+        guard_distracted.plan_settlement_rage_click(safe_center, safe_center, safe_size) is None
+        for _ in range(500)
+    )

@@ -74,6 +74,55 @@ SETTLEMENT_CLICK_POOL: tuple[tuple[Point, Size], ...] = (
     (Point(800, 140), Size(height=90, width=420)),
 )
 
+# 结算安全区白名单（含各副本 _SETTLEMENT_ZONES，严格避开战败弹窗按钮区）
+SETTLEMENT_SAFE_ZONES: tuple[tuple[Point, Size], ...] = SETTLEMENT_CLICK_POOL + (
+    (Point(1440, 640), Size(height=140, width=110)),
+    (Point(800, 845), Size(height=44, width=240)),
+    (Point(165, 580), Size(height=140, width=110)),
+)
+
+
+def is_in_settlement_safe_zone(
+    center: Point, clickable_area: Optional[Size] = None
+) -> bool:
+    """判断给定点击区域是否完全落在结算安全区白名单内。"""
+    half_w = max(0, int(clickable_area.width) // 2) if clickable_area is not None else 0
+    half_h = max(0, int(clickable_area.height) // 2) if clickable_area is not None else 0
+    tx1, tx2 = center.x - half_w, center.x + half_w
+    ty1, ty2 = center.y - half_h, center.y + half_h
+
+    for z_center, z_size in SETTLEMENT_SAFE_ZONES:
+        zw = max(0, int(z_size.width) // 2)
+        zh = max(0, int(z_size.height) // 2)
+        zx1, zx2 = z_center.x - zw, z_center.x + zw
+        zy1, zy2 = z_center.y - zh, z_center.y + zh
+        if zx1 <= tx1 and tx2 <= zx2 and zy1 <= ty1 and ty2 <= zy2:
+            return True
+    return False
+
+
+@dataclass(frozen=True)
+class RageClickTap:
+    """不耐烦连点（Rage Click / Multi-Tap）序列中的单次补点动作。"""
+
+    down_point: Point
+    up_point: Point
+    press_duration_ms: int
+    delay_before_ms: int
+
+
+@dataclass(frozen=True)
+class RageClickPlan:
+    """独立的结算不耐烦连点执行计划（首点 + 1~3 次小团簇补点）。"""
+
+    anchor_point: Point
+    first_press_duration_ms: int
+    extra_taps: tuple[RageClickTap, ...]
+
+    @property
+    def total_taps(self) -> int:
+        return 1 + len(self.extra_taps)
+
 
 @dataclass(frozen=True)
 class HumanizerConfig:
@@ -143,6 +192,18 @@ class HumanizerConfig:
     settlement_extra_tap_prob: float = 0.065
     settlement_extra_tap_delay_ms: tuple[int, int] = (120, 260)
     daily_task_order_perturbation_enabled: bool = False
+
+    # --- 结算不耐烦连点（Rage Click / Multi-Tap） ---
+    rage_click_extra_tap_weights: tuple[tuple[int, float], ...] = (
+        (1, 0.40),
+        (2, 0.40),
+        (3, 0.20),
+    )
+    rage_click_interval_ms: tuple[int, int] = (120, 250)
+    rage_click_final_buffer_ms: tuple[int, int] = (30, 60)
+    rage_click_press_ms: tuple[int, int] = (35, 65)
+    rage_click_cluster_drift_px: tuple[float, float] = (2.0, 6.0)
+    rage_click_fatigued_prob_scale: float = 0.40
 
     # --- 同点连击熔断保护 ---
     circuit_breaker_enabled: bool = True
@@ -582,13 +643,174 @@ class HumanBehaviorGuard:
             return False
         return self._rng.random() < max(0.0, self.config.safe_misclick_prob)
 
-    def maybe_settlement_extra_tap_delay(self) -> Optional[float]:
-        """结算页低频多点一次延迟（120~260ms，默认关闭）。"""
+    def rage_click_probability(self) -> float:
+        """按当前注意力状态计算结算不耐烦连点的有效触发概率。
+
+        - `FOCUSED`：按 `settlement_extra_tap_prob` 正常触发；
+        - `FATIGUED`：按 `rage_click_fatigued_prob_scale` 降低触发概率；
+        - `DISTRACTED`（摸鱼态）：强制为 `0.0`。
+        """
         if not self.config.enabled or not self.config.imperfect_habits_enabled:
+            return 0.0
+        base_prob = max(0.0, float(self.config.settlement_extra_tap_prob))
+        if base_prob <= 0.0:
+            return 0.0
+        state = self.attention_state
+        if state is AttentionState.DISTRACTED:
+            return 0.0
+        if state is AttentionState.FATIGUED:
+            scale = max(0.0, min(1.0, float(self.config.rage_click_fatigued_prob_scale)))
+            return base_prob * scale
+        return base_prob
+
+    def should_trigger_settlement_rage_click(
+        self,
+        safe_center: Point,
+        safe_area: Optional[Size] = None,
+    ) -> bool:
+        """校验结算安全区白名单与注意力状态概率，判断是否触发不耐烦连点。"""
+        if not is_in_settlement_safe_zone(safe_center, safe_area):
+            return False
+        prob = self.rage_click_probability()
+        if prob <= 0.0:
+            return False
+        return self._rng.random() < prob
+
+    def sample_rage_click_extra_count(self) -> int:
+        """按配置权重随机抽取额外补点次数（默认 +1:40%, +2:40%, +3:20%）。"""
+        pairs = [
+            (max(1, int(cnt)), max(0.0, float(weight)))
+            for cnt, weight in self.config.rage_click_extra_tap_weights
+            if weight > 0.0
+        ]
+        if not pairs:
+            return 1
+        counts = [p[0] for p in pairs]
+        weights = [p[1] for p in pairs]
+        return int(self._rng.choices(counts, weights=weights, k=1)[0])
+
+    def _sample_rage_click_press_ms(self) -> int:
+        lo, hi = self.config.rage_click_press_ms
+        lo_i = max(1, int(min(lo, hi)))
+        hi_i = max(lo_i, int(max(lo, hi)))
+        return self._rng.randint(lo_i, hi_i)
+
+    def _sample_cluster_point(
+        self,
+        anchor: Point,
+        *,
+        x_min: int,
+        x_max: int,
+        y_min: int,
+        y_max: int,
+    ) -> Point:
+        """以首次实际落点为圆心叠加 2~6px 微小随机偏移，并严格 Clamp 在安全区内。"""
+        d_lo, d_hi = self.config.rage_click_cluster_drift_px
+        lo = max(0.0, float(min(d_lo, d_hi)))
+        hi = max(lo, float(max(d_lo, d_hi)))
+
+        dx, dy = 0, 0
+        for _ in range(16):
+            radius = self._rng.uniform(lo, hi)
+            angle = self._rng.uniform(0.0, 2.0 * math.pi)
+            cand_dx = int(round(radius * math.cos(angle)))
+            cand_dy = int(round(radius * math.sin(angle)))
+            dist = math.hypot(cand_dx, cand_dy)
+            if lo <= dist <= hi:
+                dx, dy = cand_dx, cand_dy
+                break
+        else:
+            step = max(1, int(round(lo)))
+            dx, dy = self._rng.choice(((step, 0), (-step, 0), (0, step), (0, -step)))
+
+        px = max(x_min, min(x_max, anchor.x + dx))
+        py = max(y_min, min(y_max, anchor.y + dy))
+        return Point(px, py)
+
+    def build_rage_click_plan(
+        self,
+        anchor_point: Point,
+        safe_center: Point,
+        safe_area: Size,
+        *,
+        extra_count: Optional[int] = None,
+    ) -> RageClickPlan:
+        """构造独立的结算不耐烦连点计划（不走 scale_delay 与视觉反应延迟）。
+
+        - 额外补点次数按配置权重随机 `1~3` 次（总计 `2~4` 连点）；
+        - 间隔开环随机 `120~250ms` 且呈前快后慢分布，最后一次补点额外增加 `30~60ms` 收势缓冲；
+        - 按压时长覆盖为 `35~65ms`；
+        - 补点落点以 `anchor_point` 为圆心偏移 `2~6px` 并严格 Clamp 在安全点击区域内。
+        """
+        count = (
+            max(1, int(extra_count))
+            if extra_count is not None
+            else self.sample_rage_click_extra_count()
+        )
+        half_w = max(0, int(safe_area.width) // 2)
+        half_h = max(0, int(safe_area.height) // 2)
+        x_min, x_max = safe_center.x - half_w, safe_center.x + half_w
+        y_min, y_max = safe_center.y - half_h, safe_center.y + half_h
+        clamped_anchor = Point(
+            max(x_min, min(x_max, anchor_point.x)),
+            max(y_min, min(y_max, anchor_point.y)),
+        )
+
+        iv_lo, iv_hi = self.config.rage_click_interval_ms
+        iv_lo_i = max(1, int(min(iv_lo, iv_hi)))
+        iv_hi_i = max(iv_lo_i, int(max(iv_lo, iv_hi)))
+        base_intervals = sorted(
+            self._rng.randint(iv_lo_i, iv_hi_i) for _ in range(count)
+        )
+
+        buf_lo, buf_hi = self.config.rage_click_final_buffer_ms
+        buf_lo_i = max(0, int(min(buf_lo, buf_hi)))
+        buf_hi_i = max(buf_lo_i, int(max(buf_lo, buf_hi)))
+        base_intervals[-1] += self._rng.randint(buf_lo_i, buf_hi_i)
+
+        extra_taps: list[RageClickTap] = []
+        for delay_ms in base_intervals:
+            down_pt = self._sample_cluster_point(
+                clamped_anchor,
+                x_min=x_min,
+                x_max=x_max,
+                y_min=y_min,
+                y_max=y_max,
+            )
+            up_x = max(x_min, min(x_max, down_pt.x + self._rng.randint(-1, 1)))
+            up_y = max(y_min, min(y_max, down_pt.y + self._rng.randint(-1, 1)))
+            extra_taps.append(
+                RageClickTap(
+                    down_point=down_pt,
+                    up_point=Point(up_x, up_y),
+                    press_duration_ms=self._sample_rage_click_press_ms(),
+                    delay_before_ms=delay_ms,
+                )
+            )
+
+        return RageClickPlan(
+            anchor_point=clamped_anchor,
+            first_press_duration_ms=self._sample_rage_click_press_ms(),
+            extra_taps=tuple(extra_taps),
+        )
+
+    def plan_settlement_rage_click(
+        self,
+        anchor_point: Point,
+        safe_center: Point,
+        safe_area: Size,
+    ) -> Optional[RageClickPlan]:
+        """在满足白名单与注意力状态概率时返回完整的不耐烦连点计划，否则返回 None。"""
+        if not self.should_trigger_settlement_rage_click(safe_center, safe_area):
             return None
-        if self._rng.random() >= max(0.0, self.config.settlement_extra_tap_prob):
+        return self.build_rage_click_plan(anchor_point, safe_center, safe_area)
+
+    def maybe_settlement_extra_tap_delay(self) -> Optional[float]:
+        """兼容旧接口：按当前状态概率返回单次开环额外点击延迟。"""
+        prob = self.rage_click_probability()
+        if prob <= 0.0 or self._rng.random() >= prob:
             return None
-        lo, hi = self.config.settlement_extra_tap_delay_ms
+        lo, hi = self.config.rage_click_interval_ms
         return self._rng.uniform(lo, hi) / 1000.0
 
     def is_in_quiet_hours(self, dt: Optional[datetime] = None) -> bool:
