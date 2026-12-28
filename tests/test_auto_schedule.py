@@ -288,8 +288,21 @@ def test_dsl_schedule_high_level_and_low_level() -> None:
     ir = compile_high_level_dsl("schedule light\nreturn courtyard\n")
     assert 'set_schedule("light")' in ir
 
-    ir_cn = compile_high_level_dsl("schedule 活动\n")
-    assert 'set_schedule("event")' in ir_cn
+    ir_med = compile_high_level_dsl("schedule medium\n")
+    assert 'set_schedule("auto")' in ir_med
+
+    ir_heavy = compile_high_level_dsl("schedule heavy\n")
+    assert 'set_schedule("event")' in ir_heavy
+
+    ir_cn_med = compile_high_level_dsl("schedule 中度\n")
+    assert 'set_schedule("auto")' in ir_cn_med
+
+    ir_cn_heavy = compile_high_level_dsl("schedule 重度\n")
+    assert 'set_schedule("event")' in ir_cn_heavy
+
+    # 兼容旧名称
+    ir_cn_legacy = compile_high_level_dsl("schedule 活动\n")
+    assert 'set_schedule("event")' in ir_cn_legacy
 
     with pytest.raises(HighLevelSyntaxError):
         compile_high_level_dsl("schedule turbo\n")
@@ -300,8 +313,10 @@ def test_dsl_schedule_high_level_and_low_level() -> None:
         run_realm_raid=lambda cfg: None,  # type: ignore[arg-type,return-value]
         set_schedule=recorded.append,
     )
-    st: ScriptState = interp.execute('schedule light\nlog(schedule_profile)\nset_schedule("event")\n')
-    assert recorded == ["light", "event"]
+    st: ScriptState = interp.execute(
+        'schedule light\nlog(schedule_profile)\nschedule medium\nset_schedule("heavy")\n'
+    )
+    assert recorded == ["light", "auto", "event"]
     assert st.schedule_profile == "event"
 
     with pytest.raises(ScriptRuntimeError):
@@ -315,6 +330,13 @@ def test_queue_store_persists_schedule_profile(tmp_path: Path) -> None:
     assert store.load_schedule_profile() is ScheduleProfile.LIGHT
     tasks, ret = store.load()
     assert tasks == [] and ret is False
+    assert ScheduleProfile.LIGHT.label == "轻度"
+    assert ScheduleProfile.AUTO.label == "中度"
+    assert ScheduleProfile.EVENT.label == "重度"
+    assert normalize_schedule_profile("medium") is ScheduleProfile.AUTO
+    assert normalize_schedule_profile("heavy") is ScheduleProfile.EVENT
+    assert normalize_schedule_profile("中度") is ScheduleProfile.AUTO
+    assert normalize_schedule_profile("重度") is ScheduleProfile.EVENT
     assert normalize_schedule_profile("活动") is ScheduleProfile.EVENT
 
 

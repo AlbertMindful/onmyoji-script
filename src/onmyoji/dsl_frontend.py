@@ -54,9 +54,13 @@ _AWAKENING_DUNGEONS: dict[str, str] = {
 _BUFF_NAMES: frozenset[str] = frozenset({"exp", "coin", "drop"})
 _SCHEDULE_PROFILES: dict[str, str] = {
     "light": "light",
+    "medium": "auto",
+    "heavy": "event",
     "auto": "auto",
     "event": "event",
     "轻度": "light",
+    "中度": "auto",
+    "重度": "event",
     "自动": "auto",
     "活动": "event",
 }
@@ -784,7 +788,7 @@ class _Compiler:
             norm_profile = _SCHEDULE_PROFILES.get(raw_profile.lower())
             if norm_profile is None:
                 raise HighLevelSyntaxError(
-                    f"Line {lineno}: Unknown schedule profile {raw_profile!r}; expected light/auto/event (or 轻度/自动/活动)"
+                    f"Line {lineno}: Unknown schedule profile {raw_profile!r}; expected light/medium/heavy (or 轻度/中度/重度)"
                 )
             return [f'set_schedule("{norm_profile}")'], False
         call_expr, returns_task_result = self._compile_action(text, lineno)

@@ -361,6 +361,8 @@ _DSL_MODIFIER_NAMES = frozenset(
         "leader",
         "member",
         "light",
+        "medium",
+        "heavy",
         "auto",
         "event",
         "manual",
@@ -3027,8 +3029,8 @@ class OnmyojiTUI(App[None]):
             yield Select(
                 [
                     ("节奏:轻度", ScheduleProfile.LIGHT.value),
-                    ("节奏:自动", ScheduleProfile.AUTO.value),
-                    ("节奏:活动", ScheduleProfile.EVENT.value),
+                    ("节奏:中度", ScheduleProfile.AUTO.value),
+                    ("节奏:重度", ScheduleProfile.EVENT.value),
                 ],
                 value=self._schedule_profile.value,
                 allow_blank=False,

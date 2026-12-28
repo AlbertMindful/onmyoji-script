@@ -8,7 +8,7 @@
 
 运行方式（确保模拟器已连接 ADB，默认自动使用 evdev 拟人触控并支持三档托管节奏）：
     .venv/bin/python scripts/demo_daily_routine.py
-    .venv/bin/python scripts/demo_daily_routine.py --buff exp --difficulty 困难 --schedule auto
+    .venv/bin/python scripts/demo_daily_routine.py --buff exp --difficulty 困难 --schedule medium
 """
 
 from __future__ import annotations
@@ -247,9 +247,9 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--schedule",
-        choices=("light", "auto", "event"),
-        default="auto",
-        help="托管节奏档位：light（轻度）/ auto（自动）/ event（活动），默认 auto",
+        choices=("light", "medium", "heavy", "auto", "event"),
+        default="medium",
+        help="托管节奏档位：light（轻度）/ medium（中度）/ heavy（重度），默认 medium",
     )
     parser.add_argument(
         "--log-file",

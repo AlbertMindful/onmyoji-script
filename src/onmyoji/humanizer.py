@@ -463,7 +463,7 @@ class HumanBehaviorGuard:
     def set_extra_fatigue_weight_fn(
         self, fn: Optional[Callable[[], float]]
     ) -> None:
-        """设置外部倦怠权重增益回调（供托管调度器在活动档后期拉高倦怠权重）。"""
+        """设置外部倦怠权重增益回调（供托管调度器在重度档后期拉高倦怠权重）。"""
         self._extra_fatigue_weight_fn = fn
 
     def reset_after_offline(self) -> None:

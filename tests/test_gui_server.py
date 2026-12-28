@@ -175,7 +175,7 @@ def test_remote_token_auth_enforced(tmp_path: Path):
 def test_schedule_profile_and_queue_crud(gui_env):
     server_stub, _service = gui_env
 
-    # 1. 切换三档托管节奏
+    # 1. 切换三档托管节奏（轻度 / 中度 / 重度）
     st, _, state = _dispatch(
         server_stub, "PUT", "/api/schedule", payload={"profile": "light"}
     )
@@ -184,10 +184,18 @@ def test_schedule_profile_and_queue_crud(gui_env):
     assert state["schedule_profile_label"] == "轻度"
 
     st, _, state = _dispatch(
-        server_stub, "PUT", "/api/schedule", payload={"profile": "event"}
+        server_stub, "PUT", "/api/schedule", payload={"profile": "medium"}
+    )
+    assert st == 200
+    assert state["schedule_profile"] == "auto"
+    assert state["schedule_profile_label"] == "中度"
+
+    st, _, state = _dispatch(
+        server_stub, "PUT", "/api/schedule", payload={"profile": "heavy"}
     )
     assert st == 200
     assert state["schedule_profile"] == "event"
+    assert state["schedule_profile_label"] == "重度"
 
     # 2. 队列增删改序与选项
     st, _, state = _dispatch(
