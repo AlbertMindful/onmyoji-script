@@ -1,0 +1,398 @@
+"""零配置全自动托管节律（AutoScheduleManager）、游戏进程上下线、DSL/TUI 联动与 24h 耗体 ETA 假时钟单元测试。"""
+
+from __future__ import annotations
+
+from dataclasses import replace as dc_replace
+from datetime import datetime, timedelta
+from pathlib import Path
+import random
+from typing import Any
+from unittest.mock import MagicMock
+
+import numpy as np
+import pytest
+
+from onmyoji.device import detect_game_package, launch_game_app, stop_game_app
+from onmyoji.dsl import ScriptInterpreter, ScriptRuntimeError, ScriptState
+from onmyoji.dsl_frontend import HighLevelSyntaxError, compile_high_level_dsl
+from onmyoji.humanizer import AttentionState, HumanBehaviorGuard, HumanizerConfig
+from onmyoji.scheduler import (
+    AutoScheduleManager,
+    DEFAULT_PROFILE_SPECS,
+    ScheduleProfile,
+    format_quiet_offline_status,
+    normalize_schedule_profile,
+)
+from onmyoji.tasks import ExplorationStats
+from onmyoji.tui.queue_store import QueueStore
+from onmyoji.tui.runner import (
+    CustomScriptConfig,
+    ExecutionController,
+    QueuedTask,
+    QueueExecutor,
+    TaskType,
+    format_stamina_eta,
+)
+from onmyoji.types.scene import Scene
+
+
+class FakeClock:
+    def __init__(self, start_dt: datetime, start_mono: float = 1000.0) -> None:
+        self.dt = start_dt
+        self.mono = start_mono
+
+    def wall(self) -> datetime:
+        return self.dt
+
+    def monotonic(self) -> float:
+        return self.mono
+
+    def advance(self, seconds: float) -> None:
+        self.mono += seconds
+        self.dt += timedelta(seconds=seconds)
+
+
+# ---------------------------------------------------------------------------
+# 1. 三档预设预算 / 分段 / 离线窗口 / 夜间睡眠范围
+# ---------------------------------------------------------------------------
+def test_profile_budget_and_window_ranges(tmp_path: Path) -> None:
+    for profile, expected_budget_max in [
+        (ScheduleProfile.LIGHT, 6.0 * 3600),
+        (ScheduleProfile.AUTO, 11.0 * 3600),
+        (ScheduleProfile.EVENT, 14.0 * 3600),
+    ]:
+        spec = DEFAULT_PROFILE_SPECS[profile]
+        valid_counts = {cnt for cnt, _ in spec.sessions_choices}
+        clock = FakeClock(datetime(2026, 12, 27, 10, 0, 0))
+        for seed in range(25):
+            mgr = AutoScheduleManager(
+                profile=profile,
+                state_path=tmp_path / f"{profile.value}_{seed}.json",
+                time_fn=clock.monotonic,
+                wall_clock_fn=clock.wall,
+                rng=random.Random(seed),
+            )
+            st = mgr.state
+            assert spec.daily_budget_hours[0] * 3600 <= st.planned_budget_seconds <= expected_budget_max
+            assert len(st.session_budgets_seconds) in valid_counts
+            assert sum(st.session_budgets_seconds) == pytest.approx(st.planned_budget_seconds, rel=1e-3)
+            s_start = datetime.fromisoformat(st.sleep_start_iso)
+            s_end = datetime.fromisoformat(st.sleep_end_iso)
+            sleep_h = (s_end - s_start).total_seconds() / 3600.0
+            assert spec.nightly_sleep_hours[0] <= sleep_h <= spec.nightly_sleep_hours[1]
+
+
+def test_micro_humanizer_invariance_across_profiles(tmp_path: Path) -> None:
+    """无论切换哪个托管档位，底层微观拟人默认配置保持不变。"""
+    base_cfg = HumanizerConfig()
+    assert base_cfg.imperfect_habits_enabled is True
+    for profile in ScheduleProfile:
+        guard = HumanBehaviorGuard(config=HumanizerConfig(), rng=random.Random(42))
+        mgr = AutoScheduleManager(
+            profile=profile,
+            state_path=tmp_path / f"inv_{profile.value}.json",
+            rng=random.Random(42),
+        )
+        guard.set_extra_fatigue_weight_fn(mgr.get_fatigue_weight_boost)
+        assert guard.config.imperfect_habits_enabled is True
+        assert guard.config.rage_click_interval_ms == base_cfg.rage_click_interval_ms
+        assert guard.config.circuit_breaker_enabled == base_cfg.circuit_breaker_enabled
+        assert mgr.get_fatigue_weight_boost() == 0.0
+
+
+# ---------------------------------------------------------------------------
+# 2. Auto 档超 10h 次日自动回血（5~6h）
+# ---------------------------------------------------------------------------
+def test_auto_profile_over_10h_triggers_next_day_recovery(tmp_path: Path) -> None:
+    clock = FakeClock(datetime(2026, 12, 27, 9, 0, 0))
+    mgr = AutoScheduleManager(
+        profile=ScheduleProfile.AUTO,
+        state_path=tmp_path / "auto_recovery.json",
+        time_fn=clock.monotonic,
+        wall_clock_fn=clock.wall,
+        rng=random.Random(7),
+    )
+    # 模拟当天累计活跃 10.5 小时
+    mgr.state.active_seconds_today = 10.5 * 3600
+    mgr.save_state()
+
+    # 推进到次日上午 9:00
+    clock.advance(24 * 3600)
+    decision = mgr.evaluate_rest()
+    assert decision.should_rest is False
+    assert mgr.state.date == "2026-12-28"
+    assert mgr.state.is_recovery_day is True
+    assert 5.0 * 3600 <= mgr.state.planned_budget_seconds <= 6.0 * 3600
+
+
+# ---------------------------------------------------------------------------
+# 3. Event 档 >= 8h 后期疲劳衰减 & 连续 2~3 天防忘关自动降级到 Auto
+# ---------------------------------------------------------------------------
+def test_event_fatigue_boost_after_8h_and_humanizer_integration(tmp_path: Path) -> None:
+    clock = FakeClock(datetime(2026, 12, 27, 9, 0, 0))
+    mgr = AutoScheduleManager(
+        profile=ScheduleProfile.EVENT,
+        state_path=tmp_path / "event_fatigue.json",
+        time_fn=clock.monotonic,
+        wall_clock_fn=clock.wall,
+        rng=random.Random(3),
+    )
+    mgr.state.active_seconds_today = 7.9 * 3600
+    assert mgr.get_fatigue_weight_boost() == 0.0
+
+    mgr.state.active_seconds_today = 8.1 * 3600
+    assert mgr.get_fatigue_weight_boost() == pytest.approx(0.25)
+
+    # 验证接入 HumanBehaviorGuard 后，新开时段（时段内刚跑 30 分钟）的 FATIGUED 比例显著上升
+    def _sample_fatigued_ratio(boost: float) -> float:
+        rng = random.Random(101)
+        fatigued = 0
+        trials = 400
+        for _ in range(trials):
+            t_clock = FakeClock(datetime(2026, 12, 27, 18, 0, 0), start_mono=1000.0)
+            guard = HumanBehaviorGuard(
+                config=HumanizerConfig(),
+                time_fn=t_clock.monotonic,
+                rng=rng,
+                extra_fatigue_weight_fn=lambda: boost,
+            )
+            t_clock.advance(2000.0)
+            guard.scale_delay(0.5)
+            if guard.attention_state is AttentionState.FATIGUED:
+                fatigued += 1
+        return fatigued / trials
+
+    ratio_base = _sample_fatigued_ratio(0.0)
+    ratio_boosted = _sample_fatigued_ratio(0.25)
+    assert ratio_boosted > ratio_base + 0.15
+
+
+def test_event_auto_downgrades_to_auto_after_streak(tmp_path: Path) -> None:
+    clock = FakeClock(datetime(2026, 12, 27, 10, 0, 0))
+    changes: list[ScheduleProfile] = []
+    mgr = AutoScheduleManager(
+        profile=ScheduleProfile.EVENT,
+        state_path=tmp_path / "event_downgrade.json",
+        time_fn=clock.monotonic,
+        wall_clock_fn=clock.wall,
+        rng=random.Random(11),
+        on_profile_changed=changes.append,
+    )
+    limit = mgr.state.event_downgrade_threshold_days
+    assert limit in (2, 3)
+    assert mgr.state.event_consecutive_days == 1
+
+    # 逐天推进，直到超过 streak limit
+    for _ in range(limit):
+        clock.advance(24 * 3600)
+        mgr.evaluate_rest()
+
+    assert mgr.profile is ScheduleProfile.AUTO
+    assert mgr.state.event_consecutive_days == 0
+    assert changes == [ScheduleProfile.AUTO]
+
+
+# ---------------------------------------------------------------------------
+# 4. 跨重启持久化 & 安静状态文案
+# ---------------------------------------------------------------------------
+def test_schedule_state_persists_across_restarts(tmp_path: Path) -> None:
+    state_file = tmp_path / "schedule_state.json"
+    clock = FakeClock(datetime(2026, 12, 27, 11, 0, 0))
+    mgr1 = AutoScheduleManager(
+        profile=ScheduleProfile.LIGHT,
+        state_path=state_file,
+        time_fn=clock.monotonic,
+        wall_clock_fn=clock.wall,
+        rng=random.Random(5),
+    )
+    clock.advance(1800)  # 30 分钟活跃
+    mgr1.account_active_time()
+    mgr1.save_state()
+    saved_budget = mgr1.state.planned_budget_seconds
+    saved_sessions = list(mgr1.state.session_budgets_seconds)
+
+    mgr2 = AutoScheduleManager(
+        profile=ScheduleProfile.LIGHT,
+        state_path=state_file,
+        time_fn=clock.monotonic,
+        wall_clock_fn=clock.wall,
+        rng=random.Random(99),
+    )
+    assert mgr2.state.active_seconds_today == pytest.approx(1800.0, abs=1.0)
+    assert mgr2.state.planned_budget_seconds == pytest.approx(saved_budget)
+    assert mgr2.state.session_budgets_seconds == saved_sessions
+
+
+def test_quiet_offline_status_has_no_seconds() -> None:
+    s_night = format_quiet_offline_status("nightly_sleep", 7.5 * 3600)
+    assert s_night == "夜间休眠中（待明日恢复）"
+    s_short = format_quiet_offline_status("daytime_offline", 35 * 60)
+    assert "分钟" in s_short and "秒" not in s_short
+    s_hour = format_quiet_offline_status("daytime_offline", 60 * 60)
+    assert "1 小时" in s_hour and "秒" not in s_hour
+    s_long = format_quiet_offline_status("daytime_offline", 120 * 60)
+    assert "2 小时" in s_long and "秒" not in s_long
+
+
+# ---------------------------------------------------------------------------
+# 5. 游戏包名自动识别与 stop / launch
+# ---------------------------------------------------------------------------
+def test_detect_stop_and_launch_game_package(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ONMYOJI_GAME_PACKAGE", raising=False)
+
+    dev = MagicMock()
+    dev.shell.side_effect = [
+        "mCurrentFocus=Window{abc u0 com.netease.onmyoji.bili/com.netease.onmyoji.Client}",
+    ]
+    assert detect_game_package(dev) == "com.netease.onmyoji.bili"
+
+    # 前台非阴阳师时，回退到 pm list packages -3
+    dev2 = MagicMock()
+    dev2.shell.side_effect = [
+        "mCurrentFocus=Window{abc u0 com.android.launcher3/.Launcher}",
+        "mResumedActivity: ActivityRecord{abc u0 com.android.launcher3/.Launcher}",
+        "package:com.android.chrome\npackage:com.netease.onmyoji.huawei\n",
+    ]
+    assert detect_game_package(dev2) == "com.netease.onmyoji.huawei"
+
+    # 环境变量最高优先级
+    monkeypatch.setenv("ONMYOJI_GAME_PACKAGE", "com.netease.onmyoji.custom")
+    dev3 = MagicMock()
+    assert detect_game_package(dev3) == "com.netease.onmyoji.custom"
+    assert stop_game_app(dev3) == "com.netease.onmyoji.custom"
+    dev3.shell.assert_any_call("am force-stop com.netease.onmyoji.custom")
+    assert launch_game_app(dev3) == "com.netease.onmyoji.custom"
+    dev3.shell.assert_any_call(
+        "monkey -p com.netease.onmyoji.custom -c android.intent.category.LAUNCHER 1"
+    )
+
+
+# ---------------------------------------------------------------------------
+# 6. 24h 耗体 ETA 节律折算（1k 保持活跃速率，1w 按 24h 占空比折算）
+# ---------------------------------------------------------------------------
+def test_format_stamina_eta_24h_duty_cycle() -> None:
+    # 3.6 秒 / 体力 -> 活跃期 1k = 1.0h, 1w = 10.0h
+    assert format_stamina_eta(100, 360.0) == "1k:1.0h/1w:10.0h"
+    # Light 档日活跃 5h -> 1k 仍为 1.0h，1w 折算为 10.0 * (24 / 5) = 48.0h
+    assert format_stamina_eta(100, 360.0, daily_active_hours=5.0) == "1k:1.0h/1w:48.0h"
+    # Auto 档日活跃 8h -> 1k 仍为 1.0h，1w 折算为 10.0 * (24 / 8) = 30.0h
+    assert format_stamina_eta(100, 360.0, daily_active_hours=8.0) == "1k:1.0h/1w:30.0h"
+    # Event 档日活跃 12h -> 1k 仍为 1.0h，1w 折算为 10.0 * (24 / 12) = 20.0h
+    assert format_stamina_eta(100, 360.0, daily_active_hours=12.0) == "1k:1.0h/1w:20.0h"
+
+
+# ---------------------------------------------------------------------------
+# 7. DSL `schedule` / `set_schedule` 与 QueueStore 持久化
+# ---------------------------------------------------------------------------
+def test_dsl_schedule_high_level_and_low_level() -> None:
+    ir = compile_high_level_dsl("schedule light\nreturn courtyard\n")
+    assert 'set_schedule("light")' in ir
+
+    ir_cn = compile_high_level_dsl("schedule 活动\n")
+    assert 'set_schedule("event")' in ir_cn
+
+    with pytest.raises(HighLevelSyntaxError):
+        compile_high_level_dsl("schedule turbo\n")
+
+    recorded: list[str] = []
+    interp = ScriptInterpreter(
+        run_exploration=lambda cfg: ExplorationStats(),
+        run_realm_raid=lambda cfg: None,  # type: ignore[arg-type,return-value]
+        set_schedule=recorded.append,
+    )
+    st: ScriptState = interp.execute('schedule light\nlog(schedule_profile)\nset_schedule("event")\n')
+    assert recorded == ["light", "event"]
+    assert st.schedule_profile == "event"
+
+    with pytest.raises(ScriptRuntimeError):
+        interp.execute('set_schedule("invalid_mode")\n')
+
+
+def test_queue_store_persists_schedule_profile(tmp_path: Path) -> None:
+    store = QueueStore(tmp_path / "tui_queue.json")
+    assert store.load_schedule_profile() is ScheduleProfile.AUTO
+    store.save([], return_to_courtyard=False, schedule_profile=ScheduleProfile.LIGHT)
+    assert store.load_schedule_profile() is ScheduleProfile.LIGHT
+    tasks, ret = store.load()
+    assert tasks == [] and ret is False
+    assert normalize_schedule_profile("活动") is ScheduleProfile.EVENT
+
+
+# ---------------------------------------------------------------------------
+# 8. QueueExecutor 完整联调：白天离线关加成 + 关输入管道 + 关游戏 -> 唤醒拉起游戏
+# ---------------------------------------------------------------------------
+def test_queue_executor_daytime_offline_stops_and_relaunches_game(tmp_path: Path) -> None:
+    clock = FakeClock(datetime(2026, 12, 27, 13, 0, 0))
+    short_specs = dict(DEFAULT_PROFILE_SPECS)
+    short_specs[ScheduleProfile.LIGHT] = dc_replace(
+        DEFAULT_PROFILE_SPECS[ScheduleProfile.LIGHT],
+        inter_session_offline_minutes=(2.0 / 60.0, 2.0 / 60.0),
+    )
+    mgr = AutoScheduleManager(
+        profile=ScheduleProfile.LIGHT,
+        state_path=tmp_path / "exec_sched.json",
+        specs=short_specs,
+        time_fn=clock.monotonic,
+        wall_clock_fn=clock.wall,
+        rng=random.Random(1),
+    )
+    # 制造一个已达单段活跃上限的状态，确保下一次安全检查触发白天离线
+    mgr.state.planned_budget_seconds = 1800.0
+    mgr.state.session_budgets_seconds = [600.0, 600.0, 600.0]
+    mgr.state.current_session_index = 0
+    mgr.state.current_session_active_seconds = 650.0
+    mgr.state.active_seconds_today = 650.0
+
+    events: list[str] = []
+    snapshots = []
+
+    fake_device = MagicMock()
+    fake_ctrl = MagicMock()
+    fake_ctrl.device = fake_device
+    fake_ctrl.close.side_effect = lambda: events.append("ctrl_close")
+
+    fake_bot = MagicMock()
+    fake_bot.controller = fake_ctrl
+    fake_bot.capturer = MagicMock(device=fake_device)
+    fake_bot.detect_current_scene.return_value = (Scene.COURTYARD, np.zeros((10, 10, 3), dtype=np.uint8))
+    fake_bot.navigate_to.return_value = True
+
+    fake_bonus = MagicMock()
+    fake_bonus.active_bonuses = frozenset({"exp100"})
+    fake_bonus.cleanup.side_effect = lambda bot, **kw: events.append("bonus_cleanup")
+
+    def fake_stop(device: Any) -> str:
+        events.append("stop_game")
+        return "com.netease.onmyoji"
+
+    def fake_launch(device: Any, pkg: Any = None) -> str:
+        events.append(f"launch_game:{pkg}")
+        return str(pkg or "com.netease.onmyoji")
+
+    ctrl = ExecutionController()
+    ctrl.sleep = lambda sec: clock.advance(sec)  # type: ignore[method-assign]
+
+    executor = QueueExecutor(
+        bot_factory=lambda: fake_bot,
+        controller=ctrl,
+        on_snapshot=snapshots.append,
+        bonus_manager=fake_bonus,
+        schedule_manager=mgr,
+        stop_game_app_fn=fake_stop,
+        launch_game_app_fn=fake_launch,
+    )
+
+    task = QueuedTask(
+        task_type=TaskType.CUSTOM_SCRIPT,
+        config=CustomScriptConfig(name="noop", code='log("ok")\n'),
+    )
+    final_snap = executor.run_queue([task])
+
+    assert "bonus_cleanup" in events
+    assert "ctrl_close" in events
+    assert "stop_game" in events
+    assert "launch_game:com.netease.onmyoji" in events
+    assert events.index("bonus_cleanup") < events.index("stop_game") < events.index("launch_game:com.netease.onmyoji")
+    assert any(s.current_scene == "已离线" and "离线休整中" in s.progress_text for s in snapshots)
+    assert final_snap.completed_tasks == 1
+    assert mgr.state.current_session_index == 1

@@ -64,6 +64,12 @@ from onmyoji.dsl import (
 )
 from onmyoji.dsl_frontend import is_high_level_dsl
 from onmyoji.logger import DEFAULT_LOG_FILE, ROOT_LOGGER_NAME, get_logger, setup_logging
+from onmyoji.scheduler import (
+    AutoScheduleManager,
+    DEFAULT_SCHEDULE_STATE_FILE,
+    ScheduleProfile,
+    normalize_schedule_profile,
+)
 from onmyoji.tasks import (
     AWAKENING_STAGE_OPTIONS,
     AwakeningDungeon,
@@ -296,6 +302,7 @@ _DSL_STATE_NAMES = frozenset(
         "stamina_per_hour",
         "current_team",
         "current_group",
+        "schedule_profile",
         "last_stop_reason",
         "rounds",
         "spent",
@@ -325,6 +332,8 @@ _DSL_ACTION_NAMES = frozenset(
         "ensure",
         "farm_cycle",
         "refresh",
+        "schedule",
+        "set_schedule",
         "wait",
         "sleep",
         "log",
@@ -340,7 +349,9 @@ _DSL_MODIFIER_NAMES = frozenset(
         "solo",
         "leader",
         "member",
+        "light",
         "auto",
+        "event",
         "manual",
         "team",
         "group",
@@ -2510,6 +2521,11 @@ class OnmyojiTUI(App[None]):
         color: #5b6078;
     }
 
+    #select-schedule-profile {
+        width: 15;
+        margin-right: 1;
+    }
+
     #top-spacer {
         width: 1fr;
     }
@@ -2930,6 +2946,7 @@ class OnmyojiTUI(App[None]):
         log_file: Optional[Path] = DEFAULT_LOG_FILE,
         scripts_file: Optional[Path] = DEFAULT_SCRIPTS_FILE,
         queue_file: Optional[Path] = DEFAULT_QUEUE_FILE,
+        schedule_state_file: Optional[Path] = DEFAULT_SCHEDULE_STATE_FILE,
     ) -> None:
         super().__init__()
         self._bot_factory = bot_factory
@@ -2942,13 +2959,20 @@ class OnmyojiTUI(App[None]):
         self._wanted_quests_factory = wanted_quests_runner_factory
         self._equip_souls_factory = equip_souls_runner_factory
         self._log_file = log_file
+        self._schedule_state_file = schedule_state_file
         self._script_store = ScriptStore(scripts_file)
         self._queue_store = QueueStore(queue_file)
 
         self._tasks, self._return_to_courtyard = self._queue_store.load(
             script_store=self._script_store
         )
-        self._snapshot = RuntimeSnapshot()
+        self._schedule_profile: ScheduleProfile = (
+            self._queue_store.load_schedule_profile()
+        )
+        self._active_schedule_manager: Optional[AutoScheduleManager] = None
+        self._snapshot = RuntimeSnapshot(
+            schedule_profile=self._schedule_profile.label,
+        )
         self._controller = ExecutionController()
         self._worker: Optional[threading.Thread] = None
         self._live_log_progress: Optional[str] = None
@@ -2988,6 +3012,17 @@ class OnmyojiTUI(App[None]):
                 variant="warning",
                 disabled=True,
                 compact=True,
+            )
+            yield Select(
+                [
+                    ("节奏:轻度", ScheduleProfile.LIGHT.value),
+                    ("节奏:自动", ScheduleProfile.AUTO.value),
+                    ("节奏:活动", ScheduleProfile.EVENT.value),
+                ],
+                value=self._schedule_profile.value,
+                allow_blank=False,
+                compact=True,
+                id="select-schedule-profile",
             )
             yield Static("", id="top-spacer")
             yield Static("● 待机", id="top-state-pill")
@@ -3608,6 +3643,7 @@ class OnmyojiTUI(App[None]):
             level >= logging.INFO
             and self._snapshot.run_state is RunState.RUNNING
             and not self._controller.is_paused
+            and self._snapshot.current_scene not in ("已离线", "夜间休眠")
             and (
                 logger_name.startswith("onmyoji.tasks")
                 or logger_name.startswith("onmyoji.bot")
@@ -3812,6 +3848,24 @@ class OnmyojiTUI(App[None]):
         stage_select = self.query_one("#soul-stage", Select)
         stage_select.set_options(list(dungeon.stage_options))
         stage_select.value = dungeon.default_stage
+
+    @on(Select.Changed, "#select-schedule-profile")
+    def _handle_schedule_profile_changed(self, event: Select.Changed) -> None:
+        if event.value is Select.BLANK or event.value is None:
+            return
+        profile = normalize_schedule_profile(str(event.value))
+        if profile is self._schedule_profile:
+            return
+        self._schedule_profile = profile
+        self._snapshot.schedule_profile = profile.label
+        if self._active_schedule_manager is not None:
+            self._active_schedule_manager.set_profile(profile)
+            self._snapshot.schedule_daily_active_hours = (
+                self._active_schedule_manager.expected_daily_active_hours
+            )
+        self._persist_queue()
+        if self.is_mounted:
+            self._refresh_status_card()
 
     @on(Select.Changed, "#select-log-level")
     def _handle_log_level_changed(self, event: Select.Changed) -> None:
@@ -4119,7 +4173,9 @@ class OnmyojiTUI(App[None]):
                 "#chk-return-courtyard", Checkbox
             ).value
         self._queue_store.save(
-            self._tasks, return_to_courtyard=self._return_to_courtyard
+            self._tasks,
+            return_to_courtyard=self._return_to_courtyard,
+            schedule_profile=self._schedule_profile,
         )
 
     @on(Checkbox.Changed, "#chk-return-courtyard")
@@ -4269,12 +4325,21 @@ class OnmyojiTUI(App[None]):
                 base_dir=Path(self._log_file).parent / "incidents"
             )
 
+        schedule_manager = AutoScheduleManager(
+            profile=self._schedule_profile,
+            state_path=self._schedule_state_file,
+            on_profile_changed=self._on_worker_schedule_profile_changed,
+        )
+        self._active_schedule_manager = schedule_manager
+
         executor = QueueExecutor(
             self._bot_factory,
             self._controller,
             on_snapshot=self._on_worker_snapshot,
             on_task_update=self._on_worker_task_update,
             return_to_courtyard_on_finish=return_courtyard,
+            schedule_manager=schedule_manager,
+            on_schedule_profile_changed=self._on_worker_schedule_profile_changed,
             **kwargs,
         )
         run_tasks = list(self._tasks)
@@ -4341,6 +4406,26 @@ class OnmyojiTUI(App[None]):
         except RuntimeError:
             pass
 
+    def _on_worker_schedule_profile_changed(self, profile: ScheduleProfile) -> None:
+        try:
+            self.call_from_thread(self._apply_schedule_profile_from_worker, profile)
+        except RuntimeError:
+            pass
+
+    def _apply_schedule_profile_from_worker(self, profile: ScheduleProfile) -> None:
+        if not self.is_mounted:
+            return
+        self._schedule_profile = profile
+        self._snapshot.schedule_profile = profile.label
+        try:
+            sel = self.query_one("#select-schedule-profile", Select)
+            if sel.value != profile.value:
+                sel.value = profile.value
+        except Exception:
+            pass
+        self._persist_queue()
+        self._refresh_status_card()
+
     def _apply_snapshot(self, snapshot: RuntimeSnapshot) -> None:
         if not self.is_mounted:
             return
@@ -4364,6 +4449,7 @@ class OnmyojiTUI(App[None]):
         self._refresh_status_card()
 
     def _on_worker_finished(self) -> None:
+        self._active_schedule_manager = None
         if not self.is_mounted:
             return
         self._live_log_progress = None
@@ -4384,7 +4470,7 @@ class OnmyojiTUI(App[None]):
                 f"耗时:{_format_duration(self._snapshot.started_at, self._snapshot.finished_at)}"
             )
             self.query_one("#metric-eta", Static).update(
-                f"耗体:{format_stamina_eta(self._snapshot.stamina_consumed, elapsed, sec_per_stamina=self._snapshot.estimated_sec_per_stamina)}"
+                f"耗体:{format_stamina_eta(self._snapshot.stamina_consumed, elapsed, sec_per_stamina=self._snapshot.estimated_sec_per_stamina, daily_active_hours=self._snapshot.schedule_daily_active_hours)}"
             )
 
     def _refresh_status_card(self) -> None:
@@ -4437,7 +4523,7 @@ class OnmyojiTUI(App[None]):
         )
         elapsed = _elapsed_seconds(snap.started_at, snap.finished_at)
         self.query_one("#metric-eta", Static).update(
-            f"耗体:{format_stamina_eta(snap.stamina_consumed, elapsed, sec_per_stamina=snap.estimated_sec_per_stamina)}"
+            f"耗体:{format_stamina_eta(snap.stamina_consumed, elapsed, sec_per_stamina=snap.estimated_sec_per_stamina, daily_active_hours=snap.schedule_daily_active_hours)}"
         )
 
 

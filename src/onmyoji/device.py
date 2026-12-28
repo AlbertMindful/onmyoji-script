@@ -350,3 +350,129 @@ def shutdown_emulator(
 
     return adb_sent or host_closed
 
+
+_ONMYOJI_PACKAGE_PREFIXES: tuple[str, ...] = (
+    "com.netease.onmyoji",
+)
+_DEFAULT_ONMYOJI_PACKAGE = "com.netease.onmyoji"
+
+
+def _parse_foreground_package(shell_output: str) -> Optional[str]:
+    """从 `dumpsys window` / `dumpsys activity` 输出中解析前台包名。"""
+    import re
+
+    for pattern in (
+        r"mCurrentFocus=Window\{[^}]*\s([A-Za-z0-9_.]+)/",
+        r"mFocusedApp=AppWindowToken\{[^}]*\s([A-Za-z0-9_.]+)/",
+        r"topResumedActivity=ActivityRecord\{[^}]*\s([A-Za-z0-9_.]+)/",
+        r"mResumedActivity:\s*ActivityRecord\{[^}]*\s([A-Za-z0-9_.]+)/",
+    ):
+        match = re.search(pattern, shell_output)
+        if match:
+            pkg = match.group(1).strip()
+            if pkg and "." in pkg:
+                return pkg
+    return None
+
+
+def detect_game_package(
+    device: Any,
+    *,
+    preferred_package: Optional[str] = None,
+) -> Optional[str]:
+    """自动识别阴阳师游戏包名：环境变量/显式参数 > 前台运行包名 > 已安装官服/渠道服包名。"""
+    explicit = (
+        (preferred_package or "").strip()
+        or os.environ.get("ONMYOJI_GAME_PACKAGE", "").strip()
+    )
+    if explicit:
+        return explicit
+
+    if device is None:
+        return None
+
+    # 1) 优先探测当前前台包名（若匹配阴阳师前缀则直接采用，避免误杀桌面/其他应用）
+    for cmd in (
+        "dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp'",
+        "dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity'",
+    ):
+        try:
+            out = str(device.shell(cmd) or "")
+        except Exception:
+            out = ""
+        fg = _parse_foreground_package(out)
+        if fg and any(fg.startswith(p) for p in _ONMYOJI_PACKAGE_PREFIXES):
+            logger.debug("从前台窗口识别到阴阳师包名: %s", fg)
+            return fg
+
+    # 2) 回退到已安装第三方包列表匹配 `com.netease.onmyoji*`
+    try:
+        pkg_out = str(device.shell("pm list packages -3") or "")
+    except Exception:
+        pkg_out = ""
+    candidates: list[str] = []
+    for line in pkg_out.splitlines():
+        line = line.strip()
+        if line.startswith("package:"):
+            pkg = line[len("package:") :].strip()
+            if any(pkg.startswith(p) for p in _ONMYOJI_PACKAGE_PREFIXES):
+                candidates.append(pkg)
+    if _DEFAULT_ONMYOJI_PACKAGE in candidates:
+        return _DEFAULT_ONMYOJI_PACKAGE
+    if candidates:
+        candidates.sort(key=len)
+        return candidates[0]
+    return None
+
+
+def stop_game_app(
+    device: Any,
+    *,
+    package: Optional[str] = None,
+) -> Optional[str]:
+    """通过 ADB `am force-stop` 彻底关闭游戏进程，返回被关闭的包名（失败返回 None）。"""
+    if device is None:
+        return None
+    pkg = detect_game_package(device, preferred_package=package)
+    if not pkg:
+        logger.warning("未能识别阴阳师游戏包名，跳过关闭游戏进程（可通过 ONMYOJI_GAME_PACKAGE 指定）")
+        return None
+    try:
+        device.shell(f"am force-stop {pkg}")
+        logger.info("已关闭游戏进程以彻底断线: %s", pkg)
+        return pkg
+    except Exception as exc:
+        logger.warning("关闭游戏进程 %s 失败: %s", pkg, exc)
+        return None
+
+
+def launch_game_app(
+    device: Any,
+    *,
+    package: Optional[str] = None,
+) -> Optional[str]:
+    """通过 ADB 拉起游戏主入口，返回启动的包名（失败返回 None）。"""
+    if device is None:
+        return None
+    pkg = detect_game_package(device, preferred_package=package)
+    if not pkg:
+        logger.warning("未能识别阴阳师游戏包名，跳过拉起游戏（可通过 ONMYOJI_GAME_PACKAGE 指定）")
+        return None
+    try:
+        out = str(
+            device.shell(
+                f"monkey -p {pkg} -c android.intent.category.LAUNCHER 1"
+            )
+            or ""
+        )
+        if "No activities found" in out:
+            device.shell(
+                f"am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER {pkg}"
+            )
+        logger.info("已自动拉起游戏进程: %s", pkg)
+        return pkg
+    except Exception as exc:
+        logger.warning("拉起游戏进程 %s 失败: %s", pkg, exc)
+        return None
+
+

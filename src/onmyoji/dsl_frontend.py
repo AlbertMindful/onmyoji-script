@@ -52,6 +52,14 @@ _AWAKENING_DUNGEONS: dict[str, str] = {
     "雷": "thunder",
 }
 _BUFF_NAMES: frozenset[str] = frozenset({"exp", "coin", "drop"})
+_SCHEDULE_PROFILES: dict[str, str] = {
+    "light": "light",
+    "auto": "auto",
+    "event": "event",
+    "轻度": "light",
+    "自动": "auto",
+    "活动": "event",
+}
 
 _HIGH_LEVEL_TOP_PREFIXES: tuple[str, ...] = (
     "params:",
@@ -77,6 +85,7 @@ _HIGH_LEVEL_TOP_PREFIXES: tuple[str, ...] = (
     "equip ",
     "run ",
     "refresh ",
+    "schedule ",
     "return courtyard",
     "shutdown",
 )
@@ -722,6 +731,18 @@ class _Compiler:
         if text.startswith("equip "):
             team = text[len("equip ") :].strip()
             return [f"equip_souls.ensure({team})"], True
+        if text.startswith(("schedule(", "set_schedule(")):
+            return [text], False
+        if text.startswith("schedule "):
+            raw_profile = text[len("schedule ") :].strip()
+            if len(raw_profile) >= 2 and raw_profile[0] == raw_profile[-1] and raw_profile[0] in ("'", '"'):
+                raw_profile = raw_profile[1:-1].strip()
+            norm_profile = _SCHEDULE_PROFILES.get(raw_profile.lower())
+            if norm_profile is None:
+                raise HighLevelSyntaxError(
+                    f"Line {lineno}: Unknown schedule profile {raw_profile!r}; expected light/auto/event (or 轻度/自动/活动)"
+                )
+            return [f'set_schedule("{norm_profile}")'], False
         call_expr, returns_task_result = self._compile_action(text, lineno)
         return [call_expr], returns_task_result
 
@@ -734,7 +755,22 @@ class _Compiler:
         # Simple control / helper statements without inline fallbacks
         if (
             txt in ("return courtyard", "shutdown", "shutdown emulator", "stop", "refresh")
-            or txt.startswith(("stop ", "stop(", "wait ", "wait(", "log ", "log(", "equip ", "refresh ", "refresh("))
+            or txt.startswith(
+                (
+                    "stop ",
+                    "stop(",
+                    "wait ",
+                    "wait(",
+                    "log ",
+                    "log(",
+                    "equip ",
+                    "refresh ",
+                    "refresh(",
+                    "schedule ",
+                    "schedule(",
+                    "set_schedule(",
+                )
+            )
         ):
             if node.children:
                 raise HighLevelSyntaxError(

@@ -372,11 +372,15 @@ class HumanBehaviorGuard:
         time_fn: Callable[[], float] = time.monotonic,
         wall_clock_fn: Optional[Callable[[], datetime]] = None,
         rng: Optional[random.Random] = None,
+        extra_fatigue_weight_fn: Optional[Callable[[], float]] = None,
     ) -> None:
         self.config: HumanizerConfig = config or HumanizerConfig()
         self._now = time_fn
         self._wall_now = wall_clock_fn or datetime.now
         self._rng = rng or random.Random()
+        self._extra_fatigue_weight_fn: Optional[Callable[[], float]] = (
+            extra_fatigue_weight_fn
+        )
 
         self._session_started_at: float = 0.0
         self._block_started_at: float = 0.0
@@ -456,13 +460,37 @@ class HumanBehaviorGuard:
             dur_min = self._sample_range(self.config.fatigued_duration_minutes)
         self._state_expires_at = now + max(60.0, dur_min * 60.0)
 
+    def set_extra_fatigue_weight_fn(
+        self, fn: Optional[Callable[[], float]]
+    ) -> None:
+        """设置外部倦怠权重增益回调（供托管调度器在活动档后期拉高倦怠权重）。"""
+        self._extra_fatigue_weight_fn = fn
+
+    def reset_after_offline(self) -> None:
+        """长时间离线或夜间休眠醒来后，恢复专注态并重新安排段内休整。"""
+        now = self._now()
+        self._last_active_mark = now
+        self._block_started_at = now
+        self._set_attention_state(AttentionState.FOCUSED, now)
+        self._refresh_session_bias(now)
+        self._schedule_next_micro_break(now)
+        self._schedule_next_long_break(now)
+        self._schedule_next_deep_break(now)
+        self.circuit_breaker.clear_streak()
+
     def _maybe_transition_attention_state(self, now: float) -> AttentionState:
         if now < self._state_expires_at:
             return self._attention_state
 
         uptime_hours = max(0.0, self._active_runtime_seconds / 3600.0)
         onset = max(0.25, float(self.config.fatigue_onset_hours))
-        fatigue_weight = min(0.65, 0.08 + 0.35 * (uptime_hours / onset))
+        extra_fatigue = 0.0
+        if self._extra_fatigue_weight_fn is not None:
+            try:
+                extra_fatigue = max(0.0, float(self._extra_fatigue_weight_fn()))
+            except Exception:
+                extra_fatigue = 0.0
+        fatigue_weight = min(0.85, 0.08 + 0.35 * (uptime_hours / onset) + extra_fatigue)
 
         if self._attention_state is AttentionState.FOCUSED:
             candidates = (AttentionState.DISTRACTED, AttentionState.FATIGUED, AttentionState.FOCUSED)

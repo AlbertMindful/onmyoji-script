@@ -14,7 +14,7 @@ import uuid
 
 from onmyoji.bot import Bot
 from onmyoji.debug_recorder import ABNORMAL_STOP_REASONS, DebugFlightRecorder
-from onmyoji.device import shutdown_emulator
+from onmyoji.device import launch_game_app, shutdown_emulator, stop_game_app
 from onmyoji.dsl import (
     ScriptInterpreter,
     ScriptState,
@@ -27,6 +27,11 @@ from onmyoji.humanizer import (
     DailyLimitReachedError,
     HumanBehaviorGuard,
     perturb_independent_tasks,
+)
+from onmyoji.scheduler import (
+    AutoScheduleManager,
+    ScheduleProfile,
+    normalize_schedule_profile,
 )
 from onmyoji.trajectory import ClickSample, sample_click
 from onmyoji.logger import DEFAULT_DATE_FORMAT, DEFAULT_FORMAT, get_logger
@@ -356,8 +361,13 @@ def format_stamina_eta(
     elapsed_seconds: float,
     *,
     sec_per_stamina: Optional[float] = None,
+    daily_active_hours: Optional[float] = None,
 ) -> str:
-    """按综合速率（含突破/其他任务额外耗时预估与偏差修正）预估消耗 1000 / 10000 体力所需小时数。"""
+    """按综合速率预估消耗 1000 / 10000 体力所需小时数。
+
+    - `1k` 为活跃期短时预估（不计入离线占空比）。
+    - `1w` 当提供 `daily_active_hours` (0 < h < 24) 时，按 24h 节律占空比折算自然日历耗时。
+    """
     if sec_per_stamina is not None and sec_per_stamina > 0:
         hours_per_stamina = sec_per_stamina / 3600.0
     else:
@@ -366,6 +376,8 @@ def format_stamina_eta(
         hours_per_stamina = (elapsed_seconds / 3600.0) / stamina_consumed
     hours_1k = hours_per_stamina * 1000.0
     hours_1w = hours_per_stamina * 10000.0
+    if daily_active_hours is not None and 0.0 < daily_active_hours < 24.0:
+        hours_1w *= 24.0 / daily_active_hours
     return f"1k:{hours_1k:.1f}h/1w:{hours_1w:.1f}h"
 
 
@@ -607,6 +619,8 @@ class RuntimeSnapshot:
     estimated_sec_per_stamina: Optional[float] = None
     realm_tickets: str = "—"
     attention_state: str = "专注"
+    schedule_profile: str = "自动"
+    schedule_daily_active_hours: Optional[float] = None
 
 
 class ExecutionController:
@@ -1100,6 +1114,10 @@ class QueueExecutor:
         bonus_manager: Optional[BonusManager] = None,
         shutdown_emulator_fn: Optional[Callable[[Any], bool]] = None,
         debug_recorder: Optional[DebugFlightRecorder] = None,
+        schedule_manager: Optional[AutoScheduleManager] = None,
+        stop_game_app_fn: Optional[Callable[[Any], Optional[str]]] = None,
+        launch_game_app_fn: Optional[Callable[..., Optional[str]]] = None,
+        on_schedule_profile_changed: Optional[Callable[[ScheduleProfile], None]] = None,
     ) -> None:
         self._bot_factory = bot_factory
         self.controller = controller
@@ -1121,6 +1139,14 @@ class QueueExecutor:
             shutdown_emulator_fn if shutdown_emulator_fn is not None else shutdown_emulator
         )
         self._debug_recorder = debug_recorder
+        self._schedule_manager = schedule_manager
+        self._stop_game_app_fn = (
+            stop_game_app_fn if stop_game_app_fn is not None else stop_game_app
+        )
+        self._launch_game_app_fn = (
+            launch_game_app_fn if launch_game_app_fn is not None else launch_game_app
+        )
+        self._on_schedule_profile_changed = on_schedule_profile_changed
 
     def _emit_snapshot(self, snapshot: RuntimeSnapshot) -> None:
         if self._on_snapshot is not None:
@@ -1150,6 +1176,16 @@ class QueueExecutor:
         self._human_guard.reset()
         self._mail_claimer.reset()
         self._bonus_manager.reset()
+        if self._schedule_manager is not None:
+            self._human_guard.set_extra_fatigue_weight_fn(
+                self._schedule_manager.get_fatigue_weight_boost
+            )
+            self._schedule_manager.reset_active_clock()
+            snapshot.schedule_profile = self._schedule_manager.profile.label
+            snapshot.schedule_daily_active_hours = (
+                self._schedule_manager.expected_daily_active_hours
+            )
+            self._emit_snapshot(snapshot)
         base_battles = 0
         base_wins = 0
         base_losses = 0
@@ -1164,6 +1200,7 @@ class QueueExecutor:
         last_scene: Scene = Scene.UNKNOWN
         last_screen: Any = None
         in_mail_claim = False
+        in_auto_offline = False
         emulator_shut_down = False
         raw_bot_ref: list[Any] = []
         current_task_ref: list[Optional[QueuedTask]] = [None]
@@ -1343,6 +1380,98 @@ class QueueExecutor:
             scaled = self._human_guard.scale_delay(seconds)
             self.controller.sleep(scaled)
 
+        def _sync_schedule_snapshot() -> None:
+            if self._schedule_manager is not None:
+                snapshot.schedule_profile = self._schedule_manager.profile.label
+                snapshot.schedule_daily_active_hours = (
+                    self._schedule_manager.expected_daily_active_hours
+                )
+
+        def _maybe_auto_offline_rest() -> bool:
+            nonlocal in_auto_offline
+            if self._schedule_manager is None or in_auto_offline or emulator_shut_down:
+                return False
+            decision = self._schedule_manager.evaluate_rest()
+            if not decision.should_rest:
+                return False
+            in_auto_offline = True
+            prev_progress = snapshot.progress_text
+            stopped_pkg: Optional[str] = None
+            device: Any = None
+            if recorder is not None:
+                recorder.set_paused_tracking(True)
+            try:
+                logger.info(
+                    "[自动托管] %s（静默时长 %.0fs）",
+                    decision.reason,
+                    decision.duration_seconds,
+                )
+                active_bot = live_bot_ref[0] if live_bot_ref else (raw_bot_ref[0] if raw_bot_ref else None)
+                if active_bot is not None and self._bonus_manager.active_bonuses:
+                    try:
+                        cleanup_kwargs: dict[str, Any] = {}
+                        if _supports_kwarg(self._bonus_manager.cleanup, "sleep_fn"):
+                            cleanup_kwargs["sleep_fn"] = _scaled_sleep
+                        self._bonus_manager.cleanup(active_bot, **cleanup_kwargs)
+                    except Exception as exc:
+                        logger.warning("[自动托管] 离线前关闭加成失败: %s", exc)
+                if raw_bot_ref:
+                    ctrl = getattr(raw_bot_ref[0], "controller", None)
+                    if ctrl is not None and hasattr(ctrl, "close"):
+                        try:
+                            ctrl.close()
+                        except Exception as exc:
+                            logger.debug("[自动托管] 关闭输入通道失败: %s", exc)
+                    device = getattr(ctrl, "device", None) or getattr(
+                        getattr(raw_bot_ref[0], "capturer", None), "device", None
+                    )
+                try:
+                    stopped_pkg = self._stop_game_app_fn(device)
+                except Exception as exc:
+                    logger.warning("[自动托管] 关闭游戏进程失败: %s", exc)
+
+                snapshot.current_scene = (
+                    "夜间休眠" if decision.kind == "nightly_sleep" else "已离线"
+                )
+                snapshot.progress_text = decision.quiet_status
+                _sync_schedule_snapshot()
+                self._emit_snapshot(snapshot)
+
+                remaining = max(0.0, float(decision.duration_seconds))
+                while remaining > 0.0:
+                    step = min(1.0, remaining)
+                    self.controller.sleep(step)
+                    remaining -= step
+
+                snapshot.progress_text = "正在重新启动游戏..."
+                self._emit_snapshot(snapshot)
+                try:
+                    try:
+                        self._launch_game_app_fn(device, stopped_pkg)
+                    except TypeError:
+                        self._launch_game_app_fn(device)
+                except Exception as exc:
+                    logger.warning("[自动托管] 拉起游戏进程失败: %s", exc)
+
+                self._schedule_manager.mark_rest_completed(decision)
+                self._human_guard.reset_after_offline()
+                _sync_schedule_snapshot()
+                if live_bot_ref:
+                    try:
+                        _navigate_with_control(
+                            live_bot_ref[0], Scene.COURTYARD, self.controller
+                        )
+                    except Exception as exc:
+                        logger.warning("[自动托管] 重新拉起后返回庭院失败: %s", exc)
+                snapshot.progress_text = prev_progress
+                snapshot.attention_state = self._human_guard.state_label
+                self._emit_snapshot(snapshot)
+                return True
+            finally:
+                if recorder is not None:
+                    recorder.set_paused_tracking(False)
+                in_auto_offline = False
+
         def _live_sleep(seconds: float) -> None:
             nonlocal in_mail_claim
             _sync_live_stats()
@@ -1356,22 +1485,24 @@ class QueueExecutor:
                 scaled = self._human_guard.scale_delay(seconds)
             self.controller.sleep(scaled)
             if last_scene in self._SAFE_BREAK_SCENES:
-                prev_progress = snapshot.progress_text
-                if recorder is not None:
-                    recorder.set_paused_tracking(True)
-                try:
-                    rested = self._human_guard.maybe_take_break(
-                        self.controller.sleep,
-                        on_status=_set_rest_status,
-                        is_safe_point=True,
-                    )
-                finally:
+                went_offline = _maybe_auto_offline_rest()
+                if not went_offline:
+                    prev_progress = snapshot.progress_text
                     if recorder is not None:
-                        recorder.set_paused_tracking(False)
-                if rested > 0:
-                    snapshot.progress_text = prev_progress
-                    snapshot.attention_state = self._human_guard.state_label
-                    self._emit_snapshot(snapshot)
+                        recorder.set_paused_tracking(True)
+                    try:
+                        rested = self._human_guard.maybe_take_break(
+                            self.controller.sleep,
+                            on_status=_set_rest_status,
+                            is_safe_point=True,
+                        )
+                    finally:
+                        if recorder is not None:
+                            recorder.set_paused_tracking(False)
+                    if rested > 0:
+                        snapshot.progress_text = prev_progress
+                        snapshot.attention_state = self._human_guard.state_label
+                        self._emit_snapshot(snapshot)
             if (
                 not in_mail_claim
                 and (live_bot_ref or raw_bot_ref)
@@ -1442,6 +1573,7 @@ class QueueExecutor:
 
             for idx, task in enumerate(exec_tasks):
                 self.controller.checkpoint()
+                _maybe_auto_offline_rest()
                 if idx > 0:
                     self._human_guard.task_transition_pause(
                         self.controller.sleep, on_status=_set_rest_status
@@ -2030,6 +2162,23 @@ class QueueExecutor:
                         force=force,
                     )
 
+                def _script_set_schedule(profile_str: str) -> str:
+                    profile = normalize_schedule_profile(profile_str)
+                    if self._schedule_manager is not None:
+                        self._schedule_manager.set_profile(profile)
+                        _sync_schedule_snapshot()
+                    else:
+                        snapshot.schedule_profile = profile.label
+                    self._emit_snapshot(snapshot)
+                    if self._on_schedule_profile_changed is not None:
+                        self._on_schedule_profile_changed(profile)
+                    return profile.value
+
+                initial_script_state = (
+                    ScriptState(schedule_profile=self._schedule_manager.profile.value)
+                    if self._schedule_manager is not None
+                    else None
+                )
                 interp = ScriptInterpreter(
                     run_exploration=_script_run_explore,
                     run_realm_raid=_script_run_realm,
@@ -2041,9 +2190,11 @@ class QueueExecutor:
                     run_equip_souls=_script_run_equip_souls,
                     return_courtyard=_script_return_courtyard,
                     shutdown_emulator=_script_shutdown_emulator,
+                    set_schedule=_script_set_schedule,
                     resource_prober=_script_probe_resource,
                     sleep_fn=_live_sleep,
                     checkpoint_fn=self.controller.checkpoint,
+                    initial_state=initial_script_state,
                 )
                 script_state: ScriptState = interp.execute(
                     dsl_code, params=dsl_params
@@ -2243,6 +2394,9 @@ class QueueExecutor:
             return snapshot
 
         finally:
+            if self._schedule_manager is not None:
+                self._schedule_manager.account_active_time()
+                self._schedule_manager.save_state()
             if recorder is not None:
                 recorder.detach_logger()
 

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Literal, Optional, Sequence
 
 from onmyoji.logger import get_logger
+from onmyoji.scheduler import ScheduleProfile, normalize_schedule_profile
 from onmyoji.tasks import (
     AwakeningDungeon,
     AwakeningZoneConfig,
@@ -419,18 +420,37 @@ class QueueStore:
                         tasks.append(task)
         return tasks, return_to_courtyard
 
+    def load_schedule_profile(self) -> ScheduleProfile:
+        """读取已保存的托管节奏档位（默认 AUTO）。"""
+        if self.path is None or not self.path.exists():
+            return ScheduleProfile.AUTO
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except Exception:
+            return ScheduleProfile.AUTO
+        if not isinstance(raw, dict):
+            return ScheduleProfile.AUTO
+        return normalize_schedule_profile(raw.get("schedule_profile"))
+
     def save(
         self,
         tasks: Sequence[QueuedTask],
         *,
         return_to_courtyard: bool = True,
+        schedule_profile: Optional[ScheduleProfile] = None,
     ) -> None:
-        """将当前执行顺序队列原子写入本地 JSON 文件。"""
+        """将当前执行顺序队列与托管节奏档位原子写入本地 JSON 文件。"""
         if self.path is None:
             return
+        resolved_profile = (
+            schedule_profile
+            if schedule_profile is not None
+            else self.load_schedule_profile()
+        )
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "return_to_courtyard": bool(return_to_courtyard),
+            "schedule_profile": resolved_profile.value,
             "tasks": [_serialize_queued_task(t) for t in tasks],
         }
         tmp_path = self.path.with_suffix(self.path.suffix + ".tmp")

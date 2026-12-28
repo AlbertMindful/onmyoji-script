@@ -192,6 +192,7 @@ class ScriptState:
     last_awakening_element: Optional[str] = None
     last_explore_battle_duration: Optional[float] = None
     explore_battle_timings: dict[str, tuple[float, bool]] = field(default_factory=dict)
+    schedule_profile: str = "auto"
     started_at: Optional[float] = None
     _clock: Callable[[], float] = field(
         default=time.monotonic, repr=False, compare=False
@@ -1768,6 +1769,8 @@ _BUILTIN_CALL_SPECS: dict[
     "param": (1, 2, frozenset({"name", "default"}), ("name", "default")),
     "return_courtyard": (0, 0, frozenset(), ()),
     "shutdown_emulator": (0, 0, frozenset(), ()),
+    "set_schedule": (1, 1, frozenset({"profile"}), ("profile",)),
+    "schedule": (1, 1, frozenset({"profile"}), ("profile",)),
     "refresh": (0, 1, frozenset({"target"}), ("target",)),
     "wait": (0, 1, frozenset({"seconds"}), ("seconds",)),
     "stop": (0, 1, frozenset({"reason"}), ("reason",)),
@@ -2219,6 +2222,7 @@ class ScriptInterpreter:
         run_equip_souls: Optional[Callable[[EquipSoulsConfig], EquipSoulsStats]] = None,
         return_courtyard: Optional[Callable[[], None]] = None,
         shutdown_emulator: Optional[Callable[[], Any]] = None,
+        set_schedule: Optional[Callable[[str], Any]] = None,
         resource_prober: Optional[Callable[[ScriptState, str, bool], set[str]]] = None,
         script_resolver: Optional[Callable[[str], Optional[str]]] = None,
         sleep_fn: Callable[[float], None] = lambda _: None,
@@ -2304,6 +2308,27 @@ class ScriptInterpreter:
                 return shutdown_emulator()
             return False
 
+        def _set_schedule(profile: str) -> str:
+            aliases = {
+                "light": "light",
+                "auto": "auto",
+                "event": "event",
+                "轻度": "light",
+                "自动": "auto",
+                "活动": "event",
+            }
+            raw_key = str(profile).strip().lower()
+            normalized = aliases.get(raw_key)
+            if normalized is None:
+                raise ScriptRuntimeError(
+                    f"Invalid schedule profile {profile!r}; expected light/auto/event (or 轻度/自动/活动)"
+                )
+            self.state.schedule_profile = normalized
+            logger.info("[script] schedule profile -> %s", normalized)
+            if set_schedule is not None:
+                set_schedule(normalized)
+            return normalized
+
         def _stop_script(reason: str = "") -> None:
             raise _StopSignal(str(reason))
 
@@ -2355,6 +2380,7 @@ class ScriptInterpreter:
             return self.state
 
         self._live_getters: dict[str, Callable[[], Any]] = {
+            "schedule_profile": lambda: self.state.schedule_profile,
             "tickets": lambda: self.state.tickets,
             "ticket_cap": lambda: self.state.ticket_cap,
             "tickets_full": lambda: self.state.tickets_full,
@@ -2419,6 +2445,8 @@ class ScriptInterpreter:
             "run_script": _run_named_script,
             "return_courtyard": _go_courtyard,
             "shutdown_emulator": _shutdown_emulator,
+            "set_schedule": _set_schedule,
+            "schedule": _set_schedule,
             "refresh": self._refresh_resource,
             "wait": _wait_seconds,
             "log": _log_msg,
@@ -3773,11 +3801,13 @@ _MEMBER_COMPLETIONS: dict[str, tuple[CompletionItem, ...]] = {
         CompletionItem("stamina_per_hour", "stamina_per_hour", "state", "float", "Current stamina consumption rate / hour"),
         CompletionItem("current_team", "current_team", "state", "str", "Last equipped preset team name"),
         CompletionItem("current_group", "current_group", "state", "str", "Last equipped preset group name"),
+        CompletionItem("schedule_profile", "schedule_profile", "state", "str", "Current auto-schedule rhythm profile (light/auto/event)"),
         CompletionItem("last_stop_reason", "last_stop_reason", "state", "str", "Last task stop reason"),
     ),
 }
 
 _STATE_COMPLETIONS: tuple[CompletionItem, ...] = (
+    CompletionItem("schedule_profile", "schedule_profile", "state", "str", "当前托管节奏档位（light / auto / event）"),
     CompletionItem("tickets", "tickets", "state", "int | None", "Current realm tickets"),
     CompletionItem("ticket_cap", "ticket_cap", "state", "int", "Realm ticket cap (usually 30)"),
     CompletionItem("tickets_full", "tickets_full", "state", "bool", "True when realm tickets are full"),
@@ -3839,6 +3869,7 @@ _HIGH_LEVEL_TOP_COMPLETIONS: tuple[CompletionItem, ...] = (
     CompletionItem("wanted", "wanted", "task", "action", "悬赏封印：wanted [with '阵容'] [for N battles]"),
     CompletionItem("equip", "equip ", "task", "action", "切换御魂预设：equip '分组/阵容'"),
     CompletionItem("run", "run ", "task", "action", "执行已定义 task、soul 参数或外部 .oas 脚本"),
+    CompletionItem("schedule", "schedule ", "func", "action", "切换托管节奏档位：schedule light | auto | event（或 轻度/自动/活动）"),
     CompletionItem("return courtyard", "return courtyard", "func", "action", "返回庭院"),
     CompletionItem("shutdown", "shutdown", "func", "action", "关闭安卓模拟器（ADB 关机 + MuMu 优雅退出兜底）"),
     CompletionItem("shutdown emulator", "shutdown emulator", "func", "action", "关闭安卓模拟器（等同 shutdown）"),
@@ -4022,6 +4053,7 @@ _HL_CLAUSE_HINTS: dict[str, str] = {
     "wanted": "语法: wanted [with '分组/阵容'] [for N battles]",
     "equip": "语法: equip \"分组/阵容\"  切换御魂预设（当前已是该阵容时自动跳过）",
     "run": "语法: run <soul参数|task名|脚本名> [with \"分组/阵容\"] [bonus ...] [for N battles|chapters|rounds]",
+    "schedule": "语法: schedule light | auto | event  切换全自动托管节奏档位（也支持 轻度/自动/活动）",
     "return courtyard": "语法: return courtyard  导航返回庭院",
     "shutdown": "语法: shutdown / shutdown emulator  关闭安卓模拟器（常写在 finally: 收尾块中）",
     "shutdown emulator": "语法: shutdown emulator  关闭安卓模拟器（等同 shutdown）",
@@ -4332,6 +4364,17 @@ def _get_high_level_completions(
             return sub_offset + sub_res[0], sub_res[1]
         return None
 
+    # `schedule <profile>` completion
+    sched_match = re.match(r"^schedule\s+([A-Za-z0-9_]*)$", stripped)
+    if sched_match:
+        prefix = sched_match.group(1)
+        sched_items = [
+            CompletionItem("light", "light", "value", "轻度", "轻度托管：日活跃 4~6h，长草/风控敏感期"),
+            CompletionItem("auto", "auto", "value", "自动", "默认托管：日活跃 7~9.5h，24h 无人值守"),
+            CompletionItem("event", "event", "value", "活动", "活动冲刺：日活跃 10~13h，2~3 天后自动回落 auto"),
+        ]
+        return col - len(prefix), _filter_items(sched_items, prefix)
+
     # `on <event>` completion
     on_match = re.match(r"^on\s+([A-Za-z0-9_]*)$", stripped)
     if on_match:
@@ -4580,10 +4623,12 @@ params:
     duration = 2h              # 时长字面量（支持 2h / 90m / 30s / 500ms）
     soul     = orochi "悲鸣"   # 御魂副本规格（orochi / himiko / sea / sougenbi）
 
+schedule auto                  # 可选：托管节奏档位（light 轻度 / auto 自动 / event 活动）
 stop when elapsed >= duration or spent >= budget
 keep reserve
 ```
 
+- `schedule <light|auto|event>`：切换后台零配置托管节奏档位（同步更新 TUI 与 24h 耗体速率预估；也支持 `轻度`/`自动`/`活动`）。
 - `stop when <条件>`：全局停止护栏，条件满足时在每个动作检查点自动收尾；顶层 `or` 分支中的体力上限（如 `spent >= budget`）还会自动换算剩余预算注入 `explore` 与非业原火 `soul_zone` 的 `max_stamina`。
 - `keep <体力值>`：自动为所有耗体任务注入保底体力，并维护 `stamina_low` 状态。
 

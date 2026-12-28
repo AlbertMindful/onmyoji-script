@@ -4,9 +4,10 @@
 
 ## 核心能力
 
-- **Textual TUI 控制台**：任务队列编排、简单/复杂配置、暂停/恢复/优雅停止、实时状态与耗体 ETA 监控、内置 `.oas` 脚本编辑器。
+- **Textual TUI 控制台**：任务队列编排、极简三档托管节奏（`轻度`/`自动`/`活动`）、暂停/恢复/优雅停止、实时状态与 24h 节律折算耗体 ETA 监控、内置 `.oas` 脚本编辑器。
 - **全流程日常与副本**：支持探索、结界突破、御魂（八岐大蛇/业原火/日轮/永生之海）、觉醒、秘闻、式神挑战、悬赏封印、装备预设御魂，以及自动领邮件（含万华牌）与跨任务加成自动开关。
-- **`.oas` 自动化 DSL**：支持参数化、循环、跨场景资源探测与内置工作流复用，附带 LSP 语言服务与 Neovim 语法支持。
+- **零配置全自动托管**：按所选节奏档位自动分配每日活跃预算、多段上线与夜间弹性睡眠；离线/休眠期自动关闭加成与游戏进程并在下个活跃窗口自动拉起续跑，支持高强度次日回血、后期疲劳衰减与活动档连跑防忘关降级。
+- **`.oas` 自动化 DSL**：支持参数化、循环、`schedule <light|auto|event>` 档位切换、跨场景资源探测与内置工作流复用，附带 LSP 语言服务与 Neovim 语法支持。
 - **拟人触控与防卡死**：默认 Linux `evdev` 贝塞尔触控（自动降级 ADB）；内置三态注意力状态机、多尺度休整、Session Bias、独立结算不耐烦连点（Rage Click）、同点连击熔断、弱网重连与故障黑匣子录屏（`logs/incidents/`）。
 
 ## 快速开始
@@ -45,11 +46,12 @@ return_courtyard()
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `ONMYOJI_ADB_ADDR` | 自动探测 | 指定 ADB 设备序列号或 `host:port` |
+| `ONMYOJI_GAME_PACKAGE` | 自动探测 | 指定游戏包名（用于离线自动关/拉游戏） |
 | `ONMYOJI_TOUCH_BACKEND` | `evdev` | 触控后端：`evdev` / `adb` |
 | `ONMYOJI_TOUCH_NODE` | `/dev/input/event1` | `evdev` 输入设备节点 |
 | `ONMYOJI_TOUCH_ROTATION` | `90` | 触控坐标旋转角度：`0` / `90` / `270` |
 
-> 拟人保护参数集中收口于 `src/onmyoji/humanizer.py` 的 `HumanizerConfig`（每日上限与夜间休眠默认关闭，按需开启）。
+> 托管节律预设收口于 `src/onmyoji/scheduler.py`（默认 `auto`，UI 仅暴露轻度/自动/活动三档），底层微观拟人参数收口于 `src/onmyoji/humanizer.py` 的 `HumanizerConfig`。
 
 ## 目录结构
 
@@ -66,6 +68,7 @@ return_courtyard()
 │   ├── controller.py     # EvdevController / ADBController 触控实现
 │   ├── dsl*.py           # .oas 前端解析、解释器与 LSP
 │   ├── humanizer.py      # 注意力状态机、休整、Rage Click 与连击熔断
+│   ├── scheduler.py      # 零配置全自动托管节律与跨天状态持久化
 │   └── debug_recorder.py # 静默故障录屏黑匣子（输出至 logs/incidents/）
 └── tests/                # 离线单元测试与假时钟拟人测试
 ```
