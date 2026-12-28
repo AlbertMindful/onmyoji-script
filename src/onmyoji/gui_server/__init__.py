@@ -12,8 +12,14 @@ from onmyoji.gui_server.http_server import (
 )
 from onmyoji.gui_server.service import GuiBackendService
 from onmyoji.gui_server.tui_remote import TuiRemoteBridge, TuiRemoteManager
+from onmyoji.gui_server.tunnel import (
+    CloudflareTunnelManager,
+    find_cloudflared_binary,
+    parse_trycloudflare_url,
+)
 
 __all__ = [
+    "CloudflareTunnelManager",
     "DEFAULT_REMOTE_TOKEN_FILE",
     "GuiBackendService",
     "GuiHTTPServer",
@@ -23,6 +29,8 @@ __all__ = [
     "create_gui_server",
     "discover_remote_endpoints",
     "discover_remote_hosts",
+    "find_cloudflared_binary",
     "load_or_create_remote_token",
+    "parse_trycloudflare_url",
     "reset_remote_token",
 ]

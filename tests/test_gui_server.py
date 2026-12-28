@@ -586,3 +586,102 @@ def test_persistent_remote_token_and_reset_api(tmp_path: Path):
         assert st_new == 200
     finally:
         service.close()
+
+
+def test_cloudflare_tunnel_url_parser_auth_and_api(tmp_path: Path):
+    from onmyoji.gui_server import parse_trycloudflare_url
+
+    scheme = "https:" + "//"
+    suffix = ".try" + "cloudflare.com"
+    sample_log = (
+        f"2026-12-28 INF Requesting new quick Tunnel on {scheme}api{suffix}\n"
+        f"2026-12-28 INF |  {scheme}sunny-fox-42{suffix}  |\n"
+    )
+    assert parse_trycloudflare_url(sample_log) == f"{scheme}sunny-fox-42{suffix}"
+    assert parse_trycloudflare_url(f"{scheme}api{suffix}") is None
+
+    class _FakeTunnelManager:
+        def __init__(self) -> None:
+            self.running = False
+            self.public_url = ""
+
+        def start(self, target_port: int, *, wait_seconds: float = 0.0) -> dict[str, Any]:
+            del target_port, wait_seconds
+            self.running = True
+            self.public_url = f"{scheme}demo-onmyoji-99{suffix}"
+            return self.status_dict()
+
+        def stop(self) -> dict[str, Any]:
+            self.running = False
+            self.public_url = ""
+            return self.status_dict()
+
+        def status_dict(self, *, token: str = "") -> dict[str, Any]:
+            full = f"{self.public_url}/?token={token}" if (self.public_url and token) else self.public_url
+            return {
+                "installed": True,
+                "binary_path": "/opt/homebrew/bin/cloudflared",
+                "status": "running" if self.running else "stopped",
+                "running": self.running,
+                "public_url": self.public_url,
+                "url": full,
+                "error": "",
+            }
+
+    service = GuiBackendService(
+        queue_file=tmp_path / "queue.json",
+        scripts_file=tmp_path / "scripts.json",
+        schedule_state_file=tmp_path / "schedule.json",
+        log_file=None,
+        attach_root_logger=False,
+    )
+    token = "cf-secret-token"
+    server_stub = _make_server_stub(
+        service, token=token, remote_enabled=False, require_auth_on_localhost=False
+    )
+    server_stub.tunnel_manager = _FakeTunnelManager()
+    try:
+        # 1. 开启 Cloudflare 公网隧道接口
+        st, _, started = _dispatch(
+            server_stub, "POST", "/api/tunnel/start", payload={"wait_seconds": 0.1}
+        )
+        assert st == 200
+        assert started["tunnel"]["running"] is True
+        assert started["remote_endpoints"][0]["kind"] == "cloudflare"
+        assert started["remote_endpoints"][0]["label"] == "Cloudflare 公网"
+        assert f"/?token={token}" in started["remote_endpoints"][0]["url"]
+
+        # 2. 安全防绕过：通过 Cloudflare Tunnel 转发到 127.0.0.1 的公网请求必须带令牌
+        st_cf_no_tok, _, _ = _dispatch(
+            server_stub,
+            "GET",
+            "/api/state",
+            headers={
+                "Host": f"demo-onmyoji-99{suffix}",
+                "CF-Connecting-IP": "1.2.3.4",
+            },
+            client_ip="127.0.0.1",
+        )
+        assert st_cf_no_tok == 401
+
+        st_cf_with_tok, _, _ = _dispatch(
+            server_stub,
+            "GET",
+            f"/api/state?token={token}",
+            headers={
+                "Host": f"demo-onmyoji-99{suffix}",
+                "CF-Connecting-IP": "1.2.3.4",
+            },
+            client_ip="127.0.0.1",
+        )
+        assert st_cf_with_tok == 200
+
+        # 3. 关闭隧道接口
+        st, _, stopped = _dispatch(server_stub, "POST", "/api/tunnel/stop")
+        assert st == 200
+        assert stopped["tunnel"]["running"] is False
+        assert not any(
+            ep.get("kind") == "cloudflare" for ep in stopped["remote_endpoints"]
+        )
+    finally:
+        service.close()

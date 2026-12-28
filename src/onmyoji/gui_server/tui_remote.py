@@ -444,7 +444,7 @@ class TuiRemoteBridge:
 
 
 class TuiRemoteManager:
-    """管理 TUI 内嵌远程遥控 HTTP/SSE 服务的生命周期。"""
+    """管理 TUI 内嵌远程遥控 HTTP/SSE 服务与 Cloudflare 公网隧道的生命周期。"""
 
     def __init__(self, app: Any, *, port: int = 17890) -> None:
         self.bridge = TuiRemoteBridge(app)
@@ -455,6 +455,7 @@ class TuiRemoteManager:
         self.remote_urls: list[str] = []
         self.remote_endpoints: list[dict[str, str]] = []
         self.token: str = ""
+        self.tunnel: dict[str, Any] = {}
 
     @property
     def is_running(self) -> bool:
@@ -466,18 +467,30 @@ class TuiRemoteManager:
             self.remote_urls = []
             self.remote_endpoints = []
             self.token = ""
+            self.tunnel = {}
             return
+        tunnel_status = self._server.tunnel_manager.status_dict(
+            token=self._server.auth_token
+        )
         payload = build_pairing_payload(
             port=self._server.server_address[1],
             token=self._server.auth_token,
             remote_enabled=self._server.remote_enabled,
+            tunnel=tunnel_status,
         )
         self.local_url = payload["local_url"]
         self.remote_urls = list(payload["remote_urls"])
         self.remote_endpoints = list(payload["remote_endpoints"])
         self.token = payload["token"]
+        self.tunnel = dict(payload["tunnel"])
 
-    def start(self, *, host: str = "0.0.0.0", port: Optional[int] = None) -> dict[str, Any]:
+    def start(
+        self,
+        *,
+        host: str = "0.0.0.0",
+        port: Optional[int] = None,
+        with_tunnel: bool = True,
+    ) -> dict[str, Any]:
         if self.is_running:
             return self.info()
         target_port = self._preferred_port if port is None else port
@@ -495,13 +508,31 @@ class TuiRemoteManager:
                 port=0,
             )
         self._server = server
-        self._refresh_endpoints()
         self._thread = threading.Thread(
             target=server.serve_forever,
             name="onmyoji-tui-remote",
             daemon=True,
         )
         self._thread.start()
+        if with_tunnel:
+            server.tunnel_manager.start(server.server_address[1], wait_seconds=0.0)
+        self._refresh_endpoints()
+        return self.info()
+
+    def start_tunnel(self) -> dict[str, Any]:
+        if not self.is_running or self._server is None:
+            raise RuntimeError("远程遥控尚未开启")
+        self._server.tunnel_manager.start(
+            self._server.server_address[1], wait_seconds=0.0
+        )
+        self._refresh_endpoints()
+        return self.info()
+
+    def stop_tunnel(self) -> dict[str, Any]:
+        if not self.is_running or self._server is None:
+            return self.info()
+        self._server.tunnel_manager.stop()
+        self._refresh_endpoints()
         return self.info()
 
     def reset_token(self) -> dict[str, Any]:
@@ -516,6 +547,10 @@ class TuiRemoteManager:
         self._server = None
         if server is not None:
             try:
+                server.tunnel_manager.stop()
+            except Exception:
+                pass
+            try:
                 server.shutdown()
                 server.server_close()
             except Exception:
@@ -527,6 +562,7 @@ class TuiRemoteManager:
         self.remote_urls = []
         self.remote_endpoints = []
         self.token = ""
+        self.tunnel = {}
 
     def info(self) -> dict[str, Any]:
         if self.is_running:
@@ -537,4 +573,5 @@ class TuiRemoteManager:
             "remote_urls": list(self.remote_urls),
             "remote_endpoints": list(self.remote_endpoints),
             "token": self.token,
+            "tunnel": dict(self.tunnel),
         }

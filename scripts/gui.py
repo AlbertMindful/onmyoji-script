@@ -1,11 +1,14 @@
 """启动阴阳师跨平台极简 Web GUI 与手机远程遥控服务。
 
 用法：
-    # 本机桌面模式（仅监听 127.0.0.1，自动打开浏览器）
+    # 本机桌面模式（仅监听 127.0.0.1，自动打开浏览器；网页内也可随时一键开启 Cloudflare 公网隧道）
     .venv/bin/python scripts/gui.py
 
-    # 开启局域网 / Tailscale 手机远程遥控（输出一次性配对链接与令牌）
+    # 开启手机远程遥控（自动建立 Cloudflare 公网隧道 + 局域网访问，强制令牌鉴权）
     .venv/bin/python scripts/gui.py --remote
+
+    # 仅开启局域网遥控（不启动 Cloudflare 公网隧道）
+    .venv/bin/python scripts/gui.py --remote --no-tunnel
 """
 
 from __future__ import annotations
@@ -20,7 +23,11 @@ _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from onmyoji.gui_server import GuiBackendService, create_gui_server
+from onmyoji.gui_server import (
+    GuiBackendService,
+    build_pairing_payload,
+    create_gui_server,
+)
 from onmyoji.logger import DEFAULT_LOG_FILE, setup_logging
 
 
@@ -29,7 +36,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--remote",
         action="store_true",
-        help="允许局域网 / Tailscale 手机远程遥控（监听 0.0.0.0，强制令牌鉴权）",
+        help="开启手机远程遥控（自动建立 Cloudflare 公网隧道并允许局域网访问，强制令牌鉴权）",
+    )
+    parser.add_argument(
+        "--no-tunnel",
+        action="store_true",
+        help="与 --remote 同用时跳过 Cloudflare 公网隧道，仅开启局域网访问",
     )
     parser.add_argument(
         "--host",
@@ -45,7 +57,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--token",
         default=None,
-        help="自定义远程访问令牌（留空则每次启动自动生成安全随机令牌）",
+        help="自定义远程访问令牌（留空则读取或自动生成持久化令牌）",
     )
     parser.add_argument(
         "--no-open",
@@ -60,22 +72,27 @@ def main() -> None:
     setup_logging(log_file=DEFAULT_LOG_FILE)
     host = args.host or ("0.0.0.0" if args.remote else "127.0.0.1")
 
-    from onmyoji.gui_server import build_pairing_payload
-
     service = GuiBackendService()
-    server, local_url, remote_urls, token = create_gui_server(
+    server, local_url, _remote_urls, token = create_gui_server(
         service,
         host=host,
         port=args.port,
         token=args.token,
     )
+
+    if args.remote and not args.no_tunnel:
+        print("\n正在建立 Cloudflare 公网隧道，请稍候...")
+        server.tunnel_manager.start(server.server_address[1], wait_seconds=15.0)
+
+    tunnel_status = server.tunnel_manager.status_dict(token=token)
     pairing = build_pairing_payload(
         port=server.server_address[1],
         token=token,
         remote_enabled=server.remote_enabled,
+        tunnel=tunnel_status,
     )
 
-    print(f"\n◈ 阴阳师控制台已启动")
+    print("\n◈ 阴阳师控制台已启动")
     print(f"  本机访问：{local_url}")
     if pairing["remote_endpoints"]:
         print(f"  固定令牌：{token}（已持久化，可在网页端或 TUI 一键重置）")
@@ -84,9 +101,13 @@ def main() -> None:
             print(f"    [{ep['label']}] {ep['url']}")
     elif args.remote:
         print(f"  固定令牌：{token}")
-        print("  提示：未探测到 Tailscale 或局域网 IP，请检查 Wi-Fi / Tailscale 连接")
     else:
-        print("  提示：如需手机远程遥控，请使用 --remote 参数启动")
+        print("  提示：如需外出手机遥控，可加 --remote 启动，或在网页左下角点击「手机远程遥控」一键开启")
+
+    if args.remote and not args.no_tunnel and not tunnel_status.get("running"):
+        err = tunnel_status.get("error") or "隧道尚未就绪（仍在后台连接或网络受限）"
+        print(f"  Cloudflare 隧道提示：{err}")
+
     print("  按 Ctrl+C 退出服务\n")
 
     if not args.no_open:

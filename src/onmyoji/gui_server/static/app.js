@@ -1215,17 +1215,68 @@
   }
 
   // ------------------------------------------------------------------
-  // 手机远程遥控配对弹窗
+  // 手机远程遥控配对弹窗（Cloudflare 公网隧道 + 局域网）
   // ------------------------------------------------------------------
+  let tunnelPollTimer = null;
+
+  function stopTunnelPoll() {
+    if (tunnelPollTimer) {
+      clearTimeout(tunnelPollTimer);
+      tunnelPollTimer = null;
+    }
+  }
+
+  function scheduleTunnelPoll() {
+    stopTunnelPoll();
+    const modal = $("#modal-remote");
+    if (!modal || modal.classList.contains("hidden")) return;
+    tunnelPollTimer = setTimeout(async () => {
+      if (!modal || modal.classList.contains("hidden")) return;
+      try {
+        const nextInfo = await apiFetch("/api/pairing");
+        renderRemoteModalContent(nextInfo);
+      } catch {}
+    }, 900);
+  }
+
   function renderRemoteModalContent(info) {
     const body = $("#remote-pairing-body");
-    if (!info.remote_enabled) {
-      body.innerHTML = `
-        <p class="muted">当前仅限本机访问，手机远程遥控尚未开启。</p>
-        <p class="muted">在终端使用以下命令启动即可开启 Tailscale / 局域网手机遥控（或在 TUI 中按 <code class="mono">r</code> 一键开启）：</p>
-        <code class="code-chip mono">.venv/bin/python scripts/gui.py --remote</code>
-      `;
-      return;
+    const tunnel = info.tunnel || {};
+    const tStatus = tunnel.status || "stopped";
+    const tRunning = Boolean(tunnel.running);
+    const tStarting = tStatus === "starting";
+
+    if (tStarting) {
+      scheduleTunnelPoll();
+    } else {
+      stopTunnelPoll();
+    }
+
+    let tunnelBadgeText = "未开启";
+    let tunnelBadgeClass = "";
+    let tunnelSub = "无需注册或装 App，一键生成免费 HTTPS 公网链接，外出用手机流量即可控制。";
+    let tunnelBtnHtml = `<button id="btn-tunnel-start" class="primary-btn sm">开启公网隧道</button>`;
+
+    if (tRunning) {
+      tunnelBadgeText = "已就绪";
+      tunnelBadgeClass = "ok";
+      tunnelSub = "公网隧道运行中，下方带令牌链接可直接在手机浏览器打开（强制令牌鉴权）。";
+      tunnelBtnHtml = `<button id="btn-tunnel-stop" class="ghost-btn sm danger">关闭公网隧道</button>`;
+    } else if (tStarting) {
+      tunnelBadgeText = "连接中...";
+      tunnelBadgeClass = "warn";
+      tunnelSub = "正在通过 cloudflared 建立 Cloudflare 公网隧道，通常需要 2~5 秒...";
+      tunnelBtnHtml = `<button id="btn-tunnel-stop" class="ghost-btn sm danger">取消</button>`;
+    } else if (tStatus === "error") {
+      tunnelBadgeText = "连接失败";
+      tunnelBadgeClass = "err";
+      tunnelSub = tunnel.error || "未能建立 Cloudflare 公网隧道，请检查网络或 cloudflared。";
+      tunnelBtnHtml = `<button id="btn-tunnel-start" class="primary-btn sm">重试开启</button>`;
+    } else if (tunnel.installed === false) {
+      tunnelBadgeText = "未安装";
+      tunnelBadgeClass = "warn";
+      tunnelSub = "未检测到 cloudflared，请先在终端执行 brew install cloudflared。";
+      tunnelBtnHtml = `<button id="btn-tunnel-start" class="secondary-btn sm">重新检测</button>`;
     }
 
     const endpoints =
@@ -1233,7 +1284,7 @@
         ? info.remote_endpoints
         : (info.remote_urls || []).map((url) => ({
             kind: "lan",
-            label: "网络",
+            label: "局域网",
             url,
           }));
 
@@ -1251,10 +1302,23 @@
         `
           )
           .join("")
-      : `<p class="muted">远程模式已开启，但未探测到 Tailscale 或局域网 IP。请确认电脑已连接 Wi-Fi 或打开 Tailscale。</p>`;
+      : `<p class="muted">${
+          tStarting
+            ? "等待 Cloudflare 分配公网链接..."
+            : "点击上方「开启公网隧道」即可生成手机公网遥控链接；若需局域网直连，请用 --remote 参数启动。"
+        }</p>`;
 
     body.innerHTML = `
-      <p class="muted">优先使用 <strong>Tailscale</strong>（外出也能连），同一 Wi-Fi 下可用 <strong>局域网</strong>。令牌已固定保存，重启服务后手机无需重新配对。</p>
+      <div class="tunnel-status-card">
+        <div class="tunnel-status-head">
+          <div class="tunnel-status-title">
+            <strong>Cloudflare 公网隧道</strong>
+            <span class="tunnel-pill ${tunnelBadgeClass}">${tunnelBadgeText}</span>
+          </div>
+          ${tunnelBtnHtml}
+        </div>
+        <p class="muted sm-text">${escapeHtml(tunnelSub)}</p>
+      </div>
       ${listHtml}
       <div class="pairing-token-row">
         <span class="muted">固定令牌：<code class="mono">${escapeHtml(info.token)}</code></span>
@@ -1272,6 +1336,35 @@
           showToast("请长按链接手动复制");
         }
       });
+    });
+
+    $("#btn-tunnel-start")?.addEventListener("click", async () => {
+      const btn = $("#btn-tunnel-start");
+      if (btn) btn.disabled = true;
+      try {
+        const nextInfo = await apiFetch("/api/tunnel/start", {
+          method: "POST",
+          body: JSON.stringify({ wait_seconds: 0.5 }),
+        });
+        renderRemoteModalContent(nextInfo);
+      } catch (err) {
+        if (btn) btn.disabled = false;
+        showToast(err.message);
+      }
+    });
+
+    $("#btn-tunnel-stop")?.addEventListener("click", async () => {
+      const btn = $("#btn-tunnel-stop");
+      if (btn) btn.disabled = true;
+      stopTunnelPoll();
+      try {
+        const nextInfo = await apiFetch("/api/tunnel/stop", { method: "POST" });
+        renderRemoteModalContent(nextInfo);
+        showToast("已关闭 Cloudflare 公网隧道");
+      } catch (err) {
+        if (btn) btn.disabled = false;
+        showToast(err.message);
+      }
     });
 
     $("#btn-reset-token")?.addEventListener("click", async () => {
@@ -1296,7 +1389,7 @@
   async function openRemoteModal() {
     openModal("modal-remote");
     const body = $("#remote-pairing-body");
-    body.innerHTML = '<p class="muted">正在读取本机网络地址...</p>';
+    body.innerHTML = '<p class="muted">正在读取远程隧道与网络状态...</p>';
     try {
       const info = await apiFetch("/api/pairing");
       renderRemoteModalContent(info);

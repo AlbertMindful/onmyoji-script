@@ -1344,6 +1344,64 @@ button:disabled {
   border: 1px solid var(--border-strong);
 }
 
+.tunnel-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+
+.tunnel-status-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tunnel-status-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.tunnel-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  background: var(--surface-elevated);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+
+.tunnel-pill.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-color: rgba(52, 211, 153, 0.35);
+}
+
+.tunnel-pill.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+.tunnel-pill.err {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: rgba(251, 113, 133, 0.35);
+}
+
+.pairing-badge.kind-cloudflare {
+  background: var(--warn-soft);
+  color: var(--gold);
+  border-color: rgba(234, 185, 117, 0.42);
+}
+
 .pairing-badge.kind-tailscale {
   background: var(--accent-soft);
   color: var(--accent);

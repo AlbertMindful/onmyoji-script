@@ -1,4 +1,4 @@
-"""零依赖多线程 HTTP + SSE 服务端（支持本地桌面 GUI 与局域网/Tailscale 手机远程遥控）。"""
+"""零依赖多线程 HTTP + SSE 服务端（支持本地桌面 GUI 与 Cloudflare 公网/局域网手机远程遥控）。"""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ import subprocess
 from typing import Any, Optional
 from urllib.parse import parse_qs, unquote, urlparse
 
+from onmyoji.gui_server.tunnel import CloudflareTunnelManager
 from onmyoji.logger import get_logger
 
 logger = get_logger("gui_server.http")
@@ -218,12 +219,14 @@ class GuiHTTPServer(ThreadingHTTPServer):
         remote_enabled: bool,
         require_auth_on_localhost: bool = False,
         token_file: Optional[Path] = DEFAULT_REMOTE_TOKEN_FILE,
+        tunnel_manager: Optional[CloudflareTunnelManager] = None,
     ) -> None:
         self.service = service
         self.auth_token = token
         self.remote_enabled = remote_enabled
         self.require_auth_on_localhost = require_auth_on_localhost
         self.token_file = token_file
+        self.tunnel_manager = tunnel_manager or CloudflareTunnelManager()
         super().__init__(server_address, _GuiRequestHandler)
 
     def rotate_token(self) -> str:
@@ -231,12 +234,20 @@ class GuiHTTPServer(ThreadingHTTPServer):
         self.auth_token = reset_remote_token(self.token_file)
         return self.auth_token
 
+    def server_close(self) -> None:
+        try:
+            if getattr(self, "tunnel_manager", None) is not None:
+                self.tunnel_manager.stop()
+        finally:
+            super().server_close()
+
 
 def build_pairing_payload(
     *,
     port: int,
     token: str,
     remote_enabled: bool,
+    tunnel: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     endpoints = discover_remote_endpoints() if remote_enabled else []
     enriched = [
@@ -246,13 +257,43 @@ def build_pairing_payload(
         }
         for ep in endpoints
     ]
+    tunnel_info = dict(tunnel) if tunnel is not None else {
+        "installed": False,
+        "binary_path": "",
+        "status": "stopped",
+        "running": False,
+        "public_url": "",
+        "url": "",
+        "error": "",
+    }
+    if tunnel_info.get("running") and tunnel_info.get("url"):
+        enriched.insert(
+            0,
+            {
+                "ip": "",
+                "interface": "cloudflared",
+                "kind": "cloudflare",
+                "label": "Cloudflare 公网",
+                "url": str(tunnel_info["url"]),
+            },
+        )
     return {
         "remote_enabled": remote_enabled,
         "local_url": _build_url("127.0.0.1", port),
         "remote_urls": [ep["url"] for ep in enriched],
         "remote_endpoints": enriched,
         "token": token,
+        "tunnel": tunnel_info,
     }
+
+
+_PROXY_FORWARD_HEADERS = (
+    "CF-Connecting-IP",
+    "CF-Ray",
+    "X-Forwarded-For",
+    "Forwarded",
+)
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
 
 
 class _GuiRequestHandler(BaseHTTPRequestHandler):
@@ -263,7 +304,27 @@ class _GuiRequestHandler(BaseHTTPRequestHandler):
         logger.debug("[gui-http] %s - " + format, self.address_string(), *args)
 
     def _is_loopback(self) -> bool:
-        return self.client_address[0] in _LOOPBACK_ADDRS
+        if self.client_address[0] not in _LOOPBACK_ADDRS:
+            return False
+        # 通过 Cloudflare Tunnel / 反向代理转发到本机回环的公网请求，必须走令牌鉴权
+        for hdr in _PROXY_FORWARD_HEADERS:
+            if self.headers.get(hdr):
+                return False
+        host_hdr = (self.headers.get("Host") or "").strip().lower()
+        if host_hdr:
+            if host_hdr.startswith("["):
+                host_only = host_hdr.split("]", 1)[0] + "]"
+            else:
+                host_only = host_hdr.split(":", 1)[0]
+            if host_only not in _LOCAL_HOSTS:
+                return False
+        return True
+
+    def _current_tunnel_status(self) -> dict[str, Any]:
+        tm = getattr(self.server, "tunnel_manager", None)
+        if tm is None:
+            return CloudflareTunnelManager().status_dict(token=self.server.auth_token)
+        return tm.status_dict(token=self.server.auth_token)
 
     def _extract_token(self, query: dict[str, list[str]]) -> str:
         auth = self.headers.get("Authorization", "")
@@ -415,6 +476,7 @@ class _GuiRequestHandler(BaseHTTPRequestHandler):
                     port=self.server.server_address[1],
                     token=self.server.auth_token,
                     remote_enabled=self.server.remote_enabled,
+                    tunnel=self._current_tunnel_status(),
                 )
             )
             return
@@ -461,6 +523,39 @@ class _GuiRequestHandler(BaseHTTPRequestHandler):
                         port=self.server.server_address[1],
                         token=new_token,
                         remote_enabled=self.server.remote_enabled,
+                        tunnel=self._current_tunnel_status(),
+                    )
+                )
+                return
+            if path == "/api/tunnel/start":
+                tm = getattr(self.server, "tunnel_manager", None)
+                if tm is None:
+                    tm = CloudflareTunnelManager()
+                    self.server.tunnel_manager = tm
+                wait_sec = float(body.get("wait_seconds", 0.5))
+                tm.start(
+                    self.server.server_address[1],
+                    wait_seconds=max(0.0, min(wait_sec, 15.0)),
+                )
+                self._send_json(
+                    build_pairing_payload(
+                        port=self.server.server_address[1],
+                        token=self.server.auth_token,
+                        remote_enabled=self.server.remote_enabled,
+                        tunnel=tm.status_dict(token=self.server.auth_token),
+                    )
+                )
+                return
+            if path == "/api/tunnel/stop":
+                tm = getattr(self.server, "tunnel_manager", None)
+                if tm is not None:
+                    tm.stop()
+                self._send_json(
+                    build_pairing_payload(
+                        port=self.server.server_address[1],
+                        token=self.server.auth_token,
+                        remote_enabled=self.server.remote_enabled,
+                        tunnel=self._current_tunnel_status(),
                     )
                 )
                 return

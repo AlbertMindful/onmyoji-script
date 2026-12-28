@@ -2441,14 +2441,15 @@ class RemoteControlModal(ModalScreen[None]):
     def __init__(self, tui_app: "OnmyojiTUI") -> None:
         super().__init__()
         self._tui = tui_app
+        self._poll_timer = None
 
     def compose(self) -> ComposeResult:
         with Vertical(id="remote-dialog"):
-            yield Static("◈ 手机远程遥控（与当前 TUI 实时同步）", id="remote-title")
+            yield Static("◈ 手机远程遥控（Cloudflare 公网隧道 · 与 TUI 实时同步）", id="remote-title")
             yield Static("", id="remote-status-line")
             yield Static("", id="remote-urls-box")
             yield Static(
-                "开启后，手机在同一 Wi-Fi 或 Tailscale 下打开链接即可同步控制，关闭弹窗不影响后台遥控。",
+                "开启后会自动建立 Cloudflare 公网隧道，外出用手机流量打开链接即可同步控制，关闭弹窗不影响后台运行。",
                 id="remote-hint",
             )
             with Horizontal(id="remote-actions"):
@@ -2459,10 +2460,33 @@ class RemoteControlModal(ModalScreen[None]):
 
     def on_mount(self) -> None:
         self._refresh_view()
+        self._poll_timer = self.set_interval(0.6, self._poll_tunnel)
+
+    def on_unmount(self) -> None:
+        if self._poll_timer is not None:
+            self._poll_timer.stop()
+            self._poll_timer = None
+
+    def _poll_tunnel(self) -> None:
+        info = self._tui._get_remote_info()
+        tunnel = info.get("tunnel") or {}
+        if info.get("running") and tunnel.get("status") == "starting":
+            self._refresh_view()
+        elif info.get("running") and tunnel.get("status") in ("running", "error"):
+            self._refresh_view()
+            if self._poll_timer is not None:
+                self._poll_timer.stop()
+                self._poll_timer = None
+
+    def _ensure_polling(self) -> None:
+        if self._poll_timer is None and self.is_mounted:
+            self._poll_timer = self.set_interval(0.6, self._poll_tunnel)
 
     def _refresh_view(self) -> None:
         info = self._tui._get_remote_info()
         running = bool(info["running"])
+        tunnel = info.get("tunnel") or {}
+        t_status = tunnel.get("status", "stopped")
         status_el = self.query_one("#remote-status-line", Static)
         urls_el = self.query_one("#remote-urls-box", Static)
         toggle_btn = self.query_one("#btn-remote-toggle", Button)
@@ -2470,23 +2494,39 @@ class RemoteControlModal(ModalScreen[None]):
         reset_btn = self.query_one("#btn-remote-reset", Button)
 
         if running:
-            status_el.update(
-                Text("● 远程遥控已开启（固定令牌已保存，重启后手机无需重连）", style="bold #a6da95")
-            )
+            if t_status == "running":
+                status_el.update(
+                    Text("● 远程遥控已开启 · Cloudflare 公网隧道已就绪", style="bold #a6da95")
+                )
+            elif t_status == "starting":
+                status_el.update(
+                    Text("◌ 远程遥控已开启 · 正在建立 Cloudflare 公网隧道...", style="bold #eed49f")
+                )
+                self._ensure_polling()
+            elif t_status == "error":
+                err = tunnel.get("error") or "连接失败"
+                status_el.update(
+                    Text(f"● 局域网遥控已开启（Cloudflare 隧道异常：{err}）", style="bold #f5a97f")
+                )
+            else:
+                status_el.update(
+                    Text("● 远程遥控已开启（固定令牌已保存）", style="bold #a6da95")
+                )
+
             lines: list[str] = []
             endpoints = info.get("remote_endpoints") or []
             remote_urls = info.get("remote_urls") or []
+            if t_status == "starting":
+                lines.append("  [Cloudflare 公网] 正在分配临时 HTTPS 域名，请稍候 2~5 秒...")
             if endpoints:
-                lines.append("手机配对链接（Tailscale 优先，已自动过滤代理/虚拟机假地址）：")
+                if not lines:
+                    lines.append("手机配对链接（外出用 Cloudflare 公网，在家可用局域网）：")
                 for ep in endpoints:
                     label = ep.get("label") or "网络"
                     lines.append(f"  [{label}] {ep['url']}")
             elif remote_urls:
-                lines.append("手机配对链接（局域网 / Tailscale）：")
                 for u in remote_urls:
                     lines.append(f"  {u}")
-            else:
-                lines.append("未探测到 Tailscale 或局域网 IP，请检查 Wi-Fi 或开启 Tailscale：")
             if info.get("local_url"):
                 lines.append(f"本机访问：{info['local_url']}")
             lines.append(f"固定令牌：{info.get('token', '')}")
@@ -2497,7 +2537,7 @@ class RemoteControlModal(ModalScreen[None]):
             reset_btn.disabled = False
         else:
             status_el.update(Text("○ 远程遥控未开启", style="bold #939ab7"))
-            urls_el.update("点击下方「开启遥控」即可在当前 TUI 会话中启动固定配对链接。")
+            urls_el.update("点击下方「开启遥控」即可自动建立 Cloudflare 公网隧道并生成配对链接。")
             toggle_btn.label = "开启遥控"
             toggle_btn.variant = "success"
             copy_btn.disabled = True
@@ -3913,6 +3953,7 @@ class OnmyojiTUI(App[None]):
                 "remote_urls": [],
                 "remote_endpoints": [],
                 "token": "",
+                "tunnel": {},
             }
         return mgr.info()  # type: ignore[attr-defined]
 
