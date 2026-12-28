@@ -352,7 +352,7 @@
       `;
     } else if (type === "custom_script") {
       const options = state.scripts
-        .map((s) => `<option value="${escapeHtml(s.name)}">${escapeHtml(s.name)}${s.readonly ? " (内置)" : ""}</option>`)
+        .map((s) => `<option value="${escapeHtml(s.name)}">${escapeHtml(s.name)}</option>`)
         .join("");
       box.innerHTML = `
         <label class="field"><span>选择 .oas 脚本</span>
@@ -421,6 +421,11 @@
   function renderScriptsList() {
     const list = $("#scripts-list");
     list.innerHTML = "";
+    if (!state.scripts.length) {
+      list.innerHTML =
+        '<div class="queue-empty">暂无自定义脚本，点击右上角「新建」创建。</div>';
+      return;
+    }
     state.scripts.forEach((item) => {
       const btn = document.createElement("button");
       btn.className = `script-row${state.selectedScript === item.name && !state.isNewScript ? " active" : ""}`;
@@ -428,12 +433,6 @@
       nameSpan.className = "script-row-name";
       nameSpan.textContent = item.name;
       btn.append(nameSpan);
-      if (item.readonly) {
-        const tag = document.createElement("span");
-        tag.className = "badge";
-        tag.textContent = "内置";
-        btn.append(tag);
-      }
       btn.addEventListener("click", () => selectScript(item.name));
       list.append(btn);
     });
@@ -445,15 +444,13 @@
     state.selectedScript = found.name;
     state.isNewScript = false;
     $("#script-name-input").value = found.name;
-    $("#script-name-input").readOnly = Boolean(found.readonly);
+    $("#script-name-input").readOnly = false;
     $("#script-code-input").value = found.code || "";
-    $("#script-code-input").readOnly = Boolean(found.readonly);
-    $("#btn-save-script").disabled = Boolean(found.readonly);
-    $("#btn-delete-script").disabled = Boolean(found.readonly);
+    $("#script-code-input").readOnly = false;
+    $("#btn-save-script").disabled = false;
+    $("#btn-delete-script").disabled = false;
     setHint(
-      found.readonly
-        ? "内置脚本为只读参考，可点击「新建」复制并定制自己的工作流。"
-        : "支持 schedule light/auto/event、elapsed、wall_elapsed 与 after/between 时钟谓词。",
+      "支持 schedule 档位切换、elapsed / wall_elapsed 耗时与 after / between 时段条件。",
       ""
     );
     renderScriptsList();
@@ -502,7 +499,7 @@
       const info = await apiFetch("/api/pairing");
       if (!info.remote_enabled) {
         body.innerHTML = `
-          <p class="muted">当前仅监听本机回环地址，手机远程遥控尚未开启。</p>
+          <p class="muted">当前仅限本机访问，手机远程遥控尚未开启。</p>
           <p class="muted">在电脑终端使用以下命令启动即可开启局域网 / Tailscale 手机遥控：</p>
           <code class="code-chip mono">.venv/bin/python scripts/gui.py --remote</code>
         `;
@@ -642,7 +639,7 @@
           method: "POST",
         });
         renderState(snap);
-        showToast(running ? "已发送优雅停止信号" : "托管队列已启动");
+        showToast(running ? "已发送停止信号" : "已启动");
       } catch (err) {
         showToast(err.message);
       }

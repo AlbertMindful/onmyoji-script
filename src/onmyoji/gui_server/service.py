@@ -23,7 +23,6 @@ from onmyoji.dsl import (
     ScriptStore,
     get_code_hint,
     get_completions,
-    list_builtin_scripts,
     validate_script,
 )
 from onmyoji.logger import DEFAULT_LOG_FILE, ROOT_LOGGER_NAME, get_logger
@@ -283,7 +282,7 @@ class GuiBackendService:
                 run_state=RunState.RUNNING,
                 total_tasks=len(self._tasks),
                 started_at=time.monotonic(),
-                progress_text="正在启动执行引擎...",
+                progress_text="正在启动...",
                 schedule_profile=self._schedule_profile.label,
             )
             schedule_manager = AutoScheduleManager(
@@ -361,7 +360,7 @@ class GuiBackendService:
                 return self.get_state()
             self._controller.request_stop()
             self._snapshot.run_state = RunState.STOPPING
-            self._snapshot.progress_text = "正在安全停止..."
+            self._snapshot.progress_text = "正在停止..."
             state = self.get_state()
         self._broadcast("state", state)
         return state
@@ -471,10 +470,6 @@ class GuiBackendService:
         if task_type is TaskType.CUSTOM_SCRIPT:
             name = str(cfg.get("name", "")).strip()
             script = self._script_store.get(name) if name else None
-            if script is None and name:
-                script = next(
-                    (s for s in list_builtin_scripts() if s.name == name), None
-                )
             code = str(cfg.get("code", "")).strip() or (script.code if script else "")
             if not name or not code:
                 raise ValueError("请选择或提供有效的自定义脚本")
@@ -596,50 +591,27 @@ class GuiBackendService:
     # ------------------------------------------------------------------
     def list_scripts(self) -> list[dict[str, Any]]:
         with self._lock:
-            result: list[dict[str, Any]] = []
-            seen: set[str] = set()
-            for s in self._script_store.list_all():
-                seen.add(s.name)
-                result.append(
-                    {
-                        "name": s.name,
-                        "description": "",
-                        "readonly": False,
-                        "code": s.code,
-                    }
-                )
-            for s in list_builtin_scripts():
-                if s.name in seen:
-                    continue
-                result.append(
-                    {
-                        "name": s.name,
-                        "description": "",
-                        "readonly": True,
-                        "code": s.code,
-                    }
-                )
-            return result
-
-    def get_script(self, name: str) -> Optional[dict[str, Any]]:
-        with self._lock:
-            s = self._script_store.get(name)
-            if s is not None:
-                return {
+            return [
+                {
                     "name": s.name,
                     "description": "",
                     "readonly": False,
                     "code": s.code,
                 }
-            for b in list_builtin_scripts():
-                if b.name == name:
-                    return {
-                        "name": b.name,
-                        "description": "",
-                        "readonly": True,
-                        "code": b.code,
-                    }
-            return None
+                for s in self._script_store.list_all()
+            ]
+
+    def get_script(self, name: str) -> Optional[dict[str, Any]]:
+        with self._lock:
+            s = self._script_store.get(name)
+            if s is None:
+                return None
+            return {
+                "name": s.name,
+                "description": "",
+                "readonly": False,
+                "code": s.code,
+            }
 
     def get_default_template(self) -> str:
         return DEFAULT_SCRIPT_TEMPLATE

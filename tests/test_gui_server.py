@@ -239,10 +239,14 @@ def test_schedule_profile_and_queue_crud(gui_env):
 def test_scripts_crud_and_dsl_validation(gui_env):
     server_stub, _service = gui_env
 
+    # 仅展示用户自定义脚本，不暴露底层内置 DSL 源码
     st, _, listing = _dispatch(server_stub, "GET", "/api/scripts")
     assert st == 200
-    assert len(listing["scripts"]) >= 1
+    assert listing["scripts"] == []
     assert "default_template" in listing
+
+    st_builtin, _, _ = _dispatch(server_stub, "GET", "/api/scripts/explore")
+    assert st_builtin == 404
 
     code = "schedule light\nwait 0.1s\n"
     st, _, val_ok = _dispatch(
