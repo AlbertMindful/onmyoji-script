@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0d12" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>阴阳师 · 极简托管控制台</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 桌面端左侧极简导航 -->
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">◈</span>
+        <div>
+          <div class="brand-title">阴阳师</div>
+          <div class="brand-sub">零配置托管</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="主导航">
+        <button class="nav-item active" data-view="overview">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>概览与队列</span>
+        </button>
+        <button class="nav-item" data-view="scripts">
+          <svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          <span>脚本工坊</span>
+        </button>
+        <button class="nav-item" data-view="logs">
+          <svg viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="16" y2="12"/><line x1="4" y1="17" x2="12" y2="17"/></svg>
+          <span>实时日志</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button id="btn-open-remote" class="ghost-btn full-width">
+          <svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+          <span>手机远程遥控</span>
+        </button>
+        <button id="btn-theme-toggle" class="ghost-btn full-width">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <span id="theme-label">浅色主题</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- 主内容区 -->
+    <main class="main-area">
+      <!-- 顶部状态与极简控制条 -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <span id="status-pill" class="status-pill idle">
+            <span class="dot"></span>
+            <span id="status-pill-text">待机</span>
+          </span>
+          <span id="conn-badge" class="conn-badge">已连接</span>
+        </div>
+
+        <div class="topbar-right">
+          <div class="rhythm-segment" role="radiogroup" aria-label="托管节奏档位">
+            <button class="seg-btn" data-profile="light">轻度</button>
+            <button class="seg-btn active" data-profile="auto">自动</button>
+            <button class="seg-btn" data-profile="event">活动</button>
+          </div>
+          <div class="control-group">
+            <button id="btn-start-stop" class="primary-btn">启动</button>
+            <button id="btn-pause" class="secondary-btn" disabled>暂停</button>
+          </div>
+        </div>
+      </header>
+
+      <!-- 视图 1：概览与队列 -->
+      <section id="view-overview" class="view active">
+        <!-- 安静高层状态卡 -->
+        <div id="hero-card" class="card hero-card">
+          <div class="hero-main">
+            <div>
+              <div class="eyebrow" id="hero-scene">当前场景 · —</div>
+              <div class="hero-title" id="hero-progress">等待启动</div>
+              <div class="hero-meta" id="hero-task">任务：—</div>
+            </div>
+            <div class="hero-elapsed">
+              <div class="eyebrow">运行耗时</div>
+              <div class="mono-lg" id="metric-elapsed">00:00:00</div>
+            </div>
+          </div>
+
+          <div class="metrics-grid">
+            <div class="metric-box">
+              <div class="metric-label">战绩</div>
+              <div class="metric-value mono" id="metric-battles">0</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-label">体力</div>
+              <div class="metric-value mono" id="metric-stamina">—</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-label">耗体预估</div>
+              <div class="metric-value mono" id="metric-eta">—</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-label">突破券</div>
+              <div class="metric-value mono" id="metric-tickets">—</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 队列管理 -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>执行队列</h2>
+              <p class="muted" id="queue-subtitle">按顺序执行，托管节律在后台自动运行</p>
+            </div>
+            <div class="header-actions">
+              <label class="toggle-inline">
+                <input type="checkbox" id="chk-return-courtyard" checked />
+                <span>完后回庭院</span>
+              </label>
+              <button id="btn-add-task" class="secondary-btn">+ 添加任务</button>
+              <button id="btn-clear-queue" class="ghost-btn danger">清空</button>
+            </div>
+          </div>
+
+          <div id="queue-list" class="queue-list"></div>
+        </div>
+      </section>
+
+      <!-- 视图 2：.oas 脚本工坊 -->
+      <section id="view-scripts" class="view">
+        <div class="scripts-layout">
+          <div class="card scripts-sidebar">
+            <div class="card-header compact">
+              <h2>.oas 脚本</h2>
+              <button id="btn-new-script" class="secondary-btn sm">新建</button>
+            </div>
+            <div id="scripts-list" class="scripts-list"></div>
+          </div>
+
+          <div class="card scripts-editor-card">
+            <div class="card-header compact">
+              <input id="script-name-input" class="text-input" placeholder="脚本名称（如 daily_farm）" />
+              <div class="header-actions">
+                <button id="btn-validate-script" class="ghost-btn">检查语法</button>
+                <button id="btn-save-script" class="primary-btn sm">保存</button>
+                <button id="btn-delete-script" class="ghost-btn danger sm">删除</button>
+              </div>
+            </div>
+            <textarea id="script-code-input" class="code-editor" spellcheck="false" placeholder="编写 .oas 脚本..."></textarea>
+            <div id="script-hint-bar" class="hint-bar">提示：支持 schedule light/auto/event、elapsed、wall_elapsed 与 after/between 时钟谓词</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 视图 3：实时日志 -->
+      <section id="view-logs" class="view">
+        <div class="card logs-card">
+          <div class="card-header compact">
+            <h2>实时日志</h2>
+            <div class="header-actions">
+              <select id="log-level-select" class="select-input">
+                <option value="20" selected>INFO 及以上</option>
+                <option value="30">WARNING 及以上</option>
+                <option value="40">仅 ERROR</option>
+              </select>
+              <button id="btn-clear-logs" class="ghost-btn sm">清屏</button>
+            </div>
+          </div>
+          <div id="logs-container" class="logs-container mono"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 手机端底部单手导航 -->
+    <nav class="mobile-tabbar" aria-label="移动端导航">
+      <button class="mobile-tab active" data-view="overview">遥控</button>
+      <button class="mobile-tab" data-view="scripts">脚本</button>
+      <button class="mobile-tab" data-view="logs">日志</button>
+      <button class="mobile-tab" id="btn-mobile-remote">配对</button>
+    </nav>
+  </div>
+
+  <!-- 添加任务弹窗 -->
+  <div id="modal-add-task" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="card-header compact">
+        <h3>添加任务到队列</h3>
+        <button class="ghost-btn sm" data-close-modal="modal-add-task">关闭</button>
+      </div>
+      <div class="form-stack">
+        <label class="field">
+          <span>任务类型</span>
+          <select id="new-task-type" class="select-input full-width">
+            <option value="exploration">探索副本</option>
+            <option value="realm_raid">结界突破</option>
+            <option value="soul_zone">御魂副本</option>
+            <option value="awakening_zone">觉醒材料</option>
+            <option value="wanted_quests">悬赏封印</option>
+            <option value="secret_zone">秘闻副本</option>
+            <option value="shikigami_challenge">式神挑战</option>
+            <option value="equip_souls">装备御魂</option>
+            <option value="custom_script">自定义 .oas 脚本</option>
+          </select>
+        </label>
+        <div id="dynamic-task-fields" class="form-stack"></div>
+        <div class="modal-actions">
+          <button class="ghost-btn" data-close-modal="modal-add-task">取消</button>
+          <button id="btn-confirm-add-task" class="primary-btn">加入队列</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 手机远程配对弹窗 -->
+  <div id="modal-remote" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="card-header compact">
+        <h3>手机远程遥控配对</h3>
+        <button class="ghost-btn sm" data-close-modal="modal-remote">关闭</button>
+      </div>
+      <div id="remote-pairing-body" class="form-stack">
+        <p class="muted">正在读取本机网络地址...</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- 远程访问令牌输入弹窗 -->
+  <div id="modal-auth" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="card-header compact">
+        <h3>远程配对验证</h3>
+      </div>
+      <div class="form-stack">
+        <p class="muted">请输入电脑端启动时显示的远程访问令牌，或直接打开带令牌的配对链接。</p>
+        <input id="auth-token-input" class="text-input" placeholder="粘贴访问令牌..." />
+        <div class="modal-actions">
+          <button id="btn-submit-token" class="primary-btn">连接</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
