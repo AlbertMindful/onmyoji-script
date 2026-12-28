@@ -9,7 +9,7 @@
   <title>阴阳师控制台</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/styles.css?v=2" />
+  <link rel="stylesheet" href="/styles.css?v=3" />
 </head>
 <body>
   <div class="ambient-glow" aria-hidden="true"></div>
@@ -195,6 +195,7 @@
             <div class="card-header compact editor-toolbar">
               <input id="script-name-input" class="text-input editor-name-input" placeholder="脚本名称（如 daily_farm）" />
               <div class="header-actions">
+                <button id="btn-toggle-vim" class="ghost-btn sm" title="快捷键 F2">Vim: ON</button>
                 <button id="btn-open-docs" class="ghost-btn sm" title="快捷键 F1">帮助文档</button>
                 <button id="btn-save-script" class="primary-btn sm" title="快捷键 Ctrl/Cmd + S">保存</button>
                 <button id="btn-delete-script" class="ghost-btn danger sm">删除</button>
@@ -227,6 +228,7 @@
 
             <!-- 实时语法校验状态栏 -->
             <div id="script-hint-bar" class="hint-bar">
+              <span id="vim-mode-badge" class="vim-badge mode-normal mono">NORMAL</span>
               <span class="hint-dot"></span>
               <span id="script-hint-text">待输入脚本内容</span>
             </div>
@@ -317,6 +319,7 @@
     <span id="toast-text"></span>
   </div>
 
-  <script src="/app.js"></script>
+  <script src="/vim.js?v=3"></script>
+  <script src="/app.js?v=3"></script>
 </body>
 </html>

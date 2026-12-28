@@ -113,7 +113,7 @@ def test_static_assets_served(gui_env):
     assert "text/html" in headers["content-type"]
     assert "阴阳师" in html
 
-    for asset in ("/styles.css", "/app.js", "/manifest.webmanifest", "/icon.svg"):
+    for asset in ("/styles.css", "/vim.js", "/app.js", "/manifest.webmanifest", "/icon.svg"):
         st, _hdrs, body = _dispatch(server_stub, "GET", asset)
         assert st == 200
         assert len(body) > 20

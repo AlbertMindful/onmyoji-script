@@ -1037,6 +1037,21 @@ button:disabled {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
+.code-editor-shell.vim-normal:focus-within {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 3px rgba(234, 185, 117, 0.16);
+}
+
+.code-editor-shell.vim-insert:focus-within {
+  border-color: var(--ok);
+  box-shadow: 0 0 0 3px var(--ok-soft);
+}
+
+.code-editor-shell.vim-visual:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
 .code-gutter {
   padding: 14px 10px 14px 6px;
   text-align: right;
@@ -1190,6 +1205,44 @@ button:disabled {
 .hint-bar.ok .hint-dot { background: var(--ok); }
 .hint-bar.err { background: var(--danger-soft); color: var(--danger); }
 .hint-bar.err .hint-dot { background: var(--danger); }
+
+.vim-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+}
+
+.vim-badge.mode-normal {
+  background: rgba(234, 185, 117, 0.16);
+  border-color: rgba(234, 185, 117, 0.42);
+  color: var(--gold);
+}
+
+.vim-badge.mode-insert {
+  background: var(--ok-soft);
+  border-color: rgba(52, 211, 153, 0.38);
+  color: var(--ok);
+}
+
+.vim-badge.mode-visual {
+  background: var(--accent-soft);
+  border-color: rgba(124, 138, 255, 0.42);
+  color: var(--accent);
+}
+
+.vim-badge.mode-std {
+  background: var(--surface-elevated);
+  border-color: var(--border);
+  color: var(--text-muted);
+}
 
 /* 日志页 */
 .logs-card {

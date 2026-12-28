@@ -1,6 +1,7 @@
 (() => {
   const TOKEN_KEY = "onmyoji_gui_token";
   const THEME_KEY = "onmyoji_gui_theme";
+  const VIM_KEY = "onmyoji_gui_vim";
   const SCRIPT_PREFIX = "script:";
 
   const DEFAULT_SOUL_DUNGEONS = [
@@ -60,6 +61,7 @@
       startCol: 0,
       activeIndex: 0,
     },
+    vim: null,
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -1102,6 +1104,7 @@
     $("#script-code-input").value = found.code || "";
     $("#btn-delete-script").disabled = false;
     hideCompletions();
+    state.vim?.resetBuffer();
     syncCodeEditorVisuals();
     renderScriptsList();
     scheduleLiveValidate(true);
@@ -1576,6 +1579,7 @@
       $("#script-code-input").value = state.defaultTemplate || "";
       $("#btn-delete-script").disabled = true;
       hideCompletions();
+      state.vim?.resetBuffer();
       syncCodeEditorVisuals();
       renderScriptsList();
       scheduleLiveValidate(true);
@@ -1583,14 +1587,84 @@
     });
 
     const ta = $("#script-code-input");
+    const syncVimUi = ({ enabled, mode, pending, visualLinewise }) => {
+      const badge = $("#vim-mode-badge");
+      const btn = $("#btn-toggle-vim");
+      const shell = $("#code-editor-shell");
+      if (btn) btn.textContent = enabled ? "Vim: ON" : "Vim: OFF";
+      if (!enabled) {
+        if (badge) {
+          badge.textContent = "STD";
+          badge.className = "vim-badge mode-std mono";
+        }
+        if (shell) shell.className = "code-editor-shell";
+        return;
+      }
+      const label =
+        mode === "VISUAL"
+          ? visualLinewise
+            ? "V-LINE"
+            : "VISUAL"
+          : mode;
+      if (badge) {
+        badge.textContent = pending ? `${label} (${pending})` : label;
+        const cls =
+          mode === "INSERT"
+            ? "mode-insert"
+            : mode === "VISUAL"
+            ? "mode-visual"
+            : "mode-normal";
+        badge.className = `vim-badge ${cls} mono`;
+      }
+      if (shell) {
+        const sCls =
+          mode === "INSERT"
+            ? "vim-insert"
+            : mode === "VISUAL"
+            ? "vim-visual"
+            : "vim-normal";
+        shell.className = `code-editor-shell ${sCls}`;
+      }
+    };
+
+    if (window.OnmyojiVim) {
+      state.vim = new window.OnmyojiVim.VimController(ta, {
+        enabled: localStorage.getItem(VIM_KEY) !== "off",
+        onModeChange: syncVimUi,
+        onChange: () => {
+          syncCodeEditorVisuals();
+          scheduleLiveValidate(false);
+        },
+        onCursorMove: () => {
+          requestCompletions(false, true);
+        },
+        onValidate: (immediate) => scheduleLiveValidate(Boolean(immediate)),
+        onHideCompletions: hideCompletions,
+      });
+    }
+
+    const toggleVimMode = () => {
+      if (!state.vim) return;
+      const next = !state.vim.enabled;
+      state.vim.setEnabled(next);
+      localStorage.setItem(VIM_KEY, next ? "on" : "off");
+      showToast(next ? "已开启 Vim 模式" : "已切换为常规编辑模式");
+    };
+    $("#btn-toggle-vim")?.addEventListener("click", toggleVimMode);
+
     ta.addEventListener("input", () => {
       syncCodeEditorVisuals();
       scheduleLiveValidate(false);
-      requestCompletions(false, false);
+      if (!state.vim || !state.vim.enabled || state.vim.mode === "INSERT") {
+        requestCompletions(false, false);
+      }
     });
     ta.addEventListener("scroll", syncCodeScroll);
     ta.addEventListener("click", () => {
       hideCompletions();
+      if (state.vim && state.vim.enabled && state.vim.mode === "VISUAL") {
+        state.vim.setMode("NORMAL");
+      }
       requestCompletions(false, true);
     });
     ta.addEventListener("keyup", (ev) => {
@@ -1610,6 +1684,9 @@
       }
       if (ev.ctrlKey && ev.code === "Space") {
         ev.preventDefault();
+        if (state.vim && state.vim.enabled && state.vim.mode !== "INSERT") {
+          state.vim.setMode("INSERT");
+        }
         requestCompletions(true, false);
         return;
       }
@@ -1637,6 +1714,9 @@
           hideCompletions();
           return;
         }
+      }
+      if (state.vim && state.vim.handleKeyDown(ev)) {
+        return;
       }
       // Tab 插入 4 空格
       if (ev.key === "Tab") {
@@ -1721,7 +1801,7 @@
       }
     });
 
-    // 全局快捷键（1/2/3 切视图，F1 帮助文档，Esc 关抽屉/弹窗）
+    // 全局快捷键（1/2/3 切视图，F1 帮助文档，F2 切换 Vim，Esc 关抽屉/弹窗）
     document.addEventListener("keydown", (ev) => {
       const tag = (ev.target?.tagName || "").toLowerCase();
       const inInput = tag === "input" || tag === "textarea" || tag === "select";
@@ -1730,6 +1810,14 @@
         if ($("#drawer-docs").classList.contains("hidden")) openDocsDrawer();
         else closeDocsDrawer();
         return;
+      }
+      if (ev.key === "F2") {
+        const scriptsActive = $("#view-scripts")?.classList.contains("active");
+        if (scriptsActive || ev.target === ta) {
+          ev.preventDefault();
+          toggleVimMode();
+          return;
+        }
       }
       if (ev.key === "Escape") {
         if (!$("#drawer-docs").classList.contains("hidden")) closeDocsDrawer();
