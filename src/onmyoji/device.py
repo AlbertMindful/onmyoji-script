@@ -31,25 +31,54 @@ _COMMON_ADB_PATHS: tuple[str, ...] = (
 _MUMU_TOOL_PATHS: tuple[str, ...] = (
     "/Applications/MuMuPlayer.app/Contents/MacOS/mumutool",
     "/Applications/MuMuPlayer.app/Contents/MacOS/MuMuEmulator.app/Contents/MacOS/mumutool",
-    "/Applications/MuMu模拟器.app/Contents/MacOS/mumutool",
+    "/Applications/MuMuPlayer Pro.app/Contents/MacOS/mumutool",
     "/Applications/MuMuPlayerPro.app/Contents/MacOS/mumutool",
+    "/Applications/MuMu模拟器.app/Contents/MacOS/mumutool",
+    "/Applications/MuMu安卓设备.app/Contents/MacOS/mumutool",
 )
 _MUMU_MAC_APP_PATHS: tuple[str, ...] = (
     "/Applications/MuMuPlayer.app",
-    "/Applications/MuMu模拟器.app",
+    "/Applications/MuMuPlayer Pro.app",
     "/Applications/MuMuPlayerPro.app",
+    "/Applications/MuMu模拟器.app",
+    "/Applications/MuMu安卓设备.app",
 )
 _MUMU_MAC_APP_NAMES: tuple[str, ...] = (
     "MuMuPlayer",
+    "MuMuPlayer Pro",
     "MuMuEmulator",
     "MuMuAndroidDevice",
     "MuMu模拟器",
+    "MuMu安卓设备",
 )
 _MUMU_MAC_LAUNCH_APP_NAMES: tuple[str, ...] = (
     "MuMuPlayer",
-    "MuMu模拟器",
+    "MuMuPlayer Pro",
     "MuMuPlayerPro",
+    "MuMu模拟器",
+    "MuMu安卓设备",
 )
+
+
+def _discover_macos_mumu_apps(
+    search_dirs: Iterable[Path] = (Path("/Applications"), Path.home() / "Applications"),
+) -> list[str]:
+    """扫描 macOS 应用目录，动态发现所有名称包含 MuMu 的 .app 路径。"""
+    found: list[str] = []
+    seen: set[str] = set()
+    for base in search_dirs:
+        try:
+            entries = sorted(base.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            continue
+        for entry in entries:
+            name_low = entry.name.lower()
+            if name_low.endswith(".app") and "mumu" in name_low:
+                path_str = str(entry)
+                if path_str not in seen:
+                    seen.add(path_str)
+                    found.append(path_str)
+    return found
 _ADB_SHELL_ERROR_MARKERS: tuple[str, ...] = (
     "permission denied",
     "not permitted",
@@ -148,6 +177,7 @@ def find_mumu_tool(
     platform: Optional[str] = None,
     exists_fn: Callable[[str], bool] = lambda p: Path(p).is_file(),
     which_fn: Callable[[str], Optional[str]] = shutil.which,
+    discover_apps_fn: Callable[[], list[str]] = _discover_macos_mumu_apps,
 ) -> Optional[str]:
     """定位 MuMu 模拟器命令行工具（macOS: mumutool / Windows: MuMuManager.exe）。"""
     env_tool = os.environ.get("ONMYOJI_MUMU_TOOL", "").strip()
@@ -159,7 +189,17 @@ def find_mumu_tool(
         found = which_fn("mumutool")
         if found:
             return found
-        for path in _MUMU_TOOL_PATHS:
+        candidates: list[str] = list(_MUMU_TOOL_PATHS)
+        for app_path in discover_apps_fn():
+            candidates.append(f"{app_path}/Contents/MacOS/mumutool")
+            candidates.append(
+                f"{app_path}/Contents/MacOS/MuMuEmulator.app/Contents/MacOS/mumutool"
+            )
+        seen: set[str] = set()
+        for path in candidates:
+            if path in seen:
+                continue
+            seen.add(path)
             try:
                 if exists_fn(path):
                     return path
@@ -224,6 +264,7 @@ def start_emulator(
     platform: Optional[str] = None,
     find_tool_fn: Optional[Callable[..., Optional[str]]] = None,
     exists_fn: Callable[[str], bool] = lambda p: Path(p).exists(),
+    discover_apps_fn: Callable[[], list[str]] = _discover_macos_mumu_apps,
 ) -> bool:
     """自动启动 MuMu 模拟器及安卓实例（模拟器未开时自动打开，已开但安卓未启动时直接启动安卓）。"""
     plat = sys.platform if platform is None else platform
@@ -278,8 +319,14 @@ def start_emulator(
                     logger.debug("调用 mumutool open %s 失败: %s", arg, exc)
 
         if not launched:
-            # 兜底：通过 macOS `open` 拉起 MuMu 模拟器应用
-            for app_path in _MUMU_MAC_APP_PATHS:
+            # 兜底：通过 macOS `open` 拉起 MuMu 模拟器应用（含动态扫描结果）
+            candidate_apps: list[str] = []
+            seen_apps: set[str] = set()
+            for app_path in (*_MUMU_MAC_APP_PATHS, *discover_apps_fn()):
+                if app_path not in seen_apps:
+                    seen_apps.add(app_path)
+                    candidate_apps.append(app_path)
+            for app_path in candidate_apps:
                 try:
                     has_app = exists_fn(app_path)
                 except OSError:
@@ -333,6 +380,11 @@ def start_emulator(
         except Exception as exc:
             logger.debug("调用 MuMuManager 启动失败: %s", exc)
 
+    if not launched:
+        logger.warning(
+            "未能自动启动 MuMu 模拟器：未找到可用的 mumutool 或模拟器应用"
+            "（若当前在受限沙盒环境运行，请改在系统终端启动；或设置 ONMYOJI_MUMU_TOOL）"
+        )
     return launched
 
 

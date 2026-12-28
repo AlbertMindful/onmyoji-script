@@ -269,6 +269,20 @@ def test_start_emulator_falls_back_to_macos_open_app_when_no_mumutool() -> None:
     assert ran_cmds == [["open", "/Applications/MuMuPlayer.app"]]
 
 
+def test_find_mumu_tool_discovers_custom_macos_mumu_app_bundle() -> None:
+    from onmyoji.device import find_mumu_tool
+
+    custom_tool = "/Applications/MuMu Custom.app/Contents/MacOS/mumutool"
+    found = find_mumu_tool(
+        platform="darwin",
+        which_fn=lambda _: None,
+        discover_apps_fn=lambda: ["/Applications/MuMu Custom.app"],
+        exists_fn=lambda p: p == custom_tool,
+    )
+
+    assert found == custom_tool
+
+
 def test_wait_android_boot_completed_waits_for_boot_and_bootanim() -> None:
     from onmyoji.device import wait_android_boot_completed
 
