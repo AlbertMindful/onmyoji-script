@@ -466,7 +466,7 @@
           </label>
         </div>
         <div class="field-row">
-          <label class="field"><span>体力上限（留空不限）</span>
+          <label class="field"><span>体力上限</span>
             <input id="f-max-stamina" class="text-input" type="number" min="1" placeholder="留空不限" value="${maxStamina}" />
           </label>
           <label class="field"><span>使用阵容</span>
@@ -538,7 +538,7 @@
           <label class="field"><span>刷取场数（0=不限）</span>
             <input id="f-battles" class="text-input" type="number" min="0" value="${cfg.max_battles ?? 20}" />
           </label>
-          <label class="field"><span>体力上限（留空不限）</span>
+          <label class="field"><span>体力上限</span>
             <input id="f-max-stamina" class="text-input" type="number" min="1" placeholder="留空不限" value="${cfg.max_stamina_consume ?? ""}" />
           </label>
         </div>
@@ -585,7 +585,7 @@
           <label class="field"><span>刷取场数（0=不限）</span>
             <input id="f-battles" class="text-input" type="number" min="0" value="${cfg.max_battles ?? 20}" />
           </label>
-          <label class="field"><span>体力上限（留空不限）</span>
+          <label class="field"><span>体力上限</span>
             <input id="f-max-stamina" class="text-input" type="number" min="1" placeholder="留空不限" value="${cfg.max_stamina_consume ?? ""}" />
           </label>
         </div>
@@ -1254,28 +1254,27 @@
 
     let tunnelBadgeText = "未开启";
     let tunnelBadgeClass = "";
-    let tunnelSub = "无需注册或装 App，一键生成免费 HTTPS 公网链接，外出用手机流量即可控制。";
+    let tunnelSub = "";
     let tunnelBtnHtml = `<button id="btn-tunnel-start" class="primary-btn sm">开启公网隧道</button>`;
 
     if (tRunning) {
       tunnelBadgeText = "已就绪";
       tunnelBadgeClass = "ok";
-      tunnelSub = "公网隧道运行中，下方带令牌链接可直接在手机浏览器打开（强制令牌鉴权）。";
       tunnelBtnHtml = `<button id="btn-tunnel-stop" class="ghost-btn sm danger">关闭公网隧道</button>`;
     } else if (tStarting) {
       tunnelBadgeText = "连接中...";
       tunnelBadgeClass = "warn";
-      tunnelSub = "正在通过 cloudflared 建立 Cloudflare 公网隧道，通常需要 2~5 秒...";
+      tunnelSub = "正在建立公网隧道...";
       tunnelBtnHtml = `<button id="btn-tunnel-stop" class="ghost-btn sm danger">取消</button>`;
     } else if (tStatus === "error") {
       tunnelBadgeText = "连接失败";
       tunnelBadgeClass = "err";
-      tunnelSub = tunnel.error || "未能建立 Cloudflare 公网隧道，请检查网络或 cloudflared。";
+      tunnelSub = tunnel.error || "连接失败，请检查网络或 cloudflared。";
       tunnelBtnHtml = `<button id="btn-tunnel-start" class="primary-btn sm">重试开启</button>`;
     } else if (tunnel.installed === false) {
       tunnelBadgeText = "未安装";
       tunnelBadgeClass = "warn";
-      tunnelSub = "未检测到 cloudflared，请先在终端执行 brew install cloudflared。";
+      tunnelSub = "未检测到 cloudflared，请先安装后重试。";
       tunnelBtnHtml = `<button id="btn-tunnel-start" class="secondary-btn sm">重新检测</button>`;
     }
 
@@ -1302,11 +1301,11 @@
         `
           )
           .join("")
-      : `<p class="muted">${
-          tStarting
-            ? "等待 Cloudflare 分配公网链接..."
-            : "点击上方「开启公网隧道」即可生成手机公网遥控链接；若需局域网直连，请用 --remote 参数启动。"
-        }</p>`;
+      : tStarting
+      ? '<p class="muted sm-text">等待分配公网链接...</p>'
+      : "";
+
+    const subHtml = tunnelSub ? `<p class="muted sm-text">${escapeHtml(tunnelSub)}</p>` : "";
 
     body.innerHTML = `
       <div class="tunnel-status-card">
@@ -1317,7 +1316,7 @@
           </div>
           ${tunnelBtnHtml}
         </div>
-        <p class="muted sm-text">${escapeHtml(tunnelSub)}</p>
+        ${subHtml}
       </div>
       ${listHtml}
       <div class="pairing-token-row">

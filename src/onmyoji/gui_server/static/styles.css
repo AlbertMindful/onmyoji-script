@@ -177,11 +177,6 @@ html, body {
   letter-spacing: 0.02em;
 }
 
-.brand-sub {
-  font-size: 11.5px;
-  color: var(--text-muted);
-}
-
 .nav-list {
   position: relative;
   display: flex;

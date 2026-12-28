@@ -2402,10 +2402,6 @@ class RemoteControlModal(ModalScreen[None]):
         margin-bottom: 1;
     }
 
-    #remote-hint {
-        color: #939ab7;
-        margin-bottom: 1;
-    }
 
     #remote-actions {
         height: 1;
@@ -2445,13 +2441,9 @@ class RemoteControlModal(ModalScreen[None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="remote-dialog"):
-            yield Static("◈ 手机远程遥控（Cloudflare 公网隧道 · 与 TUI 实时同步）", id="remote-title")
+            yield Static("◈ 手机远程遥控", id="remote-title")
             yield Static("", id="remote-status-line")
             yield Static("", id="remote-urls-box")
-            yield Static(
-                "开启后会自动建立 Cloudflare 公网隧道，外出用手机流量打开链接即可同步控制，关闭弹窗不影响后台运行。",
-                id="remote-hint",
-            )
             with Horizontal(id="remote-actions"):
                 yield Button("复制链接", id="btn-remote-copy", compact=True)
                 yield Button("重置令牌", id="btn-remote-reset", compact=True)
