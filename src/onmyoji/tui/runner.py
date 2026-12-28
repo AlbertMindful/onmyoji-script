@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 import enum
 import inspect
 import logging
@@ -630,6 +631,12 @@ class ExecutionController:
         self._stop_event = threading.Event()
         self._pause_event = threading.Event()
         self._state_lock = threading.Lock()
+        self._on_pause_duration: Optional[Callable[[float], None]] = None
+
+    def set_on_pause_duration(
+        self, callback: Optional[Callable[[float], None]]
+    ) -> None:
+        self._on_pause_duration = callback
 
     def reset(self) -> None:
         with self._state_lock:
@@ -661,8 +668,13 @@ class ExecutionController:
 
     def checkpoint(self) -> None:
         """在任务循环安全点响应暂停与停止信号。"""
-        while self._pause_event.is_set() and not self._stop_event.is_set():
-            time.sleep(0.1)
+        if self._pause_event.is_set() and not self._stop_event.is_set():
+            paused_at = time.monotonic()
+            while self._pause_event.is_set() and not self._stop_event.is_set():
+                time.sleep(0.1)
+            paused_dur = max(0.0, time.monotonic() - paused_at)
+            if self._on_pause_duration is not None and paused_dur > 0:
+                self._on_pause_duration(paused_dur)
         if self._stop_event.is_set():
             raise ExecutionStopped()
 
@@ -1204,7 +1216,15 @@ class QueueExecutor:
         emulator_shut_down = False
         raw_bot_ref: list[Any] = []
         current_task_ref: list[Optional[QueuedTask]] = [None]
+        active_script_state_ref: list[Optional[ScriptState]] = [None]
         recorder = self._debug_recorder
+
+        def _on_manual_pause_duration(paused_seconds: float) -> None:
+            st = active_script_state_ref[0]
+            if st is not None:
+                st.add_excluded_seconds(paused_seconds)
+
+        self.controller.set_on_pause_duration(_on_manual_pause_duration)
 
         def _debug_snapshot_dict() -> dict[str, Any]:
             return {
@@ -1398,6 +1418,8 @@ class QueueExecutor:
             prev_progress = snapshot.progress_text
             stopped_pkg: Optional[str] = None
             device: Any = None
+            if active_script_state_ref[0] is not None:
+                active_script_state_ref[0].begin_clock_pause()
             if recorder is not None:
                 recorder.set_paused_tracking(True)
             try:
@@ -1468,6 +1490,8 @@ class QueueExecutor:
                 self._emit_snapshot(snapshot)
                 return True
             finally:
+                if active_script_state_ref[0] is not None:
+                    active_script_state_ref[0].end_clock_pause()
                 if recorder is not None:
                     recorder.set_paused_tracking(False)
                 in_auto_offline = False
@@ -2174,8 +2198,22 @@ class QueueExecutor:
                         self._on_schedule_profile_changed(profile)
                     return profile.value
 
+                sched_clock_fn = (
+                    self._schedule_manager.time_fn
+                    if self._schedule_manager is not None
+                    else time.monotonic
+                )
+                sched_wall_clock_fn = (
+                    self._schedule_manager.wall_clock_fn
+                    if self._schedule_manager is not None
+                    else datetime.now
+                )
                 initial_script_state = (
-                    ScriptState(schedule_profile=self._schedule_manager.profile.value)
+                    ScriptState(
+                        schedule_profile=self._schedule_manager.profile.value,
+                        _clock=sched_clock_fn,
+                        _wall_clock=sched_wall_clock_fn,
+                    )
                     if self._schedule_manager is not None
                     else None
                 )
@@ -2194,11 +2232,17 @@ class QueueExecutor:
                     resource_prober=_script_probe_resource,
                     sleep_fn=_live_sleep,
                     checkpoint_fn=self.controller.checkpoint,
+                    clock_fn=sched_clock_fn,
+                    wall_clock_fn=sched_wall_clock_fn,
                     initial_state=initial_script_state,
                 )
-                script_state: ScriptState = interp.execute(
-                    dsl_code, params=dsl_params
-                )
+                active_script_state_ref[0] = interp.state
+                try:
+                    script_state: ScriptState = interp.execute(
+                        dsl_code, params=dsl_params
+                    )
+                finally:
+                    active_script_state_ref[0] = None
 
                 if task.task_type is TaskType.EXPLORATION and last_explore_stats is not None:
                     task.result_summary = (
@@ -2394,6 +2438,7 @@ class QueueExecutor:
             return snapshot
 
         finally:
+            self.controller.set_on_pause_duration(None)
             if self._schedule_manager is not None:
                 self._schedule_manager.account_active_time()
                 self._schedule_manager.save_state()

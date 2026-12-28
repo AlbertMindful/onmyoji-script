@@ -396,3 +396,167 @@ def test_queue_executor_daytime_offline_stops_and_relaunches_game(tmp_path: Path
     assert any(s.current_scene == "已离线" and "离线休整中" in s.progress_text for s in snapshots)
     assert final_snap.completed_tasks == 1
     assert mgr.state.current_session_index == 1
+
+
+# ---------------------------------------------------------------------------
+# 9. elapsed（有效活跃耗时）vs wall_elapsed（墙上总耗时）与时钟谓词语法
+# ---------------------------------------------------------------------------
+def test_elapsed_excludes_offline_pause_while_wall_elapsed_includes_it() -> None:
+    clock = FakeClock(datetime(2026, 12, 27, 10, 0, 0), start_mono=1000.0)
+    st = ScriptState(_clock=clock.monotonic, _wall_clock=clock.wall)
+    st.started_at = clock.monotonic()
+    st.stamina_consumed = 300
+
+    # 活跃运行 30 分钟
+    clock.advance(1800.0)
+    assert st.elapsed_seconds == pytest.approx(1800.0)
+    assert st.wall_elapsed_seconds == pytest.approx(1800.0)
+
+    # 进入 2 小时离线休整
+    st.begin_clock_pause()
+    clock.advance(7200.0)
+    # 离线期间 elapsed 保持冻结，wall_elapsed 正常增长
+    assert st.elapsed_seconds == pytest.approx(1800.0)
+    assert st.wall_elapsed_seconds == pytest.approx(9000.0)
+    st.end_clock_pause()
+
+    # 唤醒后再活跃运行 30 分钟（累计活跃 1h，墙上 3h）
+    clock.advance(1800.0)
+    assert st.elapsed_hours == pytest.approx(1.0)
+    assert st.wall_elapsed_hours == pytest.approx(3.0)
+    assert st.excluded_seconds == pytest.approx(7200.0)
+    # stamina_per_hour 按有效活跃小时计算，不被离线拉低
+    assert st.stamina_per_hour == pytest.approx(300.0)
+
+
+def test_clock_predicates_high_level_and_midnight_wrap() -> None:
+    ir = compile_high_level_dsl(
+        'stop when elapsed >= 4h or wall_elapsed >= 24h or after 23:30 or before 8:00 or between 23:00 and 07:00 or clock >= 22:15\n'
+        'return courtyard\n'
+    )
+    assert "elapsed_seconds >= 14400" in ir
+    assert "wall_elapsed_seconds >= 86400" in ir
+    assert 'after("23:30")' in ir
+    assert 'before("08:00")' in ir
+    assert 'between("23:00", "07:00")' in ir
+    assert 'clock >= "22:15"' in ir
+
+    # 引号内的文本不会被误改写
+    ir_str = compile_high_level_dsl('log "after 23:30"\n')
+    assert '"after 23:30"' in ir_str
+
+    with pytest.raises(HighLevelSyntaxError):
+        compile_high_level_dsl("stop when after 25:00\nreturn courtyard\n")
+
+    # 运行时验证：正常时段、跨午夜区间、临界点
+    clock = FakeClock(datetime(2026, 12, 27, 23, 45, 0))
+    logs: list[str] = []
+    interp = ScriptInterpreter(
+        run_exploration=lambda cfg: ExplorationStats(),
+        run_realm_raid=lambda cfg: None,  # type: ignore[arg-type,return-value]
+        clock_fn=clock.monotonic,
+        wall_clock_fn=clock.wall,
+        log_fn=logs.append,
+    )
+    interp.execute(
+        'log(clock)\n'
+        'log(after("23:30"))\n'
+        'log(before("08:00"))\n'
+        'log(between("23:00", "07:00"))\n'
+        'log(between("12:00", "14:00"))\n'
+    )
+    assert logs == ["23:45", "True", "False", "True", "False"]
+
+    # 推进到次日凌晨 02:30，跨午夜 between("23:00", "07:00") 仍为 True，before("08:00") 为 True
+    clock.dt = datetime(2026, 12, 28, 2, 30, 0)
+    logs.clear()
+    interp.execute('log(between("23:00", "07:00"))\nlog(before("08:00"))\n')
+    assert logs == ["True", "True"]
+
+    # 推进到上午 09:00，跨午夜区间为 False
+    clock.dt = datetime(2026, 12, 28, 9, 0, 0)
+    logs.clear()
+    interp.execute('log(between("23:00", "07:00"))\nlog(after("08:00"))\n')
+    assert logs == ["False", "True"]
+
+    with pytest.raises(ScriptRuntimeError):
+        interp.execute('log(after("24:00"))\n')
+
+
+def test_executor_offline_does_not_falsely_trip_stop_when_elapsed(tmp_path: Path) -> None:
+    """核心冲突验证：stop when elapsed >= 30m 经历 2 小时离线休整后不会提前终止。"""
+    clock = FakeClock(datetime(2026, 12, 27, 13, 0, 0), start_mono=1000.0)
+    short_specs = dict(DEFAULT_PROFILE_SPECS)
+    short_specs[ScheduleProfile.LIGHT] = dc_replace(
+        DEFAULT_PROFILE_SPECS[ScheduleProfile.LIGHT],
+        inter_session_offline_minutes=(120.0, 120.0),  # 2 小时白天离线
+    )
+    mgr = AutoScheduleManager(
+        profile=ScheduleProfile.LIGHT,
+        state_path=tmp_path / "conflict_sched.json",
+        specs=short_specs,
+        time_fn=clock.monotonic,
+        wall_clock_fn=clock.wall,
+        rng=random.Random(2),
+    )
+    # 设定第 1 段预算为 900s（15 分钟），第 2 段预算为 3600s
+    mgr.state.planned_budget_seconds = 4500.0
+    mgr.state.session_budgets_seconds = [900.0, 3600.0]
+    mgr.state.current_session_index = 0
+    mgr.state.current_session_active_seconds = 0.0
+    mgr.state.active_seconds_today = 0.0
+
+    fake_device = MagicMock()
+    fake_ctrl = MagicMock(device=fake_device)
+    fake_bot = MagicMock()
+    fake_bot.controller = fake_ctrl
+    fake_bot.capturer = MagicMock(device=fake_device)
+    fake_bot.detect_current_scene.return_value = (Scene.COURTYARD, np.zeros((10, 10, 3), dtype=np.uint8))
+    fake_bot.navigate_to.return_value = True
+    fake_bot.get_current_text_on_scene_element.return_value = "5000"
+
+    ctrl = ExecutionController()
+    ctrl.sleep = lambda sec: clock.advance(sec)  # type: ignore[method-assign]
+
+    # 每次探索耗时 10 分钟（600s），记录运行了多少次探索
+    explore_calls = 0
+
+    class _FakeExploreRunner:
+        def __init__(self, bot: Any, cfg: Any, **kw: Any) -> None:
+            self.sleep_fn = kw.get("sleep_fn")
+            self.stats = ExplorationStats()
+
+        def run(self) -> ExplorationStats:
+            nonlocal explore_calls
+            explore_calls += 1
+            clock.advance(600.0)
+            if self.sleep_fn is not None:
+                self.sleep_fn(1.0)
+            self.stats.chapters_completed = 1
+            return self.stats
+
+    executor = QueueExecutor(
+        bot_factory=lambda: fake_bot,
+        controller=ctrl,
+        explore_runner_factory=_FakeExploreRunner,
+        schedule_manager=mgr,
+        stop_game_app_fn=lambda dev: "com.netease.onmyoji",
+        launch_game_app_fn=lambda dev, pkg=None: "com.netease.onmyoji",
+    )
+
+    # stop when elapsed >= 30m：第 2 次探索后累计 20m > 15m 触发 2h 离线；
+    # 唤醒后若未扣除离线时间则 elapsed=2h20m 会直接停在 2 次；
+    # 扣除离线时间后 elapsed=20m < 30m，必须继续跑第 3 次达到 30m 后再停止！
+    dsl_code = (
+        "stop when elapsed >= 30m\n"
+        "repeat:\n"
+        "    explore hard for 1 chapters\n"
+    )
+    task = QueuedTask(
+        task_type=TaskType.CUSTOM_SCRIPT,
+        config=CustomScriptConfig(name="elapsed_test", code=dsl_code),
+    )
+    executor.run_queue([task])
+
+    assert mgr.state.current_session_index == 1  # 确实经历了一次 2 小时离线
+    assert explore_calls == 3  # 离线后没有被误杀，完整跑满 30 分钟活跃时长

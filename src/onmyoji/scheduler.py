@@ -263,6 +263,14 @@ class AutoScheduleManager:
             return self._state.planned_budget_seconds / 3600.0
         return self.current_spec.expected_daily_active_hours
 
+    @property
+    def time_fn(self) -> Callable[[], float]:
+        return self._now
+
+    @property
+    def wall_clock_fn(self) -> Callable[[], datetime]:
+        return self._wall_now
+
     def _sample_uniform(self, bounds: tuple[float, float]) -> float:
         lo, hi = bounds
         if hi <= lo:

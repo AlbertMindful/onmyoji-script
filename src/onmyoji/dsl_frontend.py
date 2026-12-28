@@ -286,14 +286,58 @@ def _lower_expr_segment(seg: str) -> str:
         seg,
     )
     seg = re.sub(r"\bspent\b", "stamina_spent", seg)
+    seg = re.sub(r"\bwall_elapsed\b", "wall_elapsed_seconds", seg)
     seg = re.sub(r"\belapsed\b", "elapsed_seconds", seg)
     seg = _UNIT_LITERAL_RE.sub(r"\1", seg)
     seg = _TIME_LITERAL_RE.sub(_convert_time_match, seg)
     return seg
 
 
+_CLOCK_PHRASE_RE = re.compile(
+    r"""
+    (?P<str>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')
+    | (?P<between>\bbetween\s+(?:(?P<bq1>["'])(?P<bt1q>\d{1,2}:\d{2})(?P=bq1)|(?P<bt1>\d{1,2}:\d{2})\b)\s+and\s+(?:(?P<bq2>["'])(?P<bt2q>\d{1,2}:\d{2})(?P=bq2)|(?P<bt2>\d{1,2}:\d{2})\b))
+    | (?P<ab>\b(?P<ab_kw>after|before)\s+(?:(?P<abq>["'])(?P<abtq>\d{1,2}:\d{2})(?P=abq)|(?P<abt>\d{1,2}:\d{2})\b))
+    | (?P<cmp>\bclock\s*(?P<op>>=|<=|==|!=|>|<)\s*(?:(?P<cq>["'])(?P<ctq>\d{1,2}:\d{2})(?P=cq)|(?P<ct>\d{1,2}:\d{2})\b))
+    """,
+    re.VERBOSE,
+)
+
+
+def _normalize_hhmm_literal(raw: str) -> str:
+    h_str, m_str = raw.split(":", 1)
+    h, m = int(h_str), int(m_str)
+    if not (0 <= h <= 23 and 0 <= m <= 59):
+        raise HighLevelSyntaxError(
+            f"Invalid clock literal {raw!r}; expected 24-hour HH:MM (00:00 ~ 23:59)"
+        )
+    return f"{h:02d}:{m:02d}"
+
+
+def _lower_clock_phrases(expr: str) -> str:
+    def _repl(match: re.Match[str]) -> str:
+        if match.group("str") is not None:
+            return match.group("str")
+        if match.group("between") is not None:
+            t1 = _normalize_hhmm_literal(match.group("bt1q") or match.group("bt1"))
+            t2 = _normalize_hhmm_literal(match.group("bt2q") or match.group("bt2"))
+            return f'between("{t1}", "{t2}")'
+        if match.group("ab") is not None:
+            kw = match.group("ab_kw")
+            t = _normalize_hhmm_literal(match.group("abtq") or match.group("abt"))
+            return f'{kw}("{t}")'
+        if match.group("cmp") is not None:
+            op = match.group("op")
+            t = _normalize_hhmm_literal(match.group("ctq") or match.group("ct"))
+            return f'clock {op} "{t}"'
+        return match.group(0)
+
+    return _CLOCK_PHRASE_RE.sub(_repl, expr)
+
+
 def _lower_expr(expr: str) -> str:
-    return _replace_outside_quotes(expr.strip(), _lower_expr_segment)
+    lowered = _lower_clock_phrases(expr.strip())
+    return _replace_outside_quotes(lowered, _lower_expr_segment)
 
 
 def _extract_stamina_budget_exprs(lowered_cond: str) -> list[str]:

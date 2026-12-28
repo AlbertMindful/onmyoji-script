@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass, field
+from datetime import datetime
 import json
 from pathlib import Path
 import re
@@ -194,9 +195,32 @@ class ScriptState:
     explore_battle_timings: dict[str, tuple[float, bool]] = field(default_factory=dict)
     schedule_profile: str = "auto"
     started_at: Optional[float] = None
+    excluded_seconds: float = 0.0
+    _pause_started_at: Optional[float] = field(default=None, repr=False, compare=False)
     _clock: Callable[[], float] = field(
         default=time.monotonic, repr=False, compare=False
     )
+    _wall_clock: Callable[[], datetime] = field(
+        default=datetime.now, repr=False, compare=False
+    )
+
+    def begin_clock_pause(self) -> None:
+        """冻结活跃耗时计时（用于自动离线、夜间休眠或手动暂停）。"""
+        if self._pause_started_at is None:
+            self._pause_started_at = self._clock()
+
+    def end_clock_pause(self) -> float:
+        """恢复活跃耗时计时，并将本次暂停/离线时长计入 excluded_seconds。"""
+        if self._pause_started_at is None:
+            return 0.0
+        delta = max(0.0, float(self._clock() - self._pause_started_at))
+        self.excluded_seconds += delta
+        self._pause_started_at = None
+        return delta
+
+    def add_excluded_seconds(self, seconds: float) -> None:
+        if seconds > 0:
+            self.excluded_seconds += float(seconds)
 
     def _get_awakening_material(self, element: Optional[str], tier: int) -> Optional[int]:
         key = element or self.last_awakening_element
@@ -286,10 +310,32 @@ class ScriptState:
         )
 
     @property
-    def elapsed_seconds(self) -> float:
+    def wall_elapsed_seconds(self) -> float:
+        """自脚本启动以来的真实墙上耗时（含自动离线、夜间休眠与暂停）。"""
         if self.started_at is None:
             return 0.0
         return max(0.0, float(self._clock() - self.started_at))
+
+    @property
+    def wall_elapsed_minutes(self) -> float:
+        return self.wall_elapsed_seconds / 60.0
+
+    @property
+    def wall_elapsed_hours(self) -> float:
+        return self.wall_elapsed_seconds / 3600.0
+
+    @property
+    def elapsed_seconds(self) -> float:
+        """有效活跃耗时（自动扣除离线休整、夜间休眠与手动暂停时长）。"""
+        if self.started_at is None:
+            return 0.0
+        now = self._clock()
+        active_pause = (
+            max(0.0, float(now - self._pause_started_at))
+            if self._pause_started_at is not None
+            else 0.0
+        )
+        return max(0.0, float(now - self.started_at) - self.excluded_seconds - active_pause)
 
     @property
     def elapsed_minutes(self) -> float:
@@ -298,6 +344,19 @@ class ScriptState:
     @property
     def elapsed_hours(self) -> float:
         return self.elapsed_seconds / 3600.0
+
+    @property
+    def clock(self) -> str:
+        now_dt = self._wall_clock()
+        return f"{now_dt.hour:02d}:{now_dt.minute:02d}"
+
+    @property
+    def clock_hour(self) -> int:
+        return int(self._wall_clock().hour)
+
+    @property
+    def clock_minute(self) -> int:
+        return int(self._wall_clock().minute)
 
     @property
     def stamina_per_hour(self) -> float:
@@ -1771,6 +1830,9 @@ _BUILTIN_CALL_SPECS: dict[
     "shutdown_emulator": (0, 0, frozenset(), ()),
     "set_schedule": (1, 1, frozenset({"profile"}), ("profile",)),
     "schedule": (1, 1, frozenset({"profile"}), ("profile",)),
+    "after": (1, 1, frozenset({"time"}), ("time",)),
+    "before": (1, 1, frozenset({"time"}), ("time",)),
+    "between": (2, 2, frozenset({"start", "end"}), ("start", "end")),
     "refresh": (0, 1, frozenset({"target"}), ("target",)),
     "wait": (0, 1, frozenset({"seconds"}), ("seconds",)),
     "stop": (0, 1, frozenset({"reason"}), ("reason",)),
@@ -2228,13 +2290,15 @@ class ScriptInterpreter:
         sleep_fn: Callable[[float], None] = lambda _: None,
         checkpoint_fn: Callable[[], None] = lambda: None,
         clock_fn: Callable[[], float] = time.monotonic,
+        wall_clock_fn: Callable[[], datetime] = datetime.now,
         log_fn: Optional[Callable[[str], None]] = None,
         initial_state: Optional[ScriptState] = None,
         max_steps: int = 50000,
         max_call_depth: int = 32,
     ) -> None:
-        self.state = initial_state or ScriptState(_clock=clock_fn)
+        self.state = initial_state or ScriptState(_clock=clock_fn, _wall_clock=wall_clock_fn)
         self.state._clock = clock_fn
+        self.state._wall_clock = wall_clock_fn
         self._sleep = sleep_fn
         self._checkpoint = checkpoint_fn
         self._clock = clock_fn
@@ -2329,6 +2393,40 @@ class ScriptInterpreter:
                 set_schedule(normalized)
             return normalized
 
+        def _parse_clock_minutes(spec: Any) -> int:
+            raw = str(spec).strip()
+            m = re.fullmatch(r"(\d{1,2}):(\d{2})", raw)
+            if not m:
+                raise ScriptRuntimeError(
+                    f"Invalid clock time {spec!r}; expected 24-hour 'HH:MM'"
+                )
+            hour, minute = int(m.group(1)), int(m.group(2))
+            if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                raise ScriptRuntimeError(
+                    f"Invalid clock time {spec!r}; expected 00:00 ~ 23:59"
+                )
+            return hour * 60 + minute
+
+        def _cur_clock_minutes() -> int:
+            now_dt = self.state._wall_clock()
+            return int(now_dt.hour) * 60 + int(now_dt.minute)
+
+        def _clock_after(time_str: str) -> bool:
+            return _cur_clock_minutes() >= _parse_clock_minutes(time_str)
+
+        def _clock_before(time_str: str) -> bool:
+            return _cur_clock_minutes() < _parse_clock_minutes(time_str)
+
+        def _clock_between(start_str: str, end_str: str) -> bool:
+            start_m = _parse_clock_minutes(start_str)
+            end_m = _parse_clock_minutes(end_str)
+            cur_m = _cur_clock_minutes()
+            if start_m == end_m:
+                return True
+            if start_m < end_m:
+                return start_m <= cur_m < end_m
+            return cur_m >= start_m or cur_m < end_m
+
         def _stop_script(reason: str = "") -> None:
             raise _StopSignal(str(reason))
 
@@ -2415,6 +2513,13 @@ class ScriptInterpreter:
             "elapsed_seconds": lambda: self.state.elapsed_seconds,
             "elapsed_minutes": lambda: self.state.elapsed_minutes,
             "elapsed_hours": lambda: self.state.elapsed_hours,
+            "wall_elapsed_seconds": lambda: self.state.wall_elapsed_seconds,
+            "wall_elapsed_minutes": lambda: self.state.wall_elapsed_minutes,
+            "wall_elapsed_hours": lambda: self.state.wall_elapsed_hours,
+            "excluded_seconds": lambda: self.state.excluded_seconds,
+            "clock": lambda: self.state.clock,
+            "clock_hour": lambda: self.state.clock_hour,
+            "clock_minute": lambda: self.state.clock_minute,
             "stamina_per_hour": lambda: self.state.stamina_per_hour,
             "current_team": lambda: self.state.current_team,
             "current_group": lambda: self.state.current_group,
@@ -2447,6 +2552,9 @@ class ScriptInterpreter:
             "shutdown_emulator": _shutdown_emulator,
             "set_schedule": _set_schedule,
             "schedule": _set_schedule,
+            "after": _clock_after,
+            "before": _clock_before,
+            "between": _clock_between,
             "refresh": self._refresh_resource,
             "wait": _wait_seconds,
             "log": _log_msg,
@@ -2622,6 +2730,12 @@ class ScriptInterpreter:
         if isinstance(expr, (ast.BoolOp, ast.Compare)):
             return True
         if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
+            return True
+        if (
+            isinstance(expr, ast.Call)
+            and isinstance(expr.func, ast.Name)
+            and expr.func.id in {"after", "before", "between"}
+        ):
             return True
         if isinstance(expr, ast.Name) and (
             expr.id in self._live_bool_names
@@ -3795,9 +3909,13 @@ _MEMBER_COMPLETIONS: dict[str, tuple[CompletionItem, ...]] = {
         CompletionItem("total_wins", "total_wins", "state", "int", "Total battles won"),
         CompletionItem("total_losses", "total_losses", "state", "int", "Total battles lost"),
         CompletionItem("win_rate", "win_rate", "state", "float", "Realm raid win rate percentage"),
-        CompletionItem("elapsed_seconds", "elapsed_seconds", "state", "float", "Elapsed script runtime in seconds"),
-        CompletionItem("elapsed_minutes", "elapsed_minutes", "state", "float", "Elapsed script runtime in minutes"),
-        CompletionItem("elapsed_hours", "elapsed_hours", "state", "float", "Elapsed script runtime in hours"),
+        CompletionItem("elapsed_seconds", "elapsed_seconds", "state", "float", "Active script runtime in seconds (excludes offline/sleep/pause)"),
+        CompletionItem("elapsed_minutes", "elapsed_minutes", "state", "float", "Active script runtime in minutes"),
+        CompletionItem("elapsed_hours", "elapsed_hours", "state", "float", "Active script runtime in hours"),
+        CompletionItem("wall_elapsed_seconds", "wall_elapsed_seconds", "state", "float", "Wall-clock elapsed seconds (includes offline/sleep)"),
+        CompletionItem("wall_elapsed_minutes", "wall_elapsed_minutes", "state", "float", "Wall-clock elapsed minutes"),
+        CompletionItem("wall_elapsed_hours", "wall_elapsed_hours", "state", "float", "Wall-clock elapsed hours"),
+        CompletionItem("clock", "clock", "state", "str", "Current 24h local time as HH:MM"),
         CompletionItem("stamina_per_hour", "stamina_per_hour", "state", "float", "Current stamina consumption rate / hour"),
         CompletionItem("current_team", "current_team", "state", "str", "Last equipped preset team name"),
         CompletionItem("current_group", "current_group", "state", "str", "Last equipped preset group name"),
@@ -3839,9 +3957,13 @@ _STATE_COMPLETIONS: tuple[CompletionItem, ...] = (
     CompletionItem("wins", "wins", "state", "int", "Total wins"),
     CompletionItem("losses", "losses", "state", "int", "Total losses"),
     CompletionItem("win_rate", "win_rate", "state", "float", "Win rate percentage (0-100)"),
-    CompletionItem("elapsed_seconds", "elapsed_seconds", "state", "float", "Seconds since script start"),
-    CompletionItem("elapsed_minutes", "elapsed_minutes", "state", "float", "Minutes since script start"),
-    CompletionItem("elapsed_hours", "elapsed_hours", "state", "float", "Hours since script start"),
+    CompletionItem("elapsed_seconds", "elapsed_seconds", "state", "float", "有效活跃秒数（自动扣除离线/休眠/暂停）"),
+    CompletionItem("elapsed_minutes", "elapsed_minutes", "state", "float", "有效活跃分钟数"),
+    CompletionItem("elapsed_hours", "elapsed_hours", "state", "float", "有效活跃小时数"),
+    CompletionItem("wall_elapsed_seconds", "wall_elapsed_seconds", "state", "float", "真实墙上耗时秒数（含离线与休眠）"),
+    CompletionItem("wall_elapsed_minutes", "wall_elapsed_minutes", "state", "float", "真实墙上耗时分钟数"),
+    CompletionItem("wall_elapsed_hours", "wall_elapsed_hours", "state", "float", "真实墙上耗时小时数"),
+    CompletionItem("clock", "clock", "state", "str", "当前 24 小时制本地时间（HH:MM）"),
     CompletionItem("stamina_per_hour", "stamina_per_hour", "state", "float", "Stamina spent per hour"),
     CompletionItem("current_team", "current_team", "state", "str", "Last equipped preset team"),
     CompletionItem("current_group", "current_group", "state", "str", "Last equipped preset group"),
@@ -3888,7 +4010,11 @@ _TOP_LEVEL_COMPLETIONS: tuple[CompletionItem, ...] = (
     CompletionItem("or", "or ", "keyword", "logic", "逻辑或"),
     CompletionItem("not", "not ", "keyword", "logic", "逻辑非"),
     *_STATE_COMPLETIONS,
-    CompletionItem("elapsed", "elapsed", "state", "seconds", "高层别名：已运行秒数（可与 2h / 90m / 30s 比较）"),
+    CompletionItem("elapsed", "elapsed", "state", "seconds", "高层别名：有效活跃秒数（自动扣除离线/休眠，可与 2h / 90m 比较）"),
+    CompletionItem("wall_elapsed", "wall_elapsed", "state", "seconds", "高层别名：真实墙上耗时秒数（含离线与休眠，如 wall_elapsed >= 24h）"),
+    CompletionItem("after", "after ", "func", "HH:MM", "时钟谓词：当前时间晚于或等于指定时刻，如 after 23:30"),
+    CompletionItem("before", "before ", "func", "HH:MM", "时钟谓词：当前时间早于指定时刻，如 before 08:00"),
+    CompletionItem("between", "between ", "func", "HH:MM and HH:MM", "时钟谓词：当前时间处于区间内（支持跨午夜），如 between 23:00 and 07:00"),
     CompletionItem("spent", "spent", "state", "int", "高层别名：累计消耗体力（等同 stamina_spent）"),
     CompletionItem("stamina_low", "stamina_low", "state", "bool", "体力触及 keep 保底线或不足"),
     CompletionItem("realm_raid", "realm_raid", "task", "task", "底层结界突破对象"),
@@ -3983,7 +4109,12 @@ _HL_SIMPLE_BATTLE_MODIFIERS: tuple[CompletionItem, ...] = (
 )
 
 _HL_CONDITION_COMPLETIONS: tuple[CompletionItem, ...] = (
-    CompletionItem("elapsed", "elapsed ", "state", "seconds", "已运行时长（如 elapsed >= 2h / 90m）"),
+    CompletionItem("elapsed", "elapsed ", "state", "seconds", "有效活跃时长（扣除离线/休眠，如 elapsed >= 4h）"),
+    CompletionItem("wall_elapsed", "wall_elapsed ", "state", "seconds", "真实墙上耗时（含离线/休眠，如 wall_elapsed >= 24h）"),
+    CompletionItem("after", "after ", "func", "HH:MM", "时钟谓词：晚于或等于某时刻（如 after 23:30）"),
+    CompletionItem("before", "before ", "func", "HH:MM", "时钟谓词：早于某时刻（如 before 08:00）"),
+    CompletionItem("between", "between ", "func", "HH:MM and HH:MM", "时钟谓词：时间区间内（支持跨午夜，如 between 23:00 and 07:00）"),
+    CompletionItem("clock", "clock ", "state", "HH:MM", "当前 24h 时刻比较（如 clock >= 23:30）"),
     CompletionItem("spent", "spent ", "state", "stamina", "累计消耗体力（如 spent >= 1200 stamina）"),
     CompletionItem("tickets full", "tickets full", "state", "bool", "突破券已满（30/30）"),
     CompletionItem("tickets empty", "tickets empty", "state", "bool", "突破券已清空（== 0）"),
@@ -4678,7 +4809,7 @@ repeat:
 
 ## 5. 常用实时状态与智能按需探测
 
-- **体力与突破券**：`stamina`、`tickets`、`ticket_cap`、`tickets full`、`tickets empty`、`has_tickets`、`spent`（累计耗体）、`stamina_low`、`elapsed`（已运行秒数，可直接与 `2h`/`90m` 比较）
+- **体力、耗时与时钟**：`stamina`、`tickets`、`ticket_cap`、`tickets full`、`tickets empty`、`has_tickets`、`spent`（累计耗体）、`stamina_low`、`elapsed`（有效活跃秒数，自动扣除离线/休眠/暂停，可直接与 `2h`/`90m` 比较）、`wall_elapsed`（真实墙上总秒数，含离线与休眠）、时钟谓词 `after 23:30` / `before 08:00` / `between 23:00 and 07:00`（支持跨午夜）与 `clock >= 23:30`
 - **多场景实时资源**（所有变量在当前场景不可见且尚未缓存时，解释器会自动跳转至对应场景单帧读取并缓存；未被引用的资源不会触发跳转）：
   - 探索地图：`challenge_tickets`（式神挑战券，同屏顺带读取 `stamina` 和 `tickets`）
   - 御魂·八岐大蛇：`orochi_scales`（紫蛇皮/御魂上限当前值）、`orochi_scales_cap`（通常 8000）、`golden_scales`（金蛇皮/大蛇的逆鳞）
