@@ -1763,6 +1763,7 @@ _ALLOWED_AST_NODES = (
     ast.Break,
     ast.Continue,
     ast.Pass,
+    ast.Try,
     ast.FunctionDef,
     ast.arguments,
     ast.arg,
@@ -2221,6 +2222,9 @@ def _validate_script_calls(tree: ast.Module) -> None:
                 _walk_expr(stmt.iter)
                 _register_target(stmt.target, None)
                 _walk_block(stmt.body)
+            elif isinstance(stmt, ast.Try):
+                _walk_block(stmt.body)
+                _walk_block(stmt.finalbody)
 
     _walk_block(tree.body)
 
@@ -2251,6 +2255,11 @@ def validate_script(code: str) -> ast.Module:
             raise ScriptSyntaxError(
                 f"{prefix}Disallowed syntax: {type(node).__name__}"
             )
+        if isinstance(node, ast.Try):
+            if node.handlers or node.orelse or not node.finalbody:
+                raise ScriptSyntaxError(
+                    f"Line {node.lineno}: Only 'try: ... finally: ...' blocks are supported"
+                )
         if isinstance(node, ast.FunctionDef):
             if node.decorator_list:
                 raise ScriptSyntaxError(
@@ -2978,6 +2987,19 @@ class ScriptInterpreter:
             raise _BreakSignal()
         if isinstance(stmt, ast.Continue):
             raise _ContinueSignal()
+        if isinstance(stmt, ast.Try):
+            stop_sig: Optional[_StopSignal] = None
+            try:
+                self._exec_block(stmt.body)
+            except _StopSignal as sig:
+                stop_sig = sig
+                reason = sig.reason.strip() or "script_stopped"
+                self.state.last_stop_reason = reason
+            if stmt.finalbody:
+                self._exec_block(stmt.finalbody)
+            if stop_sig is not None:
+                raise stop_sig
+            return
         raise ScriptRuntimeError(f"Unsupported statement: {type(stmt).__name__}")
 
     def _eval_expr(

@@ -609,12 +609,19 @@ class _Compiler:
                 in_func=True,
             )
 
+        has_body = bool(self.main_nodes or self.on_handlers)
+        body_indent = 4 if (self.finally_nodes and has_body) else 0
+        body_pad = " " * body_indent
+
+        if self.finally_nodes and has_body:
+            out.append("try:")
+
         # Emit main execution body
         if self.main_nodes:
             self._emit_block(
                 self.main_nodes,
                 out,
-                indent=0,
+                indent=body_indent,
                 run_guards=bool(self.whenever_blocks),
                 in_func=False,
             )
@@ -622,16 +629,26 @@ class _Compiler:
         # Emit top-level `on <event>:` handlers
         for event, body_nodes in self.on_handlers.items():
             if event == "stamina_low":
-                out.append("if stamina_low and not hl_stop and not hl_done:")
+                out.append(f"{body_pad}if stamina_low and not hl_stop and not hl_done:")
             else:
                 out.append(
-                    f'if last_stop_reason == "{event}" and not hl_stop and not hl_done:'
+                    f'{body_pad}if last_stop_reason == "{event}" and not hl_stop and not hl_done:'
                 )
-            self._emit_block(body_nodes, out, indent=4, run_guards=False, in_func=False)
+            self._emit_block(
+                body_nodes, out, indent=body_indent + 4, run_guards=False, in_func=False
+            )
 
         # Emit `finally:` block
         if self.finally_nodes:
-            self._emit_block(self.finally_nodes, out, indent=0, run_guards=False, in_func=False)
+            if has_body:
+                out.append("finally:")
+                self._emit_block(
+                    self.finally_nodes, out, indent=4, run_guards=False, in_func=False
+                )
+            else:
+                self._emit_block(
+                    self.finally_nodes, out, indent=0, run_guards=False, in_func=False
+                )
 
         return "\n".join(out) + "\n"
 
@@ -749,17 +766,12 @@ class _Compiler:
         if text in ("shutdown", "shutdown emulator"):
             return ["shutdown_emulator()"], False
         if text == "stop":
-            return ["stop()" if in_func else "hl_done = True"], False
+            return ["stop()"], False
         if text.startswith("stop("):
-            if in_func:
-                return [text], False
-            inner = text[len("stop(") : -1].strip() if text.endswith(")") else ""
-            return ([f"log({inner})", "hl_done = True"] if inner else ["hl_done = True"]), False
+            return [text], False
         if text.startswith("stop "):
             reason = text[len("stop ") :].strip()
-            if in_func:
-                return [f"stop({reason})"], False
-            return [f"log({reason})", "hl_done = True"], False
+            return [f"stop({reason})"], False
         if text.startswith("wait("):
             return [_lower_expr(text)], False
         if text.startswith("wait "):

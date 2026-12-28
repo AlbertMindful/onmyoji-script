@@ -460,4 +460,137 @@ explore hard (exp) while tickets is not empty and not stamina is empty
     assert validate_script(src) is not None
 
 
+def test_stop_runs_finally_consistently_across_main_task_and_whenever() -> None:
+    """`stop` / `stop "reason"` must abort immediately AND always execute `finally:` everywhere."""
+    # 1. Main body / repeat: trailing log after stop must NOT run, finally MUST run with last_stop_reason
+    code_main = """\
+repeat 5:
+    explore hard (exp) for 1 chapter
+    stop "主流程主动停止"
+    log "不应执行"
+
+finally:
+    log f"收尾:{last_stop_reason}"
+    return courtyard
+"""
+    events: list[str] = []
+    interp, logs = _make_runtime(courtyard_fn=lambda: events.append("courtyard"))
+    state = interp.execute(code_main)
+    assert state.last_stop_reason == "主流程主动停止"
+    assert "不应执行" not in logs
+    assert "收尾:主流程主动停止" in logs
+    assert events == ["courtyard"]
+
+    # 2. Nested `task` calling `stop`: skips outer task & main body, still runs `finally:`
+    code_task = """\
+task inner:
+    stop "子任务提前结束"
+    log "inner不应执行"
+
+task outer:
+    inner
+    log "outer不应执行"
+
+outer
+log "main不应执行"
+
+finally:
+    log f"收尾:{last_stop_reason}"
+    return courtyard
+"""
+    events.clear()
+    interp, logs = _make_runtime(courtyard_fn=lambda: events.append("courtyard"))
+    state = interp.execute(code_task)
+    assert state.last_stop_reason == "子任务提前结束"
+    assert logs == ["收尾:子任务提前结束"]
+    assert events == ["courtyard"]
+
+    # 3. `whenever` guard calling `stop`: skips main action, still runs `finally:`
+    code_whenever = """\
+whenever tickets full:
+    stop "突破券满直接结束"
+
+explore hard (exp) for 1 chapter
+
+finally:
+    log f"收尾:{last_stop_reason}"
+    return courtyard
+"""
+    events.clear()
+    explore_called = [False]
+    interp, logs = _make_runtime(
+        explore_fn=lambda cfg: (
+            explore_called.__setitem__(0, True),
+            ExplorationStats(),
+        )[1],
+        courtyard_fn=lambda: events.append("courtyard"),
+        initial_state=ScriptState(tickets=30, ticket_cap=30),
+    )
+    state = interp.execute(code_whenever)
+    assert explore_called[0] is False
+    assert state.last_stop_reason == "突破券满直接结束"
+    assert logs == ["收尾:突破券满直接结束"]
+    assert events == ["courtyard"]
+
+    # 4. Inline `on storage_full -> stop "满仓"` inside a `task`: still runs `finally:`
+    code_inline = """\
+task farm:
+    orochi "悲鸣" for 5 battles
+        on storage_full -> stop "御魂满仓"
+    log "不应继续"
+
+farm
+
+finally:
+    log f"收尾:{last_stop_reason}"
+    return courtyard
+"""
+    events.clear()
+    interp, logs = _make_runtime(
+        soul_fn=lambda cfg: SoulZoneStats(
+            battles_completed=1,
+            stamina_consumed=12,
+            stop_reason=SoulZoneStopReason.STORAGE_FULL,
+        ),
+        courtyard_fn=lambda: events.append("courtyard"),
+    )
+    state = interp.execute(code_inline)
+    assert state.last_stop_reason == "御魂满仓"
+    assert logs == ["收尾:御魂满仓"]
+    assert events == ["courtyard"]
+
+
+def test_manual_abort_exception_does_not_run_finally() -> None:
+    """User emergency stop via checkpoint_fn must NOT run `finally:` clicks."""
+
+    class ManualAbort(Exception):
+        pass
+
+    courtyard_called = [False]
+    ticks = [0]
+
+    def checkpoint() -> None:
+        ticks[0] += 1
+        if ticks[0] >= 3:
+            raise ManualAbort("user aborted")
+
+    interp = ScriptInterpreter(
+        run_exploration=lambda cfg: ExplorationStats(chapters_completed=1, battles_completed=1),
+        run_realm_raid=lambda cfg: RealmRaidStats(),
+        return_courtyard=lambda: courtyard_called.__setitem__(0, True),
+        checkpoint_fn=checkpoint,
+    )
+    code = """\
+repeat 10:
+    explore hard (exp) for 1 chapter
+
+finally:
+    return courtyard
+"""
+    with pytest.raises(ManualAbort):
+        interp.execute(code)
+    assert courtyard_called[0] is False
+
+
+
 
