@@ -81,6 +81,14 @@ SETTLEMENT_SAFE_ZONES: tuple[tuple[Point, Size], ...] = SETTLEMENT_CLICK_POOL + 
     (Point(165, 580), Size(height=140, width=110)),
 )
 
+# 启动过场动画跳过安全点击池（避开启动页四角小图标与底部「进入游戏」按钮）
+INTRO_SKIP_CLICK_POOL: tuple[tuple[Point, Size], ...] = (
+    (Point(800, 320), Size(height=120, width=280)),
+    (Point(420, 450), Size(height=120, width=180)),
+    (Point(1180, 450), Size(height=120, width=180)),
+    (Point(800, 500), Size(height=100, width=240)),
+)
+
 
 def is_in_settlement_safe_zone(
     center: Point, clickable_area: Optional[Size] = None
@@ -204,6 +212,11 @@ class HumanizerConfig:
     rage_click_press_ms: tuple[int, int] = (35, 65)
     rage_click_cluster_drift_px: tuple[float, float] = (2.0, 6.0)
     rage_click_fatigued_prob_scale: float = 0.40
+
+    # --- 进游戏启动动画跳过（偶尔不耐烦连点） ---
+    intro_skip_rage_click_prob: float = 0.28
+    intro_skip_initial_delay_seconds: tuple[float, float] = (1.8, 3.2)
+    intro_skip_retry_interval_seconds: tuple[float, float] = (2.2, 4.0)
 
     # --- 同点连击熔断保护 ---
     circuit_breaker_enabled: bool = True
@@ -343,6 +356,14 @@ def pick_settlement_click_zone(
     """从结算多区域安全点击池随机选取一个落点区域。"""
     gen = rng if rng is not None else random.Random()
     return gen.choice(SETTLEMENT_CLICK_POOL)
+
+
+def pick_intro_skip_click_zone(
+    rng: Optional[random.Random] = None,
+) -> tuple[Point, Size]:
+    """从启动动画跳过安全点击池随机选取一个落点区域。"""
+    gen = rng if rng is not None else random.Random()
+    return gen.choice(INTRO_SKIP_CLICK_POOL)
 
 
 def perturb_independent_tasks(
@@ -703,6 +724,40 @@ class HumanBehaviorGuard:
         if prob <= 0.0:
             return False
         return self._rng.random() < prob
+
+    def intro_skip_rage_click_probability(self) -> float:
+        """按当前注意力状态计算跳过启动动画时触发不耐烦连点的概率。"""
+        if not self.config.enabled or not self.config.imperfect_habits_enabled:
+            return 0.0
+        base_prob = max(0.0, float(self.config.intro_skip_rage_click_prob))
+        if base_prob <= 0.0:
+            return 0.0
+        state = self.attention_state
+        if state is AttentionState.DISTRACTED:
+            return 0.0
+        if state is AttentionState.FATIGUED:
+            scale = max(0.0, min(1.0, float(self.config.rage_click_fatigued_prob_scale)))
+            return base_prob * scale
+        return base_prob
+
+    def should_trigger_intro_skip_rage_click(self) -> bool:
+        """判断本次跳过启动动画点击是否触发不耐烦连点（2~4 次小团簇补点）。"""
+        prob = self.intro_skip_rage_click_probability()
+        if prob <= 0.0:
+            return False
+        return self._rng.random() < prob
+
+    def sample_intro_skip_initial_delay(self) -> float:
+        """采样拉起游戏后首次点击跳过动画前的等待秒数。"""
+        if not self.config.enabled:
+            return 1.5
+        return self._sample_range(self.config.intro_skip_initial_delay_seconds)
+
+    def sample_intro_skip_retry_interval(self) -> float:
+        """采样两次跳过动画尝试之间的自然等待秒数。"""
+        if not self.config.enabled:
+            return 2.0
+        return self._sample_range(self.config.intro_skip_retry_interval_seconds)
 
     def sample_rage_click_extra_count(self) -> int:
         """按配置权重随机抽取额外补点次数（默认 +1:40%, +2:40%, +3:20%）。"""

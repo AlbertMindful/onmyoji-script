@@ -33,6 +33,7 @@ from onmyoji.humanizer import (
     DailyLimitReachedError,
     HumanBehaviorGuard,
     perturb_independent_tasks,
+    pick_intro_skip_click_zone,
 )
 from onmyoji.scheduler import (
     AutoScheduleManager,
@@ -756,6 +757,17 @@ class _LiveControllerProxy:
         rem_h = max(0, (half_h - abs(biased.y - point.y)) * 2)
         return biased, Size(height=rem_h, width=rem_w)
 
+    def rage_click(
+        self,
+        safe_center: Point,
+        safe_area: Size,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Point:
+        return self._execute_settlement_rage_click(
+            safe_center, safe_area, *args, **kwargs
+        )
+
     def _execute_settlement_rage_click(
         self,
         safe_center: Point,
@@ -1420,6 +1432,42 @@ class QueueExecutor:
                     self._schedule_manager.expected_daily_active_hours
                 )
 
+        def _wait_game_boot_and_skip_intro(active_bot: Any) -> Scene:
+            """等待游戏加载至登录页/庭院；播放开场动画期间轻点屏幕跳过，偶尔拟人不耐烦连点。"""
+            boot_start = time.monotonic()
+            boot_deadline = boot_start + self._game_boot_timeout
+            boot_scene, _ = active_bot.detect_current_scene()
+            if boot_scene != Scene.UNKNOWN:
+                return boot_scene
+
+            next_tap_at = boot_start + self._human_guard.sample_intro_skip_initial_delay()
+            while boot_scene == Scene.UNKNOWN and time.monotonic() < boot_deadline:
+                self.controller.sleep(1.0)
+                boot_scene, _ = active_bot.detect_current_scene()
+                if boot_scene != Scene.UNKNOWN:
+                    break
+                now = time.monotonic()
+                if now < next_tap_at:
+                    continue
+                ctrl = getattr(active_bot, "controller", None)
+                if ctrl is None or not hasattr(ctrl, "click"):
+                    next_tap_at = now + self._human_guard.sample_intro_skip_retry_interval()
+                    continue
+                skip_center, skip_area = pick_intro_skip_click_zone(self._human_guard._rng)
+                snapshot.progress_text = "正在跳过游戏启动动画..."
+                self._emit_snapshot(snapshot)
+                if (
+                    self._human_guard.should_trigger_intro_skip_rage_click()
+                    and hasattr(ctrl, "rage_click")
+                ):
+                    logger.info("进游戏动画等待中，触发拟人不耐烦连点跳过")
+                    ctrl.rage_click(skip_center, skip_area)
+                else:
+                    logger.info("进游戏动画等待中，点击屏幕跳过")
+                    ctrl.click(skip_center, skip_area)
+                next_tap_at = time.monotonic() + self._human_guard.sample_intro_skip_retry_interval()
+            return boot_scene
+
         def _maybe_auto_offline_rest() -> bool:
             nonlocal in_auto_offline
             if self._schedule_manager is None or in_auto_offline or emulator_shut_down:
@@ -1493,6 +1541,7 @@ class QueueExecutor:
                 _sync_schedule_snapshot()
                 if live_bot_ref:
                     try:
+                        _wait_game_boot_and_skip_intro(live_bot_ref[0])
                         _navigate_with_control(
                             live_bot_ref[0], Scene.COURTYARD, self.controller
                         )
@@ -1624,14 +1673,7 @@ class QueueExecutor:
                 if game_launched:
                     snapshot.progress_text = "已自动启动阴阳师，等待进入游戏界面..."
                     self._emit_snapshot(snapshot)
-                    boot_deadline = time.monotonic() + self._game_boot_timeout
-                    boot_scene, _ = bot.detect_current_scene()
-                    while (
-                        boot_scene == Scene.UNKNOWN
-                        and time.monotonic() < boot_deadline
-                    ):
-                        self.controller.sleep(1.0)
-                        boot_scene, _ = bot.detect_current_scene()
+                    boot_scene = _wait_game_boot_and_skip_intro(bot)
                     if boot_scene == Scene.TITLE_SCREEN:
                         snapshot.progress_text = "检测到登录界面，正在自动进入庭院..."
                         self._emit_snapshot(snapshot)

@@ -499,3 +499,133 @@ def test_queue_executor_auto_launches_game_and_enters_courtyard() -> None:
     assert Scene.COURTYARD in bot.navigated
     assert snap.completed_tasks == 1
 
+
+def test_game_boot_intro_skip_single_tap_and_impatient_rage_click() -> None:
+    import random
+    from types import SimpleNamespace
+    from onmyoji.humanizer import HumanBehaviorGuard, HumanizerConfig
+    from onmyoji.tasks import ExplorationStats
+    from onmyoji.tui.runner import (
+        ExecutionController,
+        QueueExecutor,
+        QueuedTask,
+        TaskType,
+        build_default_exploration_config,
+    )
+    from onmyoji.types.scene import Scene
+
+    class _TapTrackingController:
+        def __init__(self) -> None:
+            self.device = object()
+            self.clicks: list[tuple[object, object]] = []
+            self.tap_samples: list[object] = []
+
+        def click(self, point, size=None):
+            self.clicks.append((point, size))
+            return point
+
+        def tap_sample(self, sample, post_delay=True):
+            self.tap_samples.append((sample, post_delay))
+            return sample.down_point
+
+    class _IntroBot:
+        def __init__(self, ctrl: _TapTrackingController) -> None:
+            self.controller = ctrl
+            self.capturer = SimpleNamespace(device=ctrl.device)
+            # 第 1 次 detect 返回 UNKNOWN，sleep 后第 2 次仍 UNKNOWN 触发跳过点击，
+            # 下一次 detect 进入 TITLE_SCREEN
+            self.scenes = [
+                Scene.UNKNOWN,
+                Scene.UNKNOWN,
+                Scene.TITLE_SCREEN,
+                Scene.TITLE_SCREEN,
+            ]
+            self.navigated: list[Scene] = []
+            self.cur_scene = Scene.UNKNOWN
+
+        def detect_current_scene(self):
+            if self.scenes:
+                self.cur_scene = self.scenes.pop(0)
+            return self.cur_scene, None
+
+        def navigate_to(self, target: Scene):
+            self.navigated.append(target)
+            self.cur_scene = target
+
+    class _FakeExploreRunner:
+        def __init__(self, bot, cfg, **kwargs) -> None:
+            self.stats = ExplorationStats(
+                chapters_completed=1,
+                battles_completed=1,
+                stamina_consumed=3,
+                stop_reason=None,
+                stopped_scene=Scene.EXPLORATION_MAP,
+            )
+
+        def run(self) -> ExplorationStats:
+            return self.stats
+
+    # 1) 普通单点跳过启动动画
+    ctrl_single = _TapTrackingController()
+    bot_single = _IntroBot(ctrl_single)
+    guard_single = HumanBehaviorGuard(
+        HumanizerConfig(
+            intro_skip_rage_click_prob=0.0,
+            intro_skip_initial_delay_seconds=(0.0, 0.0),
+            intro_skip_retry_interval_seconds=(0.0, 0.0),
+            visual_reaction_enabled=False,
+        ),
+        rng=random.Random(1),
+    )
+    ec1 = ExecutionController()
+    ec1.sleep = lambda _: None  # type: ignore[method-assign]
+    exec1 = QueueExecutor(
+        lambda: bot_single,  # type: ignore[arg-type]
+        ec1,
+        explore_runner_factory=_FakeExploreRunner,
+        human_guard=guard_single,
+        ensure_game_running_fn=lambda dev, *, sleep_fn=None: (True, "com.netease.onmyoji"),
+        game_boot_timeout=5.0,
+    )
+    snap1 = exec1.run_queue(
+        [QueuedTask(task_type=TaskType.EXPLORATION, config=build_default_exploration_config(max_chapters=1))]
+    )
+    assert snap1.completed_tasks == 1
+    assert len(ctrl_single.clicks) == 1
+    assert len(ctrl_single.tap_samples) == 0
+    assert Scene.COURTYARD in bot_single.navigated
+
+    # 2) 触发拟人不耐烦连点跳过启动动画（首点 + 2 次补点 = 3 连点，熔断器记 1 次逻辑点击）
+    ctrl_rage = _TapTrackingController()
+    bot_rage = _IntroBot(ctrl_rage)
+    guard_rage = HumanBehaviorGuard(
+        HumanizerConfig(
+            intro_skip_rage_click_prob=1.0,
+            intro_skip_initial_delay_seconds=(0.0, 0.0),
+            intro_skip_retry_interval_seconds=(0.0, 0.0),
+            rage_click_extra_tap_weights=((2, 1.0),),
+            visual_reaction_enabled=False,
+        ),
+        rng=random.Random(2),
+    )
+    ec2 = ExecutionController()
+    ec2.sleep = lambda _: None  # type: ignore[method-assign]
+    exec2 = QueueExecutor(
+        lambda: bot_rage,  # type: ignore[arg-type]
+        ec2,
+        explore_runner_factory=_FakeExploreRunner,
+        human_guard=guard_rage,
+        ensure_game_running_fn=lambda dev, *, sleep_fn=None: (True, "com.netease.onmyoji"),
+        game_boot_timeout=5.0,
+    )
+    snap2 = exec2.run_queue(
+        [QueuedTask(task_type=TaskType.EXPLORATION, config=build_default_exploration_config(max_chapters=1))]
+    )
+    assert snap2.completed_tasks == 1
+    assert len(ctrl_rage.tap_samples) == 3
+    for sample, post_delay in ctrl_rage.tap_samples:
+        assert post_delay is False
+        assert 35 <= sample.press_duration_ms <= 65
+    assert Scene.COURTYARD in bot_rage.navigated
+
+
