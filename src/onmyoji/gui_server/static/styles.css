@@ -1325,10 +1325,49 @@ button:disabled {
   border: 1px solid var(--border);
 }
 
+.pairing-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.pairing-badge {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
+}
+
+.pairing-badge.kind-tailscale {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: rgba(124, 138, 255, 0.35);
+}
+
+.pairing-badge.kind-lan {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-color: rgba(52, 211, 153, 0.32);
+}
+
 .pairing-url {
   font-size: 12px;
   word-break: break-all;
   color: var(--tok-state);
+}
+
+.pairing-token-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 4px;
 }
 
 .code-chip {

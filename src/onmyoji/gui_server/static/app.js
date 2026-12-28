@@ -1217,54 +1217,89 @@
   // ------------------------------------------------------------------
   // 手机远程遥控配对弹窗
   // ------------------------------------------------------------------
+  function renderRemoteModalContent(info) {
+    const body = $("#remote-pairing-body");
+    if (!info.remote_enabled) {
+      body.innerHTML = `
+        <p class="muted">当前仅限本机访问，手机远程遥控尚未开启。</p>
+        <p class="muted">在终端使用以下命令启动即可开启 Tailscale / 局域网手机遥控（或在 TUI 中按 <code class="mono">r</code> 一键开启）：</p>
+        <code class="code-chip mono">.venv/bin/python scripts/gui.py --remote</code>
+      `;
+      return;
+    }
+
+    const endpoints =
+      info.remote_endpoints && info.remote_endpoints.length
+        ? info.remote_endpoints
+        : (info.remote_urls || []).map((url) => ({
+            kind: "lan",
+            label: "网络",
+            url,
+          }));
+
+    const listHtml = endpoints.length
+      ? endpoints
+          .map(
+            (ep) => `
+          <div class="pairing-box">
+            <div class="pairing-item">
+              <span class="pairing-badge kind-${escapeHtml(ep.kind || "other")}">${escapeHtml(ep.label || "网络")}</span>
+              <span class="pairing-url mono">${escapeHtml(ep.url)}</span>
+            </div>
+            <button class="secondary-btn sm" data-copy-text="${escapeHtml(ep.url)}">复制</button>
+          </div>
+        `
+          )
+          .join("")
+      : `<p class="muted">远程模式已开启，但未探测到 Tailscale 或局域网 IP。请确认电脑已连接 Wi-Fi 或打开 Tailscale。</p>`;
+
+    body.innerHTML = `
+      <p class="muted">优先使用 <strong>Tailscale</strong>（外出也能连），同一 Wi-Fi 下可用 <strong>局域网</strong>。令牌已固定保存，重启服务后手机无需重新配对。</p>
+      ${listHtml}
+      <div class="pairing-token-row">
+        <span class="muted">固定令牌：<code class="mono">${escapeHtml(info.token)}</code></span>
+        <button id="btn-reset-token" class="ghost-btn sm danger">重置令牌</button>
+      </div>
+    `;
+
+    body.querySelectorAll("[data-copy-text]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const text = btn.getAttribute("data-copy-text") || "";
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast("配对链接已复制");
+        } catch {
+          showToast("请长按链接手动复制");
+        }
+      });
+    });
+
+    $("#btn-reset-token")?.addEventListener("click", async () => {
+      const btn = $("#btn-reset-token");
+      if (btn) btn.disabled = true;
+      try {
+        const nextInfo = await apiFetch("/api/pairing/reset", { method: "POST" });
+        if (state.token && nextInfo.token) {
+          state.token = nextInfo.token;
+          localStorage.setItem(TOKEN_KEY, nextInfo.token);
+          connectSSE();
+        }
+        renderRemoteModalContent(nextInfo);
+        showToast("配对令牌已重置，旧链接已失效");
+      } catch (err) {
+        if (btn) btn.disabled = false;
+        showToast(err.message);
+      }
+    });
+  }
+
   async function openRemoteModal() {
     openModal("modal-remote");
     const body = $("#remote-pairing-body");
     body.innerHTML = '<p class="muted">正在读取本机网络地址...</p>';
     try {
       const info = await apiFetch("/api/pairing");
-      if (!info.remote_enabled) {
-        body.innerHTML = `
-          <p class="muted">当前仅限本机访问，手机远程遥控尚未开启。</p>
-          <p class="muted">在终端使用以下命令启动即可开启局域网 / Tailscale 手机遥控（或在 TUI 中按 <code class="mono">r</code> 一键开启）：</p>
-          <code class="code-chip mono">.venv/bin/python scripts/gui.py --remote</code>
-        `;
-        return;
-      }
-      const urls = info.remote_urls || [];
-      if (!urls.length) {
-        body.innerHTML = `
-          <p class="muted">远程模式已开启，但未探测到局域网 IP。请确认电脑已连接 Wi-Fi 或 Tailscale。</p>
-          <p class="muted">访问令牌：<code class="mono">${escapeHtml(info.token)}</code></p>
-        `;
-        return;
-      }
-      const listHtml = urls
-        .map(
-          (url) => `
-          <div class="pairing-box">
-            <span class="pairing-url mono">${escapeHtml(url)}</span>
-            <button class="secondary-btn sm" data-copy-text="${escapeHtml(url)}">复制</button>
-          </div>
-        `
-        )
-        .join("");
-      body.innerHTML = `
-        <p class="muted">手机浏览器打开以下任意配对链接即可直接遥控，并可「添加到主屏幕」作为轻量 App 使用：</p>
-        ${listHtml}
-        <p class="muted">访问令牌：<code class="mono">${escapeHtml(info.token)}</code></p>
-      `;
-      body.querySelectorAll("[data-copy-text]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const text = btn.getAttribute("data-copy-text") || "";
-          try {
-            await navigator.clipboard.writeText(text);
-            showToast("配对链接已复制");
-          } catch {
-            showToast("请长按链接手动复制");
-          }
-        });
-      });
+      renderRemoteModalContent(info);
     } catch (err) {
       body.innerHTML = `<p class="muted">${escapeHtml(err.message)}</p>`;
     }

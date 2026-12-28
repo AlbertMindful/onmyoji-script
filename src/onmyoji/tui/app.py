@@ -2453,6 +2453,7 @@ class RemoteControlModal(ModalScreen[None]):
             )
             with Horizontal(id="remote-actions"):
                 yield Button("复制链接", id="btn-remote-copy", compact=True)
+                yield Button("重置令牌", id="btn-remote-reset", compact=True)
                 yield Button("开启遥控", id="btn-remote-toggle", variant="success", compact=True)
                 yield Button("关闭 (Esc)", id="btn-remote-close", compact=True)
 
@@ -2466,30 +2467,41 @@ class RemoteControlModal(ModalScreen[None]):
         urls_el = self.query_one("#remote-urls-box", Static)
         toggle_btn = self.query_one("#btn-remote-toggle", Button)
         copy_btn = self.query_one("#btn-remote-copy", Button)
+        reset_btn = self.query_one("#btn-remote-reset", Button)
 
         if running:
-            status_el.update(Text("● 远程遥控已开启", style="bold #a6da95"))
+            status_el.update(
+                Text("● 远程遥控已开启（固定令牌已保存，重启后手机无需重连）", style="bold #a6da95")
+            )
             lines: list[str] = []
+            endpoints = info.get("remote_endpoints") or []
             remote_urls = info.get("remote_urls") or []
-            if remote_urls:
+            if endpoints:
+                lines.append("手机配对链接（Tailscale 优先，已自动过滤代理/虚拟机假地址）：")
+                for ep in endpoints:
+                    label = ep.get("label") or "网络"
+                    lines.append(f"  [{label}] {ep['url']}")
+            elif remote_urls:
                 lines.append("手机配对链接（局域网 / Tailscale）：")
                 for u in remote_urls:
                     lines.append(f"  {u}")
             else:
-                lines.append("未探测到局域网 IP，可使用本机地址或检查 Wi-Fi/Tailscale：")
+                lines.append("未探测到 Tailscale 或局域网 IP，请检查 Wi-Fi 或开启 Tailscale：")
             if info.get("local_url"):
                 lines.append(f"本机访问：{info['local_url']}")
-            lines.append(f"配对令牌：{info.get('token', '')}")
+            lines.append(f"固定令牌：{info.get('token', '')}")
             urls_el.update("\n".join(lines))
             toggle_btn.label = "关闭遥控"
             toggle_btn.variant = "error"
             copy_btn.disabled = False
+            reset_btn.disabled = False
         else:
             status_el.update(Text("○ 远程遥控未开启", style="bold #939ab7"))
-            urls_el.update("点击下方「开启遥控」即可在当前 TUI 会话中启动加密配对链接。")
+            urls_el.update("点击下方「开启遥控」即可在当前 TUI 会话中启动固定配对链接。")
             toggle_btn.label = "开启遥控"
             toggle_btn.variant = "success"
             copy_btn.disabled = True
+            reset_btn.disabled = True
 
     def action_close_modal(self) -> None:
         self.dismiss(None)
@@ -2503,6 +2515,14 @@ class RemoteControlModal(ModalScreen[None]):
                 self._tui._start_remote_server()
         except Exception as exc:
             self._tui.notify(f"远程遥控切换失败：{exc}", severity="error")
+        self._refresh_view()
+
+    @on(Button.Pressed, "#btn-remote-reset")
+    def _on_reset(self) -> None:
+        try:
+            self._tui._reset_remote_token()
+        except Exception as exc:
+            self._tui.notify(f"重置令牌失败：{exc}", severity="error")
         self._refresh_view()
 
     @on(Button.Pressed, "#btn-remote-copy")
@@ -3887,7 +3907,13 @@ class OnmyojiTUI(App[None]):
     def _get_remote_info(self) -> dict:
         mgr = self._remote_manager
         if mgr is None:
-            return {"running": False, "local_url": "", "remote_urls": [], "token": ""}
+            return {
+                "running": False,
+                "local_url": "",
+                "remote_urls": [],
+                "remote_endpoints": [],
+                "token": "",
+            }
         return mgr.info()  # type: ignore[attr-defined]
 
     def _start_remote_server(self) -> dict:
@@ -3899,6 +3925,15 @@ class OnmyojiTUI(App[None]):
         self._refresh_status_card()
         self.notify("手机远程遥控已开启", severity="information")
         logger.info("TUI 手机远程遥控已开启: %s", info.get("remote_urls") or info.get("local_url"))
+        return info
+
+    def _reset_remote_token(self) -> dict:
+        mgr = self._remote_manager
+        if mgr is None or not getattr(mgr, "is_running", False):
+            raise RuntimeError("远程遥控尚未开启")
+        info = mgr.reset_token()  # type: ignore[attr-defined]
+        self.notify("配对令牌已重置，旧链接已失效", severity="information")
+        logger.info("TUI 手机远程遥控令牌已重置")
         return info
 
     def _stop_remote_server(self) -> None:

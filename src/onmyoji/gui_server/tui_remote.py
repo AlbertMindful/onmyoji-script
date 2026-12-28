@@ -17,7 +17,11 @@ from onmyoji.dsl import (
     validate_script,
 )
 from onmyoji.dsl_frontend import is_high_level_dsl
-from onmyoji.gui_server.http_server import GuiHTTPServer, create_gui_server
+from onmyoji.gui_server.http_server import (
+    GuiHTTPServer,
+    build_pairing_payload,
+    create_gui_server,
+)
 from onmyoji.gui_server.service import (
     build_task_from_payload,
     build_ui_metadata,
@@ -449,39 +453,62 @@ class TuiRemoteManager:
         self._thread: Optional[threading.Thread] = None
         self.local_url: str = ""
         self.remote_urls: list[str] = []
+        self.remote_endpoints: list[dict[str, str]] = []
         self.token: str = ""
 
     @property
     def is_running(self) -> bool:
         return self._server is not None and self._thread is not None and self._thread.is_alive()
 
+    def _refresh_endpoints(self) -> None:
+        if self._server is None:
+            self.local_url = ""
+            self.remote_urls = []
+            self.remote_endpoints = []
+            self.token = ""
+            return
+        payload = build_pairing_payload(
+            port=self._server.server_address[1],
+            token=self._server.auth_token,
+            remote_enabled=self._server.remote_enabled,
+        )
+        self.local_url = payload["local_url"]
+        self.remote_urls = list(payload["remote_urls"])
+        self.remote_endpoints = list(payload["remote_endpoints"])
+        self.token = payload["token"]
+
     def start(self, *, host: str = "0.0.0.0", port: Optional[int] = None) -> dict[str, Any]:
         if self.is_running:
             return self.info()
         target_port = self._preferred_port if port is None else port
         try:
-            server, local_url, remote_urls, token = create_gui_server(
+            server, _local_url, _remote_urls, _token = create_gui_server(
                 self.bridge,
                 host=host,
                 port=target_port,
             )
         except OSError:
             # 默认端口被占用时自动回退到随机空闲端口
-            server, local_url, remote_urls, token = create_gui_server(
+            server, _local_url, _remote_urls, _token = create_gui_server(
                 self.bridge,
                 host=host,
                 port=0,
             )
         self._server = server
-        self.local_url = local_url
-        self.remote_urls = remote_urls
-        self.token = token
+        self._refresh_endpoints()
         self._thread = threading.Thread(
             target=server.serve_forever,
             name="onmyoji-tui-remote",
             daemon=True,
         )
         self._thread.start()
+        return self.info()
+
+    def reset_token(self) -> dict[str, Any]:
+        if not self.is_running or self._server is None:
+            raise RuntimeError("远程遥控尚未开启")
+        self._server.rotate_token()
+        self._refresh_endpoints()
         return self.info()
 
     def stop(self) -> None:
@@ -498,12 +525,16 @@ class TuiRemoteManager:
         self._thread = None
         self.local_url = ""
         self.remote_urls = []
+        self.remote_endpoints = []
         self.token = ""
 
     def info(self) -> dict[str, Any]:
+        if self.is_running:
+            self._refresh_endpoints()
         return {
             "running": self.is_running,
             "local_url": self.local_url,
             "remote_urls": list(self.remote_urls),
+            "remote_endpoints": list(self.remote_endpoints),
             "token": self.token,
         }

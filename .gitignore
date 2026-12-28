@@ -29,3 +29,4 @@ captures/
 *.tmp
 configs/battle_timings.json
 configs/schedule_state.json
+configs/remote_token.txt

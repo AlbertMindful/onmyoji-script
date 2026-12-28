@@ -491,3 +491,98 @@ def test_tui_remote_bridge_controls_live_tui(tmp_path: Path):
             assert len(app._tasks) == 0
 
     asyncio.run(_run())
+
+
+def test_remote_endpoint_filtering_and_tailscale_priority():
+    from onmyoji.gui_server.http_server import _classify_ipv4, _parse_ifconfig_output
+
+    sample_ifconfig = """
+lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384
+\tinet 127.0.0.1 netmask 0xff000000
+en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+\tinet 172.26.51.101 netmask 0xffffe000 broadcast 172.26.63.255
+bridge100: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+\tinet 10.211.55.2 netmask 0xffffff00 broadcast 10.211.55.255
+bridge101: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+\tinet 10.37.129.2 netmask 0xffffff00 broadcast 10.37.129.255
+utun1024: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1500
+\tinet 198.18.0.1 --> 198.18.0.1 netmask 0xffff0000
+utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1280
+\tinet 100.92.1.5 --> 100.92.1.5 netmask 0xffffffff
+"""
+    parsed = _parse_ifconfig_output(sample_ifconfig)
+    classified = []
+    for iface, ip in parsed:
+        res = _classify_ipv4(ip, iface)
+        if res is not None:
+            prio, kind, label = res
+            classified.append((prio, kind, label, ip, iface))
+    classified.sort(key=lambda item: (item[0], item[4], item[3]))
+
+    # 必须过滤掉回环、代理假 IP (198.18.0.1)、Parallels 虚拟机网桥 (bridge100/101)
+    assert [(c[1], c[2], c[3]) for c in classified] == [
+        ("tailscale", "Tailscale", "100.92.1.5"),
+        ("lan", "局域网", "172.26.51.101"),
+    ]
+
+
+def test_persistent_remote_token_and_reset_api(tmp_path: Path):
+    from onmyoji.gui_server import (
+        load_or_create_remote_token,
+        reset_remote_token,
+    )
+
+    token_file = tmp_path / "remote_token.txt"
+    first = load_or_create_remote_token(token_file)
+    second = load_or_create_remote_token(token_file)
+    assert first == second
+    assert token_file.read_text(encoding="utf-8").strip() == first
+
+    rotated = reset_remote_token(token_file)
+    assert rotated != first
+    assert load_or_create_remote_token(token_file) == rotated
+
+    service = GuiBackendService(
+        queue_file=tmp_path / "queue.json",
+        scripts_file=tmp_path / "scripts.json",
+        schedule_state_file=tmp_path / "schedule.json",
+        log_file=None,
+        attach_root_logger=False,
+    )
+    server_stub = _make_server_stub(
+        service, token=rotated, remote_enabled=True, require_auth_on_localhost=False
+    )
+    server_stub.token_file = token_file
+    try:
+        st, _, pairing = _dispatch(server_stub, "GET", "/api/pairing")
+        assert st == 200
+        assert pairing["token"] == rotated
+        assert "remote_endpoints" in pairing
+
+        # 触发重置令牌接口
+        st, _, reset_resp = _dispatch(server_stub, "POST", "/api/pairing/reset")
+        assert st == 200
+        new_token = reset_resp["token"]
+        assert new_token != rotated
+        assert token_file.read_text(encoding="utf-8").strip() == new_token
+
+        # 旧令牌立刻失效，新令牌生效
+        st_old, _, _ = _dispatch(
+            server_stub,
+            "GET",
+            "/api/state",
+            headers={"Authorization": f"Bearer {rotated}"},
+            client_ip="100.92.1.8",
+        )
+        assert st_old == 401
+
+        st_new, _, _ = _dispatch(
+            server_stub,
+            "GET",
+            "/api/state",
+            headers={"Authorization": f"Bearer {new_token}"},
+            client_ip="100.92.1.8",
+        )
+        assert st_new == 200
+    finally:
+        service.close()

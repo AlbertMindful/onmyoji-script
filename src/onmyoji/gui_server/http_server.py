@@ -5,10 +5,12 @@ from __future__ import annotations
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hmac
+import ipaddress
 import json
 import mimetypes
 from pathlib import Path
 import queue
+import re
 import secrets
 import socket
 import subprocess
@@ -20,7 +22,29 @@ from onmyoji.logger import get_logger
 logger = get_logger("gui_server.http")
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+DEFAULT_REMOTE_TOKEN_FILE = (
+    Path(__file__).resolve().parents[3] / "configs" / "remote_token.txt"
+)
 _LOOPBACK_ADDRS = frozenset({"127.0.0.1", "::1", "::ffff:127.0.0.1"})
+
+_FAKE_PROXY_NET = ipaddress.IPv4Network("198.18.0.0/15")
+_TAILSCALE_NET = ipaddress.IPv4Network("100.64.0.0/10")
+_IGNORED_IFACE_PREFIXES = (
+    "lo",
+    "bridge",
+    "vmnet",
+    "vboxnet",
+    "docker",
+    "br-",
+    "veth",
+    "virbr",
+    "awdl",
+    "llw",
+    "anpi",
+    "ap",
+    "gif",
+    "stf",
+)
 
 
 def _build_url(host: str, port: int, *, token: Optional[str] = None) -> str:
@@ -30,25 +54,86 @@ def _build_url(host: str, port: int, *, token: Optional[str] = None) -> str:
     return base
 
 
-def discover_remote_hosts() -> list[str]:
-    """探测本机可用于手机远程访问的局域网与 Tailscale IPv4 地址。"""
-    found: list[str] = []
-
-    def _add(ip: str) -> None:
-        ip = ip.strip()
-        if not ip or ip.startswith("127.") or ip.startswith("169.254."):
-            return
-        if ip not in found:
-            found.append(ip)
-
+def _classify_ipv4(
+    ip_str: str, iface: str = ""
+) -> Optional[tuple[int, str, str]]:
+    """过滤无效/代理虚拟/VM 网桥 IP，返回 (优先级, kind, 中文标签)。"""
+    clean_iface = iface.strip().rstrip(":").lower()
+    if clean_iface and clean_iface.startswith(_IGNORED_IFACE_PREFIXES):
+        return None
     try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("8.8.8.8", 80))
-            _add(s.getsockname()[0])
-    except OSError:
-        pass
+        addr = ipaddress.IPv4Address(ip_str.strip())
+    except ipaddress.AddressValueError:
+        return None
+    if (
+        addr.is_loopback
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_unspecified
+        or ip_str.endswith(".255")
+        or ip_str.startswith("255.")
+    ):
+        return None
+    if addr in _FAKE_PROXY_NET:
+        return None
+    if addr in _TAILSCALE_NET:
+        return (0, "tailscale", "Tailscale")
+    if addr.is_private:
+        return (1, "lan", "局域网")
+    return (2, "other", "网络")
 
-    for cmd in (["ifconfig"], ["ip", "-4", "addr"]):
+
+def _parse_ifconfig_output(text: str) -> list[tuple[str, str]]:
+    results: list[tuple[str, str]] = []
+    cur_iface = ""
+    for line in text.splitlines():
+        if line and not line[0].isspace() and ":" in line:
+            cur_iface = line.split(":", 1)[0].strip()
+            continue
+        m = re.search(r"\binet\s+(\d+\.\d+\.\d+\.\d+)\b", line)
+        if m:
+            results.append((cur_iface, m.group(1)))
+    return results
+
+
+def _parse_ip_addr_output(text: str) -> list[tuple[str, str]]:
+    results: list[tuple[str, str]] = []
+    cur_iface = ""
+    for line in text.splitlines():
+        m_if = re.match(r"^\d+:\s+([^:@\s]+)", line)
+        if m_if:
+            cur_iface = m_if.group(1).strip()
+            continue
+        m_ip = re.search(r"\binet\s+(\d+\.\d+\.\d+\.\d+)/", line)
+        if m_ip:
+            results.append((cur_iface, m_ip.group(1)))
+    return results
+
+
+def discover_remote_endpoints() -> list[dict[str, str]]:
+    """探测本机可用于手机远程访问的 Tailscale 与局域网 IPv4 端点（自动过滤代理假 IP 与虚拟机网桥）。"""
+    seen: dict[str, tuple[int, dict[str, str]]] = {}
+
+    def _consider(ip: str, iface: str = "") -> None:
+        classified = _classify_ipv4(ip, iface)
+        if classified is None:
+            return
+        prio, kind, label = classified
+        if ip not in seen or prio < seen[ip][0]:
+            seen[ip] = (
+                prio,
+                {
+                    "ip": ip,
+                    "interface": iface,
+                    "kind": kind,
+                    "label": label,
+                },
+            )
+
+    for cmd, parser in (
+        (["ifconfig"], _parse_ifconfig_output),
+        (["ip", "-4", "addr"], _parse_ip_addr_output),
+    ):
         try:
             proc = subprocess.run(
                 cmd,
@@ -57,18 +142,67 @@ def discover_remote_hosts() -> list[str]:
                 timeout=1.5,
                 check=False,
             )
-            if proc.returncode == 0:
-                for token in proc.stdout.split():
-                    parts = token.split("/")[0].split(".")
-                    if len(parts) == 4 and all(p.isdigit() and 0 <= int(p) <= 255 for p in parts):
-                        ip = ".".join(parts)
-                        if not ip.endswith(".255") and not ip.startswith("255."):
-                            _add(ip)
+            if proc.returncode == 0 and proc.stdout.strip():
+                for iface, ip in parser(proc.stdout):
+                    _consider(ip, iface)
                 break
         except (OSError, subprocess.SubprocessError):
             continue
 
-    return found
+    if not seen:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect(("8.8.8.8", 80))
+                _consider(s.getsockname()[0], "")
+        except OSError:
+            pass
+
+    ordered = sorted(
+        seen.values(),
+        key=lambda item: (item[0], item[1]["interface"], item[1]["ip"]),
+    )
+    return [entry for _, entry in ordered]
+
+
+def discover_remote_hosts() -> list[str]:
+    """探测本机可用于手机远程访问的局域网与 Tailscale IPv4 地址列表（Tailscale 优先）。"""
+    return [ep["ip"] for ep in discover_remote_endpoints()]
+
+
+def load_or_create_remote_token(
+    token_file: Optional[Path] = DEFAULT_REMOTE_TOKEN_FILE,
+) -> str:
+    """读取或首次生成持久化的固定远程配对令牌（GUI 与 TUI 共用）。"""
+    if token_file is not None:
+        try:
+            if token_file.is_file():
+                existing = token_file.read_text(encoding="utf-8").strip()
+                if len(existing) >= 8:
+                    return existing
+        except OSError:
+            pass
+    new_token = secrets.token_urlsafe(12)
+    if token_file is not None:
+        try:
+            token_file.parent.mkdir(parents=True, exist_ok=True)
+            token_file.write_text(new_token + "\n", encoding="utf-8")
+        except OSError as exc:
+            logger.debug("持久化远程令牌失败: %s", exc)
+    return new_token
+
+
+def reset_remote_token(
+    token_file: Optional[Path] = DEFAULT_REMOTE_TOKEN_FILE,
+) -> str:
+    """生成并持久化新的远程配对令牌（立即作废旧令牌）。"""
+    new_token = secrets.token_urlsafe(12)
+    if token_file is not None:
+        try:
+            token_file.parent.mkdir(parents=True, exist_ok=True)
+            token_file.write_text(new_token + "\n", encoding="utf-8")
+        except OSError as exc:
+            logger.debug("保存新远程令牌失败: %s", exc)
+    return new_token
 
 
 class GuiHTTPServer(ThreadingHTTPServer):
@@ -83,12 +217,42 @@ class GuiHTTPServer(ThreadingHTTPServer):
         token: str,
         remote_enabled: bool,
         require_auth_on_localhost: bool = False,
+        token_file: Optional[Path] = DEFAULT_REMOTE_TOKEN_FILE,
     ) -> None:
         self.service = service
         self.auth_token = token
         self.remote_enabled = remote_enabled
         self.require_auth_on_localhost = require_auth_on_localhost
+        self.token_file = token_file
         super().__init__(server_address, _GuiRequestHandler)
+
+    def rotate_token(self) -> str:
+        """重置当前服务的远程访问令牌并持久化。"""
+        self.auth_token = reset_remote_token(self.token_file)
+        return self.auth_token
+
+
+def build_pairing_payload(
+    *,
+    port: int,
+    token: str,
+    remote_enabled: bool,
+) -> dict[str, Any]:
+    endpoints = discover_remote_endpoints() if remote_enabled else []
+    enriched = [
+        {
+            **ep,
+            "url": _build_url(ep["ip"], port, token=token),
+        }
+        for ep in endpoints
+    ]
+    return {
+        "remote_enabled": remote_enabled,
+        "local_url": _build_url("127.0.0.1", port),
+        "remote_urls": [ep["url"] for ep in enriched],
+        "remote_endpoints": enriched,
+        "token": token,
+    }
 
 
 class _GuiRequestHandler(BaseHTTPRequestHandler):
@@ -246,18 +410,12 @@ class _GuiRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"logs": svc.get_logs(min_level=min_level, limit=limit)})
             return
         if path == "/api/pairing":
-            port = self.server.server_address[1]
-            hosts = discover_remote_hosts() if self.server.remote_enabled else []
-            token = self.server.auth_token
             self._send_json(
-                {
-                    "remote_enabled": self.server.remote_enabled,
-                    "local_url": _build_url("127.0.0.1", port),
-                    "remote_urls": [
-                        _build_url(h, port, token=token) for h in hosts
-                    ],
-                    "token": token,
-                }
+                build_pairing_payload(
+                    port=self.server.server_address[1],
+                    token=self.server.auth_token,
+                    remote_enabled=self.server.remote_enabled,
+                )
             )
             return
         if path == "/api/scripts":
@@ -291,6 +449,21 @@ class _GuiRequestHandler(BaseHTTPRequestHandler):
         svc = self.server.service
         try:
             body = self._read_json_body()
+            if path == "/api/pairing/reset":
+                new_token = (
+                    self.server.rotate_token()
+                    if hasattr(self.server, "rotate_token")
+                    else reset_remote_token(getattr(self.server, "token_file", None))
+                )
+                self.server.auth_token = new_token
+                self._send_json(
+                    build_pairing_payload(
+                        port=self.server.server_address[1],
+                        token=new_token,
+                        remote_enabled=self.server.remote_enabled,
+                    )
+                )
+                return
             if path == "/api/control/start":
                 self._send_json(svc.start())
                 return
@@ -416,10 +589,11 @@ def create_gui_server(
     host: str = "127.0.0.1",
     port: int = 17890,
     token: Optional[str] = None,
+    token_file: Optional[Path] = DEFAULT_REMOTE_TOKEN_FILE,
     require_auth_on_localhost: bool = False,
 ) -> tuple[GuiHTTPServer, str, list[str], str]:
     """创建并返回 GUI HTTP/SSE 服务器实例、本机地址、远程配对地址列表与访问令牌。"""
-    resolved_token = (token or "").strip() or secrets.token_urlsafe(12)
+    resolved_token = (token or "").strip() or load_or_create_remote_token(token_file)
     remote_enabled = host in ("0.0.0.0", "::", "")
     server = GuiHTTPServer(
         (host, port),
@@ -427,6 +601,7 @@ def create_gui_server(
         token=resolved_token,
         remote_enabled=remote_enabled,
         require_auth_on_localhost=require_auth_on_localhost,
+        token_file=token_file,
     )
     actual_port = server.server_address[1]
     local_url = _build_url("127.0.0.1", actual_port)

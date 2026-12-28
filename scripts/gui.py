@@ -60,6 +60,8 @@ def main() -> None:
     setup_logging(log_file=DEFAULT_LOG_FILE)
     host = args.host or ("0.0.0.0" if args.remote else "127.0.0.1")
 
+    from onmyoji.gui_server import build_pairing_payload
+
     service = GuiBackendService()
     server, local_url, remote_urls, token = create_gui_server(
         service,
@@ -67,15 +69,23 @@ def main() -> None:
         port=args.port,
         token=args.token,
     )
+    pairing = build_pairing_payload(
+        port=server.server_address[1],
+        token=token,
+        remote_enabled=server.remote_enabled,
+    )
 
-    print(f"\n◈ 阴阳师极简控制台已启动")
+    print(f"\n◈ 阴阳师控制台已启动")
     print(f"  本机访问：{local_url}")
-    if remote_urls:
-        print(f"  远程令牌：{token}")
-        print("  手机遥控（局域网 / Tailscale 浏览器打开，支持添加到主屏幕 PWA）：")
-        for url in remote_urls:
-            print(f"    {url}")
-    elif not args.remote:
+    if pairing["remote_endpoints"]:
+        print(f"  固定令牌：{token}（已持久化，可在网页端或 TUI 一键重置）")
+        print("  手机遥控（支持添加到主屏幕 PWA）：")
+        for ep in pairing["remote_endpoints"]:
+            print(f"    [{ep['label']}] {ep['url']}")
+    elif args.remote:
+        print(f"  固定令牌：{token}")
+        print("  提示：未探测到 Tailscale 或局域网 IP，请检查 Wi-Fi / Tailscale 连接")
+    else:
         print("  提示：如需手机远程遥控，请使用 --remote 参数启动")
     print("  按 Ctrl+C 退出服务\n")
 
