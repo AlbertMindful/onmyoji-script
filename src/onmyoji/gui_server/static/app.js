@@ -1483,7 +1483,7 @@
             body: JSON.stringify({ profile }),
           });
           renderState(snap);
-          showToast(`已切换至「${snap.schedule_profile_label}」档位`);
+          showToast(`已切换至「${snap.schedule_profile_label}」模式`);
         } catch (err) {
           showToast(err.message);
         }

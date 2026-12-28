@@ -1,6 +1,6 @@
 """零配置、全自动长时托管与作息调度模块。
 
-提供 3 个极简节奏预设（保守 / 标准 / 高强）：
+提供 3 个极简托管模式（保守 / 标准 / 高强）：
 - 每日活跃时长预算、多段上线切分与段间离线休整、夜间弹性睡眠；
 - 标准档单日超 10h 次日自动回落至 5~6h「回血」；
 - 高强档单日满 8h 自动拉高 FATIGUED 权重，且连续运行 2~3 天后自动降级回标准；
@@ -26,7 +26,7 @@ DEFAULT_SCHEDULE_STATE_FILE = Path("configs") / "schedule_state.json"
 
 
 class ScheduleProfile(enum.Enum):
-    """对外暴露的极简托管节奏档位。"""
+    """对外暴露的极简托管模式。"""
 
     LIGHT = "light"
     AUTO = "auto"
@@ -74,7 +74,7 @@ def normalize_schedule_profile(
 
 @dataclass(frozen=True)
 class ProfileSpec:
-    """单个节奏档位的底层参数规格（仅保留在代码/配置层，不渲染到 UI）。"""
+    """单个托管模式的底层参数规格（仅保留在代码/配置层，不渲染到 UI）。"""
 
     profile: ScheduleProfile
     daily_budget_hours: tuple[float, float]

@@ -490,7 +490,7 @@ class GuiBackendService:
         return {"cleared": True}
 
     # ------------------------------------------------------------------
-    # 托管节奏与执行控制
+    # 托管模式与执行控制
     # ------------------------------------------------------------------
     def set_schedule_profile(self, raw_profile: str) -> dict[str, Any]:
         profile = normalize_schedule_profile(raw_profile)

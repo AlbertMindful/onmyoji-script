@@ -421,7 +421,7 @@ class QueueStore:
         return tasks, return_to_courtyard
 
     def load_schedule_profile(self) -> ScheduleProfile:
-        """读取已保存的托管节奏档位（默认 AUTO）。"""
+        """读取已保存的托管模式（默认 AUTO）。"""
         if self.path is None or not self.path.exists():
             return ScheduleProfile.AUTO
         try:
@@ -439,7 +439,7 @@ class QueueStore:
         return_to_courtyard: bool = True,
         schedule_profile: Optional[ScheduleProfile] = None,
     ) -> None:
-        """将当前执行顺序队列与托管节奏档位原子写入本地 JSON 文件。"""
+        """将当前执行顺序队列与托管模式原子写入本地 JSON 文件。"""
         if self.path is None:
             return
         resolved_profile = (
