@@ -15,7 +15,12 @@ import uuid
 
 from onmyoji.bot import Bot
 from onmyoji.debug_recorder import ABNORMAL_STOP_REASONS, DebugFlightRecorder
-from onmyoji.device import launch_game_app, shutdown_emulator, stop_game_app
+from onmyoji.device import (
+    ensure_game_running,
+    launch_game_app,
+    shutdown_emulator,
+    stop_game_app,
+)
 from onmyoji.dsl import (
     ScriptInterpreter,
     ScriptState,
@@ -1129,6 +1134,8 @@ class QueueExecutor:
         schedule_manager: Optional[AutoScheduleManager] = None,
         stop_game_app_fn: Optional[Callable[[Any], Optional[str]]] = None,
         launch_game_app_fn: Optional[Callable[..., Optional[str]]] = None,
+        ensure_game_running_fn: Optional[Callable[..., Any]] = None,
+        game_boot_timeout: float = 90.0,
         on_schedule_profile_changed: Optional[Callable[[ScheduleProfile], None]] = None,
     ) -> None:
         self._bot_factory = bot_factory
@@ -1158,6 +1165,12 @@ class QueueExecutor:
         self._launch_game_app_fn = (
             launch_game_app_fn if launch_game_app_fn is not None else launch_game_app
         )
+        self._ensure_game_running_fn = (
+            ensure_game_running_fn
+            if ensure_game_running_fn is not None
+            else ensure_game_running
+        )
+        self._game_boot_timeout = max(0.0, float(game_boot_timeout))
         self._on_schedule_profile_changed = on_schedule_profile_changed
 
     def _emit_snapshot(self, snapshot: RuntimeSnapshot) -> None:
@@ -1588,6 +1601,43 @@ class QueueExecutor:
                 on_circuit_breaker=_on_circuit_breaker,
             )
             live_bot_ref.append(bot)
+            device = getattr(
+                getattr(raw_bot, "controller", None), "device", None
+            ) or getattr(
+                getattr(raw_bot, "capturer", None), "device", None
+            )
+            if device is not None:
+                self.controller.checkpoint()
+                snapshot.progress_text = "正在检查阴阳师游戏运行状态..."
+                self._emit_snapshot(snapshot)
+                if _supports_kwarg(self._ensure_game_running_fn, "sleep_fn"):
+                    ensure_res = self._ensure_game_running_fn(
+                        device, sleep_fn=self.controller.sleep
+                    )
+                else:
+                    ensure_res = self._ensure_game_running_fn(device)
+                game_launched = (
+                    bool(ensure_res[0])
+                    if isinstance(ensure_res, tuple)
+                    else bool(ensure_res)
+                )
+                if game_launched:
+                    snapshot.progress_text = "已自动启动阴阳师，等待进入游戏界面..."
+                    self._emit_snapshot(snapshot)
+                    boot_deadline = time.monotonic() + self._game_boot_timeout
+                    boot_scene, _ = bot.detect_current_scene()
+                    while (
+                        boot_scene == Scene.UNKNOWN
+                        and time.monotonic() < boot_deadline
+                    ):
+                        self.controller.sleep(1.0)
+                        boot_scene, _ = bot.detect_current_scene()
+                    if boot_scene == Scene.TITLE_SCREEN:
+                        snapshot.progress_text = "检测到登录界面，正在自动进入庭院..."
+                        self._emit_snapshot(snapshot)
+                        _navigate_with_control(
+                            bot, Scene.COURTYARD, self.controller
+                        )
             exec_tasks = perturb_independent_tasks(
                 tasks,
                 enabled=self._human_guard.config.daily_task_order_perturbation_enabled,

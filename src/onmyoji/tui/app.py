@@ -168,7 +168,7 @@ _install_textual_cjk_overlay_fix()
 def _default_bot_factory() -> Bot:
     from onmyoji.device import connect_adb_device
 
-    device = connect_adb_device()
+    device = connect_adb_device(auto_launch_emulator=True)
     return Bot(ADBCapturer(device), create_controller(device))
 
 
@@ -3889,6 +3889,7 @@ class OnmyojiTUI(App[None]):
                 or logger_name.startswith("onmyoji.bot")
                 or logger_name.startswith("onmyoji.dsl")
                 or logger_name.startswith("onmyoji.humanizer")
+                or logger_name.startswith("onmyoji.device")
             )
         ):
             line = raw_msg.strip().splitlines()[0]

@@ -28,6 +28,36 @@ _COMMON_ADB_PATHS: tuple[str, ...] = (
     "/Applications/MuMuPlayer.app/Contents/MacOS/MuMuEmulator.app/Contents/MacOS/tools/adb",
 )
 
+_MUMU_TOOL_PATHS: tuple[str, ...] = (
+    "/Applications/MuMuPlayer.app/Contents/MacOS/mumutool",
+    "/Applications/MuMuPlayer.app/Contents/MacOS/MuMuEmulator.app/Contents/MacOS/mumutool",
+    "/Applications/MuMu模拟器.app/Contents/MacOS/mumutool",
+    "/Applications/MuMuPlayerPro.app/Contents/MacOS/mumutool",
+)
+_MUMU_MAC_APP_PATHS: tuple[str, ...] = (
+    "/Applications/MuMuPlayer.app",
+    "/Applications/MuMu模拟器.app",
+    "/Applications/MuMuPlayerPro.app",
+)
+_MUMU_MAC_APP_NAMES: tuple[str, ...] = (
+    "MuMuPlayer",
+    "MuMuEmulator",
+    "MuMuAndroidDevice",
+    "MuMu模拟器",
+)
+_MUMU_MAC_LAUNCH_APP_NAMES: tuple[str, ...] = (
+    "MuMuPlayer",
+    "MuMu模拟器",
+    "MuMuPlayerPro",
+)
+_ADB_SHELL_ERROR_MARKERS: tuple[str, ...] = (
+    "permission denied",
+    "not permitted",
+    "not found",
+    "inaccessible",
+    "error",
+)
+
 
 def ensure_adb_executable() -> Optional[str]:
     """确保 adbutils 能找到 adb 可执行文件（兼容精简 PATH 环境）。"""
@@ -113,6 +143,230 @@ def _wait_device_online(
         sleep_fn(poll_interval)
 
 
+def find_mumu_tool(
+    *,
+    platform: Optional[str] = None,
+    exists_fn: Callable[[str], bool] = lambda p: Path(p).is_file(),
+    which_fn: Callable[[str], Optional[str]] = shutil.which,
+) -> Optional[str]:
+    """定位 MuMu 模拟器命令行工具（macOS: mumutool / Windows: MuMuManager.exe）。"""
+    env_tool = os.environ.get("ONMYOJI_MUMU_TOOL", "").strip()
+    if env_tool and exists_fn(env_tool):
+        return env_tool
+
+    plat = sys.platform if platform is None else platform
+    if plat == "darwin":
+        found = which_fn("mumutool")
+        if found:
+            return found
+        for path in _MUMU_TOOL_PATHS:
+            try:
+                if exists_fn(path):
+                    return path
+            except OSError:
+                continue
+        return None
+
+    if plat == "win32":
+        for name in ("MuMuManager", "MuMuManager.exe"):
+            found = which_fn(name)
+            if found:
+                return found
+        for path in (
+            r"C:\Program Files\Netease\MuMuPlayer-12.0\shell\MuMuManager.exe",
+            r"C:\Program Files\Netease\MuMu Player 12\shell\MuMuManager.exe",
+            r"D:\Program Files\Netease\MuMuPlayer-12.0\shell\MuMuManager.exe",
+        ):
+            try:
+                if exists_fn(path):
+                    return path
+            except OSError:
+                continue
+    return None
+
+
+def _parse_mumu_default_index(info_output: str) -> str:
+    """从 `mumutool info all` 输出中解析首个可用实例索引，失败时回退到 '0'。"""
+    import json
+    import re
+
+    text = (info_output or "").strip()
+    if not text:
+        return "0"
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            if "index" in parsed:
+                return str(parsed["index"])
+            for key in parsed.keys():
+                if str(key).isdigit():
+                    return str(key)
+        elif isinstance(parsed, list):
+            for item in parsed:
+                if isinstance(item, dict) and "index" in item:
+                    return str(item["index"])
+    except Exception:
+        pass
+
+    match = re.search(r'"index"\s*:\s*"?(\d+)"?', text)
+    if match:
+        return match.group(1)
+    match = re.search(r"^\s*(\d+)\s*[:|\t ]", text, flags=re.MULTILINE)
+    if match:
+        return match.group(1)
+    return "0"
+
+
+def start_emulator(
+    *,
+    instance_index: Optional[str] = None,
+    run_cmd: Callable[..., Any] = subprocess.run,
+    platform: Optional[str] = None,
+    find_tool_fn: Optional[Callable[..., Optional[str]]] = None,
+    exists_fn: Callable[[str], bool] = lambda p: Path(p).exists(),
+) -> bool:
+    """自动启动 MuMu 模拟器及安卓实例（模拟器未开时自动打开，已开但安卓未启动时直接启动安卓）。"""
+    plat = sys.platform if platform is None else platform
+    explicit_index = (
+        (instance_index or "").strip()
+        or os.environ.get("ONMYOJI_MUMU_INDEX", "").strip()
+        or None
+    )
+    tool_finder = find_tool_fn if find_tool_fn is not None else find_mumu_tool
+    tool = tool_finder(platform=plat)
+
+    launched = False
+    if plat == "darwin":
+        if tool:
+            target_idx = explicit_index
+            if target_idx is None:
+                try:
+                    info_res = run_cmd(
+                        [tool, "info", "all"],
+                        capture_output=True,
+                        text=True,
+                        timeout=4.0,
+                        check=False,
+                    )
+                    target_idx = _parse_mumu_default_index(
+                        getattr(info_res, "stdout", "") or ""
+                    )
+                except Exception as exc:
+                    logger.debug("查询 mumutool 实例列表失败，回退默认索引 0: %s", exc)
+                    target_idx = "0"
+
+            for arg in (target_idx, "all") if target_idx != "all" else ("all",):
+                try:
+                    res = run_cmd(
+                        [tool, "open", arg],
+                        capture_output=True,
+                        text=True,
+                        timeout=10.0,
+                        check=False,
+                    )
+                    if getattr(res, "returncode", 1) == 0:
+                        logger.info("已通过 mumutool 启动 MuMu 安卓实例: %s", arg)
+                        launched = True
+                        break
+                    logger.debug(
+                        "mumutool open %s 返回码 %s: %s",
+                        arg,
+                        getattr(res, "returncode", None),
+                        getattr(res, "stderr", "") or getattr(res, "stdout", ""),
+                    )
+                except Exception as exc:
+                    logger.debug("调用 mumutool open %s 失败: %s", arg, exc)
+
+        if not launched:
+            # 兜底：通过 macOS `open` 拉起 MuMu 模拟器应用
+            for app_path in _MUMU_MAC_APP_PATHS:
+                try:
+                    has_app = exists_fn(app_path)
+                except OSError:
+                    has_app = False
+                if has_app:
+                    try:
+                        res = run_cmd(
+                            ["open", app_path],
+                            capture_output=True,
+                            text=True,
+                            timeout=6.0,
+                            check=False,
+                        )
+                        if getattr(res, "returncode", 1) == 0:
+                            logger.info("已通过 open 启动模拟器应用: %s", app_path)
+                            launched = True
+                            break
+                    except Exception as exc:
+                        logger.debug("open %s 失败: %s", app_path, exc)
+
+        if not launched:
+            for app_name in _MUMU_MAC_LAUNCH_APP_NAMES:
+                try:
+                    res = run_cmd(
+                        ["open", "-a", app_name],
+                        capture_output=True,
+                        text=True,
+                        timeout=6.0,
+                        check=False,
+                    )
+                    if getattr(res, "returncode", 1) == 0:
+                        logger.info("已通过 open -a 启动模拟器应用: %s", app_name)
+                        launched = True
+                        break
+                except Exception as exc:
+                    logger.debug("open -a %s 失败: %s", app_name, exc)
+
+    elif plat == "win32" and tool:
+        target_idx = explicit_index or "0"
+        try:
+            res = run_cmd(
+                [tool, "control", "-v", target_idx, "launch"],
+                capture_output=True,
+                text=True,
+                timeout=10.0,
+                check=False,
+            )
+            if getattr(res, "returncode", 1) == 0:
+                logger.info("已通过 MuMuManager 启动安卓实例: %s", target_idx)
+                launched = True
+        except Exception as exc:
+            logger.debug("调用 MuMuManager 启动失败: %s", exc)
+
+    return launched
+
+
+def wait_android_boot_completed(
+    device: Any,
+    *,
+    timeout: float = 60.0,
+    poll_interval: float = 1.0,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    time_fn: Callable[[], float] = time.monotonic,
+) -> bool:
+    """等待模拟器内安卓系统完全启动（sys.boot_completed == 1 且开机动画结束）。"""
+    if device is None:
+        return False
+    deadline = time_fn() + max(0.0, timeout)
+    while True:
+        try:
+            boot_done = str(device.shell("getprop sys.boot_completed") or "").strip()
+        except Exception:
+            boot_done = ""
+        if boot_done == "1":
+            try:
+                bootanim = str(device.shell("getprop init.svc.bootanim") or "").strip()
+            except Exception:
+                bootanim = ""
+            if bootanim != "running":
+                logger.info("安卓系统已启动完成")
+                return True
+        if time_fn() >= deadline:
+            logger.warning("等待安卓系统启动完成超时（%.0fs），继续尝试后续步骤", timeout)
+            return False
+        sleep_fn(poll_interval)
+
+
 def connect_adb_device(
     *,
     adb_client: Any = None,
@@ -125,75 +379,122 @@ def connect_adb_device(
     probe_fn: Callable[[str, int, float], bool] = probe_tcp_port,
     sleep_fn: Callable[[float], None] = time.sleep,
     time_fn: Callable[[], float] = time.monotonic,
+    auto_launch_emulator: bool = False,
+    emulator_launch_timeout: float = 90.0,
+    android_boot_timeout: float = 60.0,
+    start_emulator_fn: Optional[Callable[[], bool]] = None,
 ) -> adbutils.AdbDevice:
-    """获取可用 ADB 设备；若当前未连接，则自动探测并连接 MuMu 模拟器。"""
+    """获取可用 ADB 设备；若当前未连接，则自动探测并连接 MuMu 模拟器（可选自动拉起模拟器与安卓）。"""
     ensure_adb_executable()
     client = adb_client if adb_client is not None else adbutils.adb
 
     target_serial = (serial or os.environ.get("ONMYOJI_ADB_ADDR") or "").strip() or None
-    devices = _list_devices_safe(client)
-
-    # 1) 已有在线设备时直接复用
-    if target_serial is not None:
-        if any(
-            d.serial == target_serial and getattr(d, "state", None) == "device"
-            for d in devices
-        ):
-            return client.device(serial=target_serial)
-    else:
-        existing = _find_online_serial(devices)
-        if existing is not None:
-            return client.device(serial=existing)
-
-    # 2) 清理残留的 offline 本地连接（如重启 MuMu 后遗留的僵尸连接）
-    for dev in devices:
-        dev_serial = getattr(dev, "serial", "")
-        if getattr(dev, "state", None) == "offline" and (
-            dev_serial == target_serial
-            or dev_serial.startswith("127.0.0.1:")
-            or dev_serial.startswith("localhost:")
-        ):
-            logger.info("清理离线 ADB 连接: %s", dev_serial)
-            try:
-                client.disconnect(dev_serial, raise_error=False)
-            except Exception as exc:
-                logger.debug("断开离线连接 %s 失败（可忽略）: %s", dev_serial, exc)
-
-    # 3) 构造待自动连接的候选地址列表
     ports_tuple = tuple(candidate_ports)
-    if target_serial is not None:
-        candidate_addrs = [target_serial]
-    else:
-        candidate_addrs = discover_mumu_addresses(
-            host=host,
-            ports=ports_tuple,
-            probe_fn=probe_fn,
-        )
 
-    # 4) 依次尝试 adb connect 并确认设备进入 online (state == "device")
-    last_error: Optional[str] = None
-    for addr in candidate_addrs:
-        logger.info("未检测到已连接设备，尝试自动连接 MuMu ADB: %s", addr)
+    def _try_connect_once() -> tuple[Optional[adbutils.AdbDevice], Optional[str]]:
+        devices = _list_devices_safe(client)
+
+        # 1) 已有在线设备时直接复用
+        if target_serial is not None:
+            if any(
+                d.serial == target_serial and getattr(d, "state", None) == "device"
+                for d in devices
+            ):
+                return client.device(serial=target_serial), None
+        else:
+            existing = _find_online_serial(devices)
+            if existing is not None:
+                return client.device(serial=existing), None
+
+        # 2) 清理残留的 offline 本地连接（如重启 MuMu 后遗留的僵尸连接）
+        for dev in devices:
+            dev_serial = getattr(dev, "serial", "")
+            if getattr(dev, "state", None) == "offline" and (
+                dev_serial == target_serial
+                or dev_serial.startswith("127.0.0.1:")
+                or dev_serial.startswith("localhost:")
+            ):
+                logger.info("清理离线 ADB 连接: %s", dev_serial)
+                try:
+                    client.disconnect(dev_serial, raise_error=False)
+                except Exception as exc:
+                    logger.debug("断开离线连接 %s 失败（可忽略）: %s", dev_serial, exc)
+
+        # 3) 构造待自动连接的候选地址列表
+        if target_serial is not None:
+            candidate_addrs = [target_serial]
+        else:
+            candidate_addrs = discover_mumu_addresses(
+                host=host,
+                ports=ports_tuple,
+                probe_fn=probe_fn,
+            )
+
+        # 4) 依次尝试 adb connect 并确认设备进入 online (state == "device")
+        last_err: Optional[str] = None
+        for addr in candidate_addrs:
+            logger.info("未检测到已连接设备，尝试自动连接 MuMu ADB: %s", addr)
+            try:
+                reply = client.connect(addr, timeout=connect_timeout)
+                logger.debug("adb connect %s -> %s", addr, reply)
+            except Exception as exc:
+                last_err = f"{addr}: {exc}"
+                logger.warning("自动连接 ADB %s 失败: %s", addr, exc)
+                continue
+
+            online_serial = _wait_device_online(
+                client,
+                addr,
+                timeout=ready_timeout,
+                poll_interval=poll_interval,
+                sleep_fn=sleep_fn,
+                time_fn=time_fn,
+            )
+            if online_serial is not None:
+                logger.info("已自动连接 ADB 设备: %s", online_serial)
+                return client.device(serial=online_serial), None
+            last_err = f"{addr}: 连接后设备未进入在线状态"
+        return None, last_err
+
+    device, last_error = _try_connect_once()
+    if device is not None:
+        return device
+
+    # 5) 若启用自动启动模拟器，则拉起 MuMu 模拟器与安卓实例并等待 ADB 就绪与系统启动完成
+    if auto_launch_emulator:
+        launcher = start_emulator_fn if start_emulator_fn is not None else start_emulator
+        logger.info("未检测到运行中的模拟器，正在自动启动 MuMu 模拟器与安卓...")
+        launched = False
         try:
-            reply = client.connect(addr, timeout=connect_timeout)
-            logger.debug("adb connect %s -> %s", addr, reply)
+            launched = bool(launcher())
         except Exception as exc:
-            last_error = f"{addr}: {exc}"
-            logger.warning("自动连接 ADB %s 失败: %s", addr, exc)
-            continue
+            logger.warning("自动启动 MuMu 模拟器失败: %s", exc)
 
-        online_serial = _wait_device_online(
-            client,
-            addr,
-            timeout=ready_timeout,
-            poll_interval=poll_interval,
-            sleep_fn=sleep_fn,
-            time_fn=time_fn,
-        )
-        if online_serial is not None:
-            logger.info("已自动连接 ADB 设备: %s", online_serial)
-            return client.device(serial=online_serial)
-        last_error = f"{addr}: 连接后设备未进入在线状态"
+        if launched:
+            logger.info("已触发模拟器启动，正在等待安卓与 ADB 就绪...")
+            start_ts = time_fn()
+            deadline = start_ts + max(0.0, emulator_launch_timeout)
+            retried_boot = False
+            while time_fn() < deadline:
+                sleep_fn(max(poll_interval, 1.0))
+                device, last_error = _try_connect_once()
+                if device is not None:
+                    logger.info("模拟器 ADB 已就绪，正在等待安卓系统启动完成...")
+                    wait_android_boot_completed(
+                        device,
+                        timeout=android_boot_timeout,
+                        poll_interval=1.0,
+                        sleep_fn=sleep_fn,
+                        time_fn=time_fn,
+                    )
+                    return device
+                # 若仅拉起了模拟器外层窗口但安卓未自动起，约 10 秒后补发一次启动指令
+                if not retried_boot and (time_fn() - start_ts) >= 10.0:
+                    retried_boot = True
+                    try:
+                        launcher()
+                    except Exception:
+                        pass
 
     if target_serial is not None:
         detail = f"（{last_error}）" if last_error else ""
@@ -207,26 +508,6 @@ def connect_adb_device(
         f"未检测到已连接的 ADB 设备，也未发现正在运行的 MuMu 模拟器"
         f"（已探测端口: {ports_desc}）{detail}。请先启动 MuMu 模拟器后重试。"
     )
-
-
-_MUMU_TOOL_PATHS: tuple[str, ...] = (
-    "/Applications/MuMuPlayer.app/Contents/MacOS/mumutool",
-    "/Applications/MuMuPlayer.app/Contents/MacOS/MuMuEmulator.app/Contents/MacOS/mumutool",
-    "/Applications/MuMu模拟器.app/Contents/MacOS/mumutool",
-)
-_MUMU_MAC_APP_NAMES: tuple[str, ...] = (
-    "MuMuPlayer",
-    "MuMuEmulator",
-    "MuMuAndroidDevice",
-    "MuMu模拟器",
-)
-_ADB_SHELL_ERROR_MARKERS: tuple[str, ...] = (
-    "permission denied",
-    "not permitted",
-    "not found",
-    "inaccessible",
-    "error",
-)
 
 
 def _is_device_still_online(adb_client: Any, serial: str) -> bool:
@@ -375,6 +656,44 @@ def _parse_foreground_package(shell_output: str) -> Optional[str]:
     return None
 
 
+def get_foreground_package(device: Any) -> Optional[str]:
+    """探测当前安卓前台窗口所属应用包名。"""
+    if device is None:
+        return None
+    for cmd in (
+        "dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp'",
+        "dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity'",
+    ):
+        try:
+            out = str(device.shell(cmd) or "")
+        except Exception:
+            out = ""
+        fg = _parse_foreground_package(out)
+        if fg:
+            return fg
+    return None
+
+
+def is_game_in_foreground(
+    device: Any,
+    *,
+    package: Optional[str] = None,
+) -> tuple[bool, Optional[str]]:
+    """判断阴阳师是否已在前台运行，返回 `(是否在前台, 当前前台包名)`。"""
+    if device is None:
+        return False, None
+    fg = get_foreground_package(device)
+    if not fg:
+        return False, None
+    explicit = (
+        (package or "").strip()
+        or os.environ.get("ONMYOJI_GAME_PACKAGE", "").strip()
+    )
+    if explicit:
+        return fg == explicit, fg
+    return any(fg.startswith(p) for p in _ONMYOJI_PACKAGE_PREFIXES), fg
+
+
 def detect_game_package(
     device: Any,
     *,
@@ -392,18 +711,10 @@ def detect_game_package(
         return None
 
     # 1) 优先探测当前前台包名（若匹配阴阳师前缀则直接采用，避免误杀桌面/其他应用）
-    for cmd in (
-        "dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp'",
-        "dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity'",
-    ):
-        try:
-            out = str(device.shell(cmd) or "")
-        except Exception:
-            out = ""
-        fg = _parse_foreground_package(out)
-        if fg and any(fg.startswith(p) for p in _ONMYOJI_PACKAGE_PREFIXES):
-            logger.debug("从前台窗口识别到阴阳师包名: %s", fg)
-            return fg
+    fg = get_foreground_package(device)
+    if fg and any(fg.startswith(p) for p in _ONMYOJI_PACKAGE_PREFIXES):
+        logger.debug("从前台窗口识别到阴阳师包名: %s", fg)
+        return fg
 
     # 2) 回退到已安装第三方包列表匹配 `com.netease.onmyoji*`
     try:
@@ -476,3 +787,37 @@ def launch_game_app(
         return None
 
 
+def ensure_game_running(
+    device: Any,
+    *,
+    package: Optional[str] = None,
+    wait_timeout: float = 20.0,
+    poll_interval: float = 0.8,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    time_fn: Callable[[], float] = time.monotonic,
+) -> tuple[bool, Optional[str]]:
+    """确保阴阳师已在前台运行；若未在前台则自动启动并等待切至前台。
+
+    返回 `(是否触发了自动启动, 游戏包名)`。
+    """
+    if device is None:
+        return False, None
+
+    in_fg, fg_pkg = is_game_in_foreground(device, package=package)
+    if in_fg:
+        logger.debug("阴阳师已在前台运行: %s", fg_pkg)
+        return False, fg_pkg
+
+    logger.info("未检测到阴阳师在前台，正在自动启动游戏...")
+    launched_pkg = launch_game_app(device, package=package)
+    if not launched_pkg:
+        return False, None
+
+    deadline = time_fn() + max(0.0, wait_timeout)
+    while time_fn() < deadline:
+        in_fg, _ = is_game_in_foreground(device, package=launched_pkg)
+        if in_fg:
+            logger.info("阴阳师已切换至前台: %s", launched_pkg)
+            return True, launched_pkg
+        sleep_fn(poll_interval)
+    return True, launched_pkg

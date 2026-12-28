@@ -76,7 +76,7 @@ logger = get_logger("gui_server.service")
 
 
 def _default_bot_factory() -> Bot:
-    device = connect_adb_device()
+    device = connect_adb_device(auto_launch_emulator=True)
     return Bot(ADBCapturer(device), create_controller(device))
 
 
@@ -418,6 +418,7 @@ class GuiBackendService:
                     or logger_name.startswith("onmyoji.bot")
                     or logger_name.startswith("onmyoji.dsl")
                     or logger_name.startswith("onmyoji.humanizer")
+                    or logger_name.startswith("onmyoji.device")
                 )
             ):
                 first_line = raw_msg.strip().splitlines()[0] if raw_msg.strip() else ""

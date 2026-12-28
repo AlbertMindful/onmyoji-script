@@ -222,3 +222,266 @@ def test_shutdown_emulator_macos_osascript_fallback_when_no_device() -> None:
     assert ok is True
     assert any(cmd[0] == "osascript" and "MuMuPlayer" in cmd[2] for cmd in ran_cmds)
 
+
+def test_start_emulator_uses_mumutool_info_and_open_on_macos() -> None:
+    from types import SimpleNamespace
+    from onmyoji.device import start_emulator
+
+    ran_cmds: list[list[str]] = []
+
+    def fake_run(cmd, **kw):
+        ran_cmds.append(list(cmd))
+        if cmd[1] == "info":
+            return SimpleNamespace(returncode=0, stdout='{"index": 0, "name": "MuMu"}', stderr="")
+        return SimpleNamespace(returncode=0, stdout="ok", stderr="")
+
+    ok = start_emulator(
+        run_cmd=fake_run,
+        platform="darwin",
+        find_tool_fn=lambda platform=None: "/Applications/MuMuPlayer.app/Contents/MacOS/mumutool",
+    )
+
+    assert ok is True
+    assert ran_cmds == [
+        ["/Applications/MuMuPlayer.app/Contents/MacOS/mumutool", "info", "all"],
+        ["/Applications/MuMuPlayer.app/Contents/MacOS/mumutool", "open", "0"],
+    ]
+
+
+def test_start_emulator_falls_back_to_macos_open_app_when_no_mumutool() -> None:
+    from types import SimpleNamespace
+    from onmyoji.device import start_emulator
+
+    ran_cmds: list[list[str]] = []
+
+    def fake_run(cmd, **kw):
+        ran_cmds.append(list(cmd))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    ok = start_emulator(
+        run_cmd=fake_run,
+        platform="darwin",
+        find_tool_fn=lambda platform=None: None,
+        exists_fn=lambda p: p == "/Applications/MuMuPlayer.app",
+    )
+
+    assert ok is True
+    assert ran_cmds == [["open", "/Applications/MuMuPlayer.app"]]
+
+
+def test_wait_android_boot_completed_waits_for_boot_and_bootanim() -> None:
+    from onmyoji.device import wait_android_boot_completed
+
+    class _BootingDevice:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def shell(self, cmd: str) -> str:
+            if cmd == "getprop sys.boot_completed":
+                self.calls += 1
+                return "0" if self.calls == 1 else "1"
+            if cmd == "getprop init.svc.bootanim":
+                return "running" if self.calls == 2 else "stopped"
+            return ""
+
+    dev = _BootingDevice()
+    now = [0.0]
+
+    def fake_sleep(sec: float) -> None:
+        now[0] += sec
+
+    ok = wait_android_boot_completed(
+        dev,
+        timeout=10.0,
+        poll_interval=1.0,
+        sleep_fn=fake_sleep,
+        time_fn=lambda: now[0],
+    )
+
+    assert ok is True
+    assert dev.calls == 3
+
+
+def test_connect_adb_device_auto_launches_emulator_and_waits_boot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ONMYOJI_ADB_ADDR", raising=False)
+
+    class _BootReadyDevice:
+        def __init__(self, serial: str) -> None:
+            self.serial = serial
+            self.cmds: list[str] = []
+
+        def shell(self, cmd: str) -> str:
+            self.cmds.append(cmd)
+            if cmd == "getprop sys.boot_completed":
+                return "1"
+            if cmd == "getprop init.svc.bootanim":
+                return "stopped"
+            return ""
+
+    class _AutoBootAdbClient(_FakeAdbClient):
+        def device(self, serial: Optional[str] = None) -> _BootReadyDevice:
+            self.device_calls.append(serial)
+            return _BootReadyDevice(serial or "127.0.0.1:16384")
+
+    client = _AutoBootAdbClient([])
+    launched = [False]
+    now = [0.0]
+
+    def fake_probe(host: str, port: int, timeout: float) -> bool:
+        return launched[0] and port == 16384
+
+    def fake_start() -> bool:
+        launched[0] = True
+        return True
+
+    def fake_sleep(sec: float) -> None:
+        now[0] += sec
+
+    dev = connect_adb_device(
+        adb_client=client,
+        probe_fn=fake_probe,
+        sleep_fn=fake_sleep,
+        time_fn=lambda: now[0],
+        auto_launch_emulator=True,
+        emulator_launch_timeout=30.0,
+        android_boot_timeout=10.0,
+        start_emulator_fn=fake_start,
+    )
+
+    assert launched[0] is True
+    assert dev.serial == "127.0.0.1:16384"
+    assert "getprop sys.boot_completed" in dev.cmds
+    assert client.connect_calls == ["127.0.0.1:16384"]
+
+
+def test_ensure_game_running_skips_launch_when_already_in_foreground() -> None:
+    from onmyoji.device import ensure_game_running
+
+    class _FgGameDevice:
+        def __init__(self) -> None:
+            self.cmds: list[str] = []
+
+        def shell(self, cmd: str) -> str:
+            self.cmds.append(cmd)
+            if "dumpsys window" in cmd:
+                return "mCurrentFocus=Window{abc u0 com.netease.onmyoji/com.netease.onmyoji.MainActivity}"
+            return ""
+
+    dev = _FgGameDevice()
+    launched, pkg = ensure_game_running(dev, sleep_fn=lambda _: None)
+
+    assert launched is False
+    assert pkg == "com.netease.onmyoji"
+    assert not any("monkey" in c or "am start" in c for c in dev.cmds)
+
+
+def test_ensure_game_running_launches_and_waits_for_foreground() -> None:
+    from onmyoji.device import ensure_game_running
+
+    class _LauncherThenGameDevice:
+        def __init__(self) -> None:
+            self.cmds: list[str] = []
+            self.in_game = False
+
+        def shell(self, cmd: str) -> str:
+            self.cmds.append(cmd)
+            if "dumpsys window" in cmd:
+                if self.in_game:
+                    return "mCurrentFocus=Window{abc u0 com.netease.onmyoji/com.netease.onmyoji.MainActivity}"
+                return "mCurrentFocus=Window{abc u0 com.android.launcher3/com.android.launcher3.Launcher}"
+            if cmd == "pm list packages -3":
+                return "package:com.netease.onmyoji\n"
+            if cmd.startswith("monkey -p com.netease.onmyoji"):
+                self.in_game = True
+                return "Events injected: 1"
+            return ""
+
+    dev = _LauncherThenGameDevice()
+    now = [0.0]
+
+    def fake_sleep(sec: float) -> None:
+        now[0] += sec
+
+    launched, pkg = ensure_game_running(
+        dev,
+        wait_timeout=10.0,
+        poll_interval=0.5,
+        sleep_fn=fake_sleep,
+        time_fn=lambda: now[0],
+    )
+
+    assert launched is True
+    assert pkg == "com.netease.onmyoji"
+    assert any(c.startswith("monkey -p com.netease.onmyoji") for c in dev.cmds)
+
+
+def test_queue_executor_auto_launches_game_and_enters_courtyard() -> None:
+    from types import SimpleNamespace
+    from onmyoji.tui.runner import (
+        ExecutionController,
+        QueueExecutor,
+        QueuedTask,
+        TaskType,
+        build_default_exploration_config,
+    )
+    from onmyoji.tasks import ExplorationStats
+    from onmyoji.types.scene import Scene
+
+    class _FakeStartupBot:
+        def __init__(self) -> None:
+            self.controller = SimpleNamespace(device=object())
+            self.capturer = SimpleNamespace(device=self.controller.device)
+            self.scenes = [Scene.UNKNOWN, Scene.TITLE_SCREEN, Scene.TITLE_SCREEN]
+            self.navigated: list[Scene] = []
+            self.cur_scene = Scene.UNKNOWN
+
+        def detect_current_scene(self):
+            if self.scenes:
+                self.cur_scene = self.scenes.pop(0)
+            return self.cur_scene, None
+
+        def navigate_to(self, target: Scene):
+            self.navigated.append(target)
+            self.cur_scene = target
+
+    class _FakeExploreRunner:
+        def __init__(self, bot, cfg, **kwargs) -> None:
+            self.stats = ExplorationStats(
+                chapters_completed=1,
+                battles_completed=1,
+                stamina_consumed=3,
+                stop_reason=None,
+                stopped_scene=Scene.EXPLORATION_MAP,
+            )
+
+        def run(self) -> ExplorationStats:
+            return self.stats
+
+    bot = _FakeStartupBot()
+    ensure_calls: list[object] = []
+
+    def fake_ensure(device, *, sleep_fn=None):
+        ensure_calls.append(device)
+        return True, "com.netease.onmyoji"
+
+    controller = ExecutionController()
+    controller.sleep = lambda _: None  # type: ignore[method-assign]
+    executor = QueueExecutor(
+        lambda: bot,  # type: ignore[arg-type]
+        controller,
+        explore_runner_factory=_FakeExploreRunner,
+        ensure_game_running_fn=fake_ensure,
+        game_boot_timeout=5.0,
+    )
+    task = QueuedTask(
+        task_type=TaskType.EXPLORATION,
+        config=build_default_exploration_config(max_chapters=1),
+    )
+    snap = executor.run_queue([task])
+
+    assert len(ensure_calls) == 1
+    assert Scene.COURTYARD in bot.navigated
+    assert snap.completed_tasks == 1
+
