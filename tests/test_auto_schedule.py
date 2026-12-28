@@ -294,13 +294,19 @@ def test_dsl_schedule_high_level_and_low_level() -> None:
     ir_heavy = compile_high_level_dsl("schedule heavy\n")
     assert 'set_schedule("event")' in ir_heavy
 
-    ir_cn_med = compile_high_level_dsl("schedule 中度\n")
+    ir_cn_light = compile_high_level_dsl("schedule 保守\n")
+    assert 'set_schedule("light")' in ir_cn_light
+
+    ir_cn_med = compile_high_level_dsl("schedule 标准\n")
     assert 'set_schedule("auto")' in ir_cn_med
 
-    ir_cn_heavy = compile_high_level_dsl("schedule 重度\n")
+    ir_cn_heavy = compile_high_level_dsl("schedule 高强\n")
     assert 'set_schedule("event")' in ir_cn_heavy
 
     # 兼容旧名称
+    assert 'set_schedule("light")' in compile_high_level_dsl("schedule 轻度\n")
+    assert 'set_schedule("auto")' in compile_high_level_dsl("schedule 中度\n")
+    assert 'set_schedule("event")' in compile_high_level_dsl("schedule 重度\n")
     ir_cn_legacy = compile_high_level_dsl("schedule 活动\n")
     assert 'set_schedule("event")' in ir_cn_legacy
 
@@ -330,11 +336,15 @@ def test_queue_store_persists_schedule_profile(tmp_path: Path) -> None:
     assert store.load_schedule_profile() is ScheduleProfile.LIGHT
     tasks, ret = store.load()
     assert tasks == [] and ret is False
-    assert ScheduleProfile.LIGHT.label == "轻度"
-    assert ScheduleProfile.AUTO.label == "中度"
-    assert ScheduleProfile.EVENT.label == "重度"
+    assert ScheduleProfile.LIGHT.label == "保守"
+    assert ScheduleProfile.AUTO.label == "标准"
+    assert ScheduleProfile.EVENT.label == "高强"
     assert normalize_schedule_profile("medium") is ScheduleProfile.AUTO
     assert normalize_schedule_profile("heavy") is ScheduleProfile.EVENT
+    assert normalize_schedule_profile("保守") is ScheduleProfile.LIGHT
+    assert normalize_schedule_profile("标准") is ScheduleProfile.AUTO
+    assert normalize_schedule_profile("高强") is ScheduleProfile.EVENT
+    assert normalize_schedule_profile("轻度") is ScheduleProfile.LIGHT
     assert normalize_schedule_profile("中度") is ScheduleProfile.AUTO
     assert normalize_schedule_profile("重度") is ScheduleProfile.EVENT
     assert normalize_schedule_profile("活动") is ScheduleProfile.EVENT

@@ -58,6 +58,9 @@ _SCHEDULE_PROFILES: dict[str, str] = {
     "heavy": "event",
     "auto": "auto",
     "event": "event",
+    "保守": "light",
+    "标准": "auto",
+    "高强": "event",
     "轻度": "light",
     "中度": "auto",
     "重度": "event",
@@ -788,7 +791,7 @@ class _Compiler:
             norm_profile = _SCHEDULE_PROFILES.get(raw_profile.lower())
             if norm_profile is None:
                 raise HighLevelSyntaxError(
-                    f"Line {lineno}: Unknown schedule profile {raw_profile!r}; expected light/medium/heavy (or 轻度/中度/重度)"
+                    f"Line {lineno}: Unknown schedule profile {raw_profile!r}; expected light/medium/heavy (or 保守/标准/高强)"
                 )
             return [f'set_schedule("{norm_profile}")'], False
         call_expr, returns_task_result = self._compile_action(text, lineno)

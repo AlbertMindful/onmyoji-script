@@ -75,7 +75,7 @@ params:
     reserve  = 300 stamina
     duration = 2h
 
-# 托管节奏档位：light（轻度）/ medium（中度）/ heavy（重度）
+# 托管节奏档位：light（保守）/ medium（标准）/ heavy（高强）
 schedule medium
 
 # elapsed 为有效活跃耗时（自动扣除离线/休眠/暂停）；如需按真实时间或时刻停止，可组合：
@@ -2388,6 +2388,9 @@ class ScriptInterpreter:
                 "heavy": "event",
                 "auto": "auto",
                 "event": "event",
+                "保守": "light",
+                "标准": "auto",
+                "高强": "event",
                 "轻度": "light",
                 "中度": "auto",
                 "重度": "event",
@@ -2398,7 +2401,7 @@ class ScriptInterpreter:
             normalized = aliases.get(raw_key)
             if normalized is None:
                 raise ScriptRuntimeError(
-                    f"Invalid schedule profile {profile!r}; expected light/medium/heavy (or 轻度/中度/重度)"
+                    f"Invalid schedule profile {profile!r}; expected light/medium/heavy (or 保守/标准/高强)"
                 )
             self.state.schedule_profile = normalized
             logger.info("[script] schedule profile -> %s", normalized)
@@ -4004,7 +4007,7 @@ _HIGH_LEVEL_TOP_COMPLETIONS: tuple[CompletionItem, ...] = (
     CompletionItem("wanted", "wanted", "task", "action", "悬赏封印：wanted [with '阵容'] [for N battles]"),
     CompletionItem("equip", "equip ", "task", "action", "切换御魂预设：equip '分组/阵容'"),
     CompletionItem("run", "run ", "task", "action", "执行已定义 task、soul 参数或外部 .oas 脚本"),
-    CompletionItem("schedule", "schedule ", "func", "action", "切换托管节奏档位：schedule light | medium | heavy（或 轻度/中度/重度）"),
+    CompletionItem("schedule", "schedule ", "func", "action", "切换托管节奏档位：schedule light | medium | heavy（或 保守/标准/高强）"),
     CompletionItem("return courtyard", "return courtyard", "func", "action", "返回庭院"),
     CompletionItem("shutdown", "shutdown", "func", "action", "关闭安卓模拟器（ADB 关机 + MuMu 优雅退出兜底）"),
     CompletionItem("shutdown emulator", "shutdown emulator", "func", "action", "关闭安卓模拟器（等同 shutdown）"),
@@ -4197,7 +4200,7 @@ _HL_CLAUSE_HINTS: dict[str, str] = {
     "wanted": "语法: wanted [with '分组/阵容'] [for N battles]",
     "equip": "语法: equip \"分组/阵容\"  切换御魂预设（当前已是该阵容时自动跳过）",
     "run": "语法: run <soul参数|task名|脚本名> [with \"分组/阵容\"] [bonus ...] [for N battles|chapters|rounds]",
-    "schedule": "语法: schedule light | medium | heavy  切换全自动托管节奏档位（也支持 轻度/中度/重度）",
+    "schedule": "语法: schedule light | medium | heavy  切换全自动托管节奏档位（也支持 保守/标准/高强）",
     "return courtyard": "语法: return courtyard  导航返回庭院",
     "shutdown": "语法: shutdown / shutdown emulator  关闭安卓模拟器（常写在 finally: 收尾块中）",
     "shutdown emulator": "语法: shutdown emulator  关闭安卓模拟器（等同 shutdown）",
@@ -4513,9 +4516,9 @@ def _get_high_level_completions(
     if sched_match:
         prefix = sched_match.group(1)
         sched_items = [
-            CompletionItem("light", "light", "value", "轻度", "轻度托管：日活跃 4~6h，长草/风控敏感期"),
-            CompletionItem("medium", "medium", "value", "中度", "中度托管：日活跃 7~9.5h，24h 无人值守"),
-            CompletionItem("heavy", "heavy", "value", "重度", "重度托管：日活跃 10~13h，2~3 天后自动回落中度"),
+            CompletionItem("light", "light", "value", "保守", "保守托管：日活跃 4~6h，长草/风控敏感期"),
+            CompletionItem("medium", "medium", "value", "标准", "标准托管：日活跃 7~9.5h，24h 无人值守"),
+            CompletionItem("heavy", "heavy", "value", "高强", "高强托管：日活跃 10~13h，2~3 天后自动回落标准"),
         ]
         return col - len(prefix), _filter_items(sched_items, prefix)
 
@@ -4767,12 +4770,12 @@ params:
     duration = 2h              # 时长字面量（支持 2h / 90m / 30s / 500ms）
     soul     = orochi "悲鸣"   # 御魂副本规格（orochi / himiko / sea / sougenbi）
 
-schedule medium                # 可选：托管节奏档位（light 轻度 / medium 中度 / heavy 重度）
+schedule medium                # 可选：托管节奏档位（light 保守 / medium 标准 / heavy 高强）
 stop when elapsed >= duration or spent >= budget
 keep reserve
 ```
 
-- `schedule <light|medium|heavy>`：切换后台零配置托管节奏档位（同步更新 TUI 与 24h 耗体速率预估；也支持 `轻度`/`中度`/`重度`）。
+- `schedule <light|medium|heavy>`：切换后台零配置托管节奏档位（同步更新 TUI 与 24h 耗体速率预估；也支持 `保守`/`标准`/`高强`）。
 - `stop when <条件>`：全局停止护栏，条件满足时在每个动作检查点自动收尾；顶层 `or` 分支中的体力上限（如 `spent >= budget`）还会自动换算剩余预算注入 `explore` 与非业原火 `soul_zone` 的 `max_stamina`。
 - `keep <体力值>`：自动为所有耗体任务注入保底体力，并维护 `stamina_low` 状态。
 

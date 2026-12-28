@@ -11,7 +11,7 @@ params:
     soul_team    = "御魂/魂土"
     sougenbi_team = "御魂/业原火"
 
-# 托管节奏档位：light（轻度）/ medium（中度）/ heavy（重度）
+# 托管节奏档位：light（保守）/ medium（标准）/ heavy（高强）
 schedule medium
 
 # 全局硬约束：elapsed 为有效活跃耗时（自动扣除离线与夜间休眠），同时始终保留 reserve 体力底线

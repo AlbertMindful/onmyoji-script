@@ -1,9 +1,9 @@
 """零配置、全自动长时托管与作息调度模块。
 
-提供 3 个极简节奏预设（轻度 / 中度 / 重度）：
+提供 3 个极简节奏预设（保守 / 标准 / 高强）：
 - 每日活跃时长预算、多段上线切分与段间离线休整、夜间弹性睡眠；
-- 中度档单日超 10h 次日自动回落至 5~6h「回血」；
-- 重度档单日满 8h 自动拉高 FATIGUED 权重，且连续运行 2~3 天后自动降级回中度；
+- 标准档单日超 10h 次日自动回落至 5~6h「回血」；
+- 高强档单日满 8h 自动拉高 FATIGUED 权重，且连续运行 2~3 天后自动降级回标准；
 - 跨天状态原子持久化至本地 JSON，重启后无缝衔接。
 """
 
@@ -35,21 +35,24 @@ class ScheduleProfile(enum.Enum):
     @property
     def label(self) -> str:
         if self is ScheduleProfile.LIGHT:
-            return "轻度"
+            return "保守"
         if self is ScheduleProfile.EVENT:
-            return "重度"
-        return "中度"
+            return "高强"
+        return "标准"
 
 
 _SCHEDULE_PROFILE_ALIASES: dict[str, ScheduleProfile] = {
     "light": ScheduleProfile.LIGHT,
+    "保守": ScheduleProfile.LIGHT,
     "轻度": ScheduleProfile.LIGHT,
     "medium": ScheduleProfile.AUTO,
     "auto": ScheduleProfile.AUTO,
+    "标准": ScheduleProfile.AUTO,
     "中度": ScheduleProfile.AUTO,
     "自动": ScheduleProfile.AUTO,
     "heavy": ScheduleProfile.EVENT,
     "event": ScheduleProfile.EVENT,
+    "高强": ScheduleProfile.EVENT,
     "重度": ScheduleProfile.EVENT,
     "活动": ScheduleProfile.EVENT,
 }
@@ -366,7 +369,7 @@ class AutoScheduleManager:
                 ):
                     target = spec_ev.auto_downgrade_target
                     logger.info(
-                        "自动托管：重度档已连续运行 %d 天（阈值 %d 天），无缝降级回「%s」档休整",
+                        "自动托管：高强档已连续运行 %d 天（阈值 %d 天），无缝降级回「%s」档休整",
                         prev_state.event_consecutive_days,
                         event_threshold,
                         target.label,

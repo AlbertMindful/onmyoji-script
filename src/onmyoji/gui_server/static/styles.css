@@ -356,7 +356,7 @@ html, body {
 }
 .conn-badge.offline { color: var(--warn); }
 
-/* 滑动胶囊分段器：轻度 / 中度 / 重度 */
+/* 滑动胶囊分段器：保守 / 标准 / 高强 */
 .rhythm-segment {
   position: relative;
   display: inline-grid;

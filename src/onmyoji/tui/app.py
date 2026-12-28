@@ -3253,9 +3253,9 @@ class OnmyojiTUI(App[None]):
             )
             yield Select(
                 [
-                    ("节奏:轻度", ScheduleProfile.LIGHT.value),
-                    ("节奏:中度", ScheduleProfile.AUTO.value),
-                    ("节奏:重度", ScheduleProfile.EVENT.value),
+                    ("节奏:保守", ScheduleProfile.LIGHT.value),
+                    ("节奏:标准", ScheduleProfile.AUTO.value),
+                    ("节奏:高强", ScheduleProfile.EVENT.value),
                 ],
                 value=self._schedule_profile.value,
                 allow_blank=False,
