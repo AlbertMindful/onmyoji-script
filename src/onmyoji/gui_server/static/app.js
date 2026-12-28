@@ -12,6 +12,8 @@
     sse: null,
     reconnectTimer: null,
     toastTimer: null,
+    validateTimer: null,
+    validateSeq: 0,
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -449,17 +451,49 @@
     $("#script-code-input").readOnly = false;
     $("#btn-save-script").disabled = false;
     $("#btn-delete-script").disabled = false;
-    setHint(
-      "支持 schedule 档位切换、elapsed / wall_elapsed 耗时与 after / between 时段条件。",
-      ""
-    );
     renderScriptsList();
+    scheduleLiveValidate(true);
   }
 
   function setHint(text, kind) {
     const bar = $("#script-hint-bar");
     bar.textContent = text;
     bar.className = `hint-bar${kind ? " " + kind : ""}`;
+  }
+
+  function scheduleLiveValidate(immediate = false) {
+    clearTimeout(state.validateTimer);
+    const code = $("#script-code-input").value;
+    if (!code.trim()) {
+      state.validateSeq += 1;
+      setHint(
+        "提示：支持 schedule 档位切换、elapsed / wall_elapsed 耗时与 after / between 时段条件",
+        ""
+      );
+      return;
+    }
+    const run = async () => {
+      const seq = ++state.validateSeq;
+      try {
+        const res = await apiFetch("/api/scripts/validate", {
+          method: "POST",
+          body: JSON.stringify({ code }),
+        });
+        if (seq !== state.validateSeq) return;
+        if (res.ok) {
+          setHint("语法正确", "ok");
+        } else {
+          setHint(`语法错误：${res.error}`, "err");
+        }
+      } catch {
+        // 网络异常或未鉴权时静默忽略，不打扰输入
+      }
+    };
+    if (immediate) {
+      run();
+    } else {
+      state.validateTimer = setTimeout(run, 320);
+    }
   }
 
   async function loadLogs() {
@@ -714,25 +748,13 @@
       $("#script-code-input").readOnly = false;
       $("#btn-save-script").disabled = false;
       $("#btn-delete-script").disabled = true;
-      setHint("输入新脚本名称并编辑内容，点击「保存」即可在队列中选用。", "");
       renderScriptsList();
+      scheduleLiveValidate(true);
       $("#script-name-input").focus();
     });
 
-    $("#btn-validate-script").addEventListener("click", async () => {
-      try {
-        const res = await apiFetch("/api/scripts/validate", {
-          method: "POST",
-          body: JSON.stringify({ code: $("#script-code-input").value }),
-        });
-        if (res.ok) {
-          setHint("语法检查通过。", "ok");
-        } else {
-          setHint(`语法错误：${res.error}`, "err");
-        }
-      } catch (err) {
-        showToast(err.message);
-      }
+    $("#script-code-input").addEventListener("input", () => {
+      scheduleLiveValidate(false);
     });
 
     $("#btn-save-script").addEventListener("click", async () => {
