@@ -1,28 +1,85 @@
 (() => {
   const TOKEN_KEY = "onmyoji_gui_token";
   const THEME_KEY = "onmyoji_gui_theme";
+  const SCRIPT_PREFIX = "script:";
+
+  const DEFAULT_SOUL_DUNGEONS = [
+    {
+      value: "八岐大蛇",
+      label: "八岐大蛇",
+      default_stage: "悲鸣",
+      stages: [
+        { label: "壹层", value: "壹层" },
+        { label: "贰层", value: "贰层" },
+        { label: "叁层", value: "叁层" },
+        { label: "肆层", value: "肆层" },
+        { label: "伍层", value: "伍层" },
+        { label: "陆层", value: "陆层" },
+        { label: "柒层", value: "柒层" },
+        { label: "捌层", value: "捌层" },
+        { label: "玖层", value: "玖层" },
+        { label: "拾层", value: "拾层" },
+        { label: "悲鸣", value: "悲鸣" },
+        { label: "神罚", value: "神罚" },
+      ],
+    },
+    { value: "业原火", label: "业原火", default_stage: "痴之阵", stages: [{ label: "贪之阵", value: "贪之阵" }, { label: "嗔之阵", value: "嗔之阵" }, { label: "痴之阵", value: "痴之阵" }] },
+    { value: "日轮之陨", label: "日轮之陨", default_stage: "参层", stages: [{ label: "壹层", value: "壹层" }, { label: "贰层", value: "贰层" }, { label: "参层", value: "参层" }] },
+    { value: "永生之海", label: "永生之海", default_stage: "肆层", stages: [{ label: "壹层", value: "壹层" }, { label: "贰层", value: "贰层" }, { label: "叁层", value: "叁层" }, { label: "肆层", value: "肆层" }] },
+  ];
+
+  const DEFAULT_AWAKENING_STAGES = [
+    "壹层", "贰层", "叁层", "肆层", "伍层", "陆层", "柒层", "捌层", "玖层", "拾层",
+  ].map((s) => ({ label: s, value: s }));
 
   const state = {
     token: "",
     snapshot: null,
+    meta: {
+      soul_dungeons: DEFAULT_SOUL_DUNGEONS,
+      awakening_stages: DEFAULT_AWAKENING_STAGES,
+      script_api_docs: "",
+      log_file: "",
+    },
     scripts: [],
     defaultTemplate: "",
     selectedScript: null,
     isNewScript: false,
+    editingTaskIndex: null,
+    logs: [],
     sse: null,
     reconnectTimer: null,
     toastTimer: null,
     validateTimer: null,
     validateSeq: 0,
+    completeTimer: null,
+    completeSeq: 0,
+    completions: {
+      open: false,
+      items: [],
+      startCol: 0,
+      activeIndex: 0,
+    },
   };
 
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
   function showToast(msg) {
     const el = $("#toast");
-    el.textContent = msg;
+    $("#toast-text").textContent = msg;
     el.classList.remove("hidden");
+    el.style.animation = "none";
+    void el.offsetWidth;
+    el.style.animation = "";
     clearTimeout(state.toastTimer);
     state.toastTimer = setTimeout(() => el.classList.add("hidden"), 2600);
   }
@@ -40,25 +97,16 @@
     state.token = localStorage.getItem(TOKEN_KEY) || "";
   }
 
-  function initTheme() {
-    const saved = localStorage.getItem(THEME_KEY) || "dark";
-    applyTheme(saved);
-  }
-
   function applyTheme(theme) {
     document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem(THEME_KEY, theme);
     const label = $("#theme-label");
-    if (label) {
-      label.textContent = theme === "dark" ? "浅色主题" : "深色主题";
-    }
+    if (label) label.textContent = theme === "dark" ? "浅色主题" : "深色主题";
   }
 
   async function apiFetch(path, options = {}) {
     const headers = Object.assign({}, options.headers || {});
-    if (state.token) {
-      headers["Authorization"] = `Bearer ${state.token}`;
-    }
+    if (state.token) headers["Authorization"] = `Bearer ${state.token}`;
     if (options.body && !headers["Content-Type"]) {
       headers["Content-Type"] = "application/json";
     }
@@ -68,9 +116,7 @@
       throw new Error("需要有效的远程配对令牌");
     }
     const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      throw new Error(data.error || `请求失败 (${resp.status})`);
-    }
+    if (!resp.ok) throw new Error(data.error || `请求失败 (${resp.status})`);
     return data;
   }
 
@@ -84,6 +130,25 @@
     if (el) el.classList.add("hidden");
   }
 
+  // ------------------------------------------------------------------
+  // 滑动导航与分段器动画定位
+  // ------------------------------------------------------------------
+  function syncNavIndicator() {
+    const indicator = $("#nav-indicator");
+    const active = $(".nav-item.active");
+    if (!indicator || !active) return;
+    indicator.style.transform = `translateY(${active.offsetTop}px)`;
+    indicator.style.height = `${active.offsetHeight}px`;
+  }
+
+  function syncRhythmThumb(profile) {
+    const thumb = $("#seg-thumb");
+    if (!thumb) return;
+    const idxMap = { light: 0, auto: 1, medium: 1, event: 2, heavy: 2 };
+    const idx = idxMap[profile] ?? 1;
+    thumb.style.transform = `translateX(${idx * 100}%)`;
+  }
+
   function switchView(viewName) {
     $$(".view").forEach((v) => v.classList.remove("active"));
     const target = document.getElementById(`view-${viewName}`);
@@ -95,6 +160,7 @@
     $$(".mobile-tab[data-view]").forEach((btn) =>
       btn.classList.toggle("active", btn.dataset.view === viewName)
     );
+    syncNavIndicator();
 
     if (viewName === "scripts") {
       loadScripts();
@@ -103,9 +169,11 @@
     }
   }
 
+  // ------------------------------------------------------------------
+  // 实时状态渲染
+  // ------------------------------------------------------------------
   function renderState(snap) {
     state.snapshot = snap;
-
     const progress = snap.progress_text || "等待启动";
     const isResting =
       snap.is_running &&
@@ -116,22 +184,29 @@
     const pill = $("#status-pill");
     const pillClass = isResting ? "resting" : snap.run_state || "idle";
     pill.className = `status-pill ${pillClass}`;
-    $("#status-pill-text").textContent = isResting
+    const stateLabel = isResting
       ? "托管休整"
+      : snap.run_state === "running" && snap.attention_state
+      ? `${snap.run_state_label} · ${snap.attention_state}`
       : snap.run_state_label || "待机";
+    $("#status-pill-text").textContent = stateLabel;
 
     const hero = $("#hero-card");
     hero.className = `card hero-card state-${pillClass}`;
     $("#hero-scene").textContent = `当前场景 · ${snap.current_scene || "—"}`;
+    $("#hero-reason").textContent = `上次停止 · ${snap.last_stop_reason || "—"}`;
     $("#hero-progress").textContent = progress;
     $("#hero-task").textContent = snap.current_task_name
-      ? `任务：${snap.current_task_name} (${snap.current_index + 1}/${snap.total_tasks})`
-      : snap.last_stop_reason
-      ? `上次结束：${snap.last_stop_reason}`
-      : "任务：—";
+      ? `当前任务：${snap.current_task_name} (${Math.min(snap.current_index + 1, snap.total_tasks)}/${snap.total_tasks})`
+      : "当前任务：—";
 
     $("#metric-elapsed").textContent = snap.elapsed_display || "00:00:00";
-    $("#metric-battles").textContent = `${snap.total_battles || 0} (${snap.total_wins || 0}胜)`;
+    const wins = snap.total_wins || 0;
+    const losses = snap.total_losses || 0;
+    $("#metric-battles").textContent =
+      wins > 0 || losses > 0
+        ? `${snap.total_battles || 0} (胜${wins}/负${losses})`
+        : String(snap.total_battles || 0);
     $("#metric-stamina").textContent = snap.stamina_display || "—";
     $("#metric-eta").textContent = snap.stamina_eta || "—";
     $("#metric-tickets").textContent =
@@ -142,31 +217,47 @@
     $$(".seg-btn[data-profile]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.profile === snap.schedule_profile);
     });
+    syncRhythmThumb(snap.schedule_profile);
 
     const startStopBtn = $("#btn-start-stop");
-    if (snap.is_running) {
-      startStopBtn.textContent = "停止";
+    const startStopIcon = startStopBtn.querySelector(".btn-icon");
+    const startStopLabel = $("#btn-start-stop-label");
+    if (snap.run_state === "stopping") {
       startStopBtn.className = "danger-btn";
+      startStopBtn.disabled = true;
+      startStopIcon.textContent = "…";
+      startStopLabel.textContent = "正在停止";
+    } else if (snap.is_running) {
+      startStopBtn.className = "danger-btn";
+      startStopBtn.disabled = false;
+      startStopIcon.textContent = "■";
+      startStopLabel.textContent = "停止";
     } else {
-      startStopBtn.textContent = "启动";
       startStopBtn.className = "primary-btn";
+      startStopBtn.disabled = false;
+      startStopIcon.textContent = "▶";
+      startStopLabel.textContent = "启动";
     }
 
     const pauseBtn = $("#btn-pause");
     pauseBtn.disabled = !snap.is_running;
-    pauseBtn.textContent = snap.is_paused ? "恢复" : "暂停";
+    pauseBtn.textContent = snap.is_paused ? "继续" : "暂停";
 
     const chk = $("#chk-return-courtyard");
     chk.checked = Boolean(snap.return_to_courtyard);
     chk.disabled = snap.is_running;
 
-    $("#btn-clear-queue").disabled = snap.is_running || (snap.tasks || []).length === 0;
-    renderQueue(snap.tasks || [], snap.is_running);
+    const tasks = snap.tasks || [];
+    $("#queue-count-pill").textContent = String(tasks.length);
+    $("#btn-clear-queue").disabled = snap.is_running || tasks.length === 0;
+    $("#btn-submit-task").disabled = snap.is_running;
+    renderQueue(tasks, snap.is_running);
   }
 
   const STATUS_TEXT = {
     pending: "待执行",
-    running: "进行中",
+    running: "运行中",
+    paused: "已暂停",
     completed: "已完成",
     failed: "失败",
     stopped: "已停止",
@@ -176,21 +267,21 @@
     const container = $("#queue-list");
     if (!tasks.length) {
       container.innerHTML =
-        '<div class="queue-empty">队列为空，点击右上角「+ 添加任务」编排挂机流程。</div>';
+        '<div class="queue-empty">暂无任务，在左侧选择任务或自定义脚本后点击「+ 添加到执行顺序」</div>';
       return;
     }
 
     container.innerHTML = "";
     tasks.forEach((task, idx) => {
       const row = document.createElement("div");
-      row.className = `queue-item status-${task.status}`;
+      row.className = `queue-item status-${task.status}${state.editingTaskIndex === idx ? " is-editing" : ""}`;
 
       const left = document.createElement("div");
       left.className = "queue-item-left";
 
       const indexEl = document.createElement("span");
       indexEl.className = "queue-index mono";
-      indexEl.textContent = String(idx + 1);
+      indexEl.textContent = String(idx + 1).padStart(2, "0");
 
       const info = document.createElement("div");
       info.className = "queue-info";
@@ -216,6 +307,13 @@
       const actions = document.createElement("div");
       actions.className = "queue-actions";
 
+      const editBtn = document.createElement("button");
+      editBtn.className = "icon-btn";
+      editBtn.title = "编辑参数";
+      editBtn.textContent = "✎";
+      editBtn.disabled = isRunning;
+      editBtn.addEventListener("click", () => beginEditTask(idx, task));
+
       const upBtn = document.createElement("button");
       upBtn.className = "icon-btn";
       upBtn.title = "上移";
@@ -237,10 +335,444 @@
       delBtn.disabled = isRunning;
       delBtn.addEventListener("click", () => deleteTask(idx));
 
-      actions.append(upBtn, downBtn, delBtn);
+      actions.append(editBtn, upBtn, downBtn, delBtn);
       row.append(left, actions);
       container.append(row);
     });
+  }
+
+  // ------------------------------------------------------------------
+  // 完整 TUI 对齐任务配置表单
+  // ------------------------------------------------------------------
+  function refreshTaskTypeDropdown() {
+    const sel = $("#task-type-select");
+    const prev = sel.value;
+    const builtins = [
+      ["exploration", "探索副本"],
+      ["realm_raid", "结界突破"],
+      ["soul_zone", "御魂副本"],
+      ["awakening_zone", "觉醒材料"],
+      ["wanted_quests", "悬赏封印"],
+      ["secret_zone", "秘闻副本"],
+      ["shikigami_challenge", "式神挑战"],
+      ["equip_souls", "装备御魂"],
+    ];
+    sel.innerHTML = "";
+    builtins.forEach(([val, label]) => {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = label;
+      sel.append(opt);
+    });
+    if (state.scripts.length) {
+      const group = document.createElement("optgroup");
+      group.label = "自定义 .oas 脚本";
+      state.scripts.forEach((s) => {
+        const opt = document.createElement("option");
+        opt.value = `${SCRIPT_PREFIX}${s.name}`;
+        opt.textContent = `📜 ${s.name}`;
+        group.append(opt);
+      });
+      sel.append(group);
+    }
+    const valid = Array.from(sel.options).some((o) => o.value === prev);
+    sel.value = valid ? prev : "exploration";
+    renderTaskForm(sel.value);
+  }
+
+  function bonusCheckboxesHtml(includeSoul, includeAwakening, selected = []) {
+    const set = new Set(selected || []);
+    const chips = [];
+    if (includeSoul) {
+      chips.push(["soul", "御魂"]);
+    }
+    if (includeAwakening) {
+      chips.push(["awakening", "觉醒"]);
+    }
+    chips.push(
+      ["coin50", "金币50%"],
+      ["coin100", "金币100%"],
+      ["exp100", "经验100%"],
+      ["exp50", "经验50%"]
+    );
+    return `
+      <div>
+        <div class="chip-group-label">自动加成</div>
+        <div class="chip-row">
+          ${chips
+            .map(
+              ([val, label]) => `
+            <label class="toggle-chip">
+              <input type="checkbox" data-bonus="${val}" ${set.has(val) ? "checked" : ""} />
+              <span>${label}</span>
+            </label>`
+            )
+            .join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderSoulStageOptions(dungeonVal, currentStage) {
+    const dungeons = state.meta.soul_dungeons || DEFAULT_SOUL_DUNGEONS;
+    const found = dungeons.find((d) => d.value === dungeonVal) || dungeons[0];
+    const stages = found?.stages || [];
+    const target = currentStage || found?.default_stage || "";
+    const sel = $("#f-stage");
+    if (!sel) return;
+    sel.innerHTML = stages
+      .map(
+        (s) =>
+          `<option value="${escapeHtml(s.value)}" ${s.value === target ? "selected" : ""}>${escapeHtml(s.label)}</option>`
+      )
+      .join("");
+  }
+
+  function renderTaskForm(rawType, presetConfig = null) {
+    const box = $("#dynamic-task-fields");
+    const cfg = presetConfig || {};
+
+    if (rawType.startsWith(SCRIPT_PREFIX)) {
+      const name = rawType.slice(SCRIPT_PREFIX.length);
+      const found = state.scripts.find((s) => s.name === name);
+      const code = found ? found.code : "";
+      box.innerHTML = `
+        <div class="script-preview-box">${highlightOasCode(code || "# 空脚本")}</div>
+        <button type="button" id="btn-jump-edit-script" class="secondary-btn sm">✎ 在脚本工坊编辑「${escapeHtml(name)}」</button>
+      `;
+      $("#btn-jump-edit-script")?.addEventListener("click", () => {
+        switchView("scripts");
+        selectScript(name);
+      });
+      return;
+    }
+
+    if (rawType === "exploration") {
+      const buffs = new Set(cfg.target_buffs || []);
+      const diff = cfg.difficulty === "普通" ? "普通" : "困难";
+      const chapters = cfg.max_chapters ?? 2;
+      const maxStamina = cfg.max_stamina_consume ?? "";
+      const stopFull = cfg.stop_on_realm_tickets_full ?? true;
+      box.innerHTML = `
+        <div class="field-row">
+          <label class="field"><span>章节难度</span>
+            <select id="f-difficulty" class="select-input">
+              <option value="困难" ${diff === "困难" ? "selected" : ""}>困难</option>
+              <option value="普通" ${diff === "普通" ? "selected" : ""}>普通</option>
+            </select>
+          </label>
+          <label class="field"><span>刷取轮数（0=不限）</span>
+            <input id="f-chapters" class="text-input" type="number" min="0" value="${chapters}" />
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field"><span>体力上限（留空不限）</span>
+            <input id="f-max-stamina" class="text-input" type="number" min="1" placeholder="留空不限" value="${maxStamina}" />
+          </label>
+          <label class="field"><span>使用阵容</span>
+            <input id="f-preset-team" class="text-input" placeholder="如：分组/阵容 或 阵容名" value="${escapeHtml(cfg.preset_team || "")}" />
+          </label>
+        </div>
+        <div>
+          <div class="chip-group-label">目标怪 Buff（不选则全打）</div>
+          <div class="chip-row">
+            <label class="toggle-chip"><input type="checkbox" data-buff="经验" ${buffs.has("经验") ? "checked" : ""} /><span>经验</span></label>
+            <label class="toggle-chip"><input type="checkbox" data-buff="金币" ${buffs.has("金币") ? "checked" : ""} /><span>金币</span></label>
+            <label class="toggle-chip"><input type="checkbox" data-buff="掉落" ${buffs.has("掉落") ? "checked" : ""} /><span>掉落</span></label>
+          </div>
+        </div>
+        ${bonusCheckboxesHtml(false, false, cfg.bonuses)}
+        <div class="chip-row">
+          <label class="toggle-chip">
+            <input type="checkbox" id="f-stop-tickets" ${stopFull ? "checked" : ""} />
+            <span>突破券满（30/30）自动停止</span>
+          </label>
+        </div>
+      `;
+    } else if (rawType === "realm_raid") {
+      box.innerHTML = `
+        <div class="field-row">
+          <label class="field"><span>刷取轮数（0=清光突破券）</span>
+            <input id="f-rounds" class="text-input" type="number" min="0" value="${cfg.max_rounds ?? 0}" />
+          </label>
+          <label class="field"><span>同人最多尝试次数</span>
+            <input id="f-attempts" class="text-input" type="number" min="1" max="5" value="${cfg.max_attempts_per_target ?? 2}" />
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field"><span>最少留券</span>
+            <input id="f-min-tickets" class="text-input" type="number" min="0" value="${cfg.min_tickets ?? 1}" />
+          </label>
+          <label class="field"><span>使用阵容</span>
+            <input id="f-preset-team" class="text-input" placeholder="如：分组/阵容 或 阵容名" value="${escapeHtml(cfg.preset_team || "")}" />
+          </label>
+        </div>
+        ${bonusCheckboxesHtml(false, false, cfg.bonuses)}
+        <div class="chip-row">
+          <label class="toggle-chip">
+            <input type="checkbox" id="f-refresh-fail" ${(cfg.refresh_on_target_failed ?? true) ? "checked" : ""} />
+            <span>达重试上限自动刷新</span>
+          </label>
+        </div>
+      `;
+    } else if (rawType === "soul_zone") {
+      const dungeons = state.meta.soul_dungeons || DEFAULT_SOUL_DUNGEONS;
+      const dungeonVal = cfg.dungeon || "八岐大蛇";
+      box.innerHTML = `
+        <div class="field-row">
+          <label class="field"><span>御魂副本</span>
+            <select id="f-dungeon" class="select-input">
+              ${dungeons
+                .map(
+                  (d) =>
+                    `<option value="${escapeHtml(d.value)}" ${d.value === dungeonVal ? "selected" : ""}>${escapeHtml(d.label)}</option>`
+                )
+                .join("")}
+            </select>
+          </label>
+          <label class="field"><span>目标层数</span>
+            <select id="f-stage" class="select-input"></select>
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field"><span>刷取场数（0=不限）</span>
+            <input id="f-battles" class="text-input" type="number" min="0" value="${cfg.max_battles ?? 20}" />
+          </label>
+          <label class="field"><span>体力上限（留空不限）</span>
+            <input id="f-max-stamina" class="text-input" type="number" min="1" placeholder="留空不限" value="${cfg.max_stamina_consume ?? ""}" />
+          </label>
+        </div>
+        <label class="field"><span>使用阵容</span>
+          <input id="f-preset-team" class="text-input" placeholder="留空不切，如：分组/阵容" value="${escapeHtml(cfg.preset_team || "")}" />
+        </label>
+        ${bonusCheckboxesHtml(true, false, cfg.bonuses)}
+        <div class="chip-row">
+          <label class="toggle-chip">
+            <input type="checkbox" id="f-stop-storage" ${(cfg.stop_on_storage_full ?? true) ? "checked" : ""} />
+            <span>御魂满仓自动停止</span>
+          </label>
+        </div>
+      `;
+      renderSoulStageOptions(dungeonVal, cfg.stage);
+      $("#f-dungeon")?.addEventListener("change", (ev) => {
+        renderSoulStageOptions(ev.target.value, "");
+      });
+    } else if (rawType === "awakening_zone") {
+      const stages = state.meta.awakening_stages || DEFAULT_AWAKENING_STAGES;
+      const dungeonVal = cfg.dungeon || "火麒麟";
+      const stageVal = cfg.stage || "拾层";
+      box.innerHTML = `
+        <div class="field-row">
+          <label class="field"><span>目标麒麟</span>
+            <select id="f-dungeon" class="select-input">
+              ${["火麒麟", "风麒麟", "水麒麟", "雷麒麟"]
+                .map((d) => `<option value="${d}" ${d === dungeonVal ? "selected" : ""}>${d}</option>`)
+                .join("")}
+            </select>
+          </label>
+          <label class="field"><span>目标层数</span>
+            <select id="f-stage" class="select-input">
+              ${stages
+                .map(
+                  (s) =>
+                    `<option value="${escapeHtml(s.value)}" ${s.value === stageVal ? "selected" : ""}>${escapeHtml(s.label)}</option>`
+                )
+                .join("")}
+            </select>
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field"><span>刷取场数（0=不限）</span>
+            <input id="f-battles" class="text-input" type="number" min="0" value="${cfg.max_battles ?? 20}" />
+          </label>
+          <label class="field"><span>体力上限（留空不限）</span>
+            <input id="f-max-stamina" class="text-input" type="number" min="1" placeholder="留空不限" value="${cfg.max_stamina_consume ?? ""}" />
+          </label>
+        </div>
+        <label class="field"><span>使用阵容</span>
+          <input id="f-preset-team" class="text-input" placeholder="留空不切，如：分组/阵容" value="${escapeHtml(cfg.preset_team || "")}" />
+        </label>
+        ${bonusCheckboxesHtml(false, true, cfg.bonuses)}
+      `;
+    } else if (rawType === "wanted_quests") {
+      box.innerHTML = `
+        <div class="field-row">
+          <label class="field"><span>最多悬赏数（1~4）</span>
+            <input id="f-bounties" class="text-input" type="number" min="1" max="10" value="${cfg.max_bounties ?? 4}" />
+          </label>
+          <label class="field"><span>总战斗上限（0=不限）</span>
+            <input id="f-battles" class="text-input" type="number" min="0" value="${cfg.max_battles ?? 0}" />
+          </label>
+        </div>
+        <label class="field"><span>使用阵容</span>
+          <input id="f-preset-team" class="text-input" placeholder="留空沿用各副本当前阵容" value="${escapeHtml(cfg.preset_team || "")}" />
+        </label>
+        <div class="chip-row">
+          <label class="toggle-chip">
+            <input type="checkbox" id="f-skip-demon" ${(cfg.skip_demon_seal ?? true) ? "checked" : ""} />
+            <span>跳过妖气封印</span>
+          </label>
+          <label class="toggle-chip">
+            <input type="checkbox" id="f-allow-ticket" ${(cfg.allow_challenge_ticket ?? true) ? "checked" : ""} />
+            <span>允许式神挑战券</span>
+          </label>
+        </div>
+      `;
+    } else if (rawType === "secret_zone") {
+      box.innerHTML = `
+        <div class="field-row">
+          <label class="field"><span>秘闻名称</span>
+            <input id="f-zone-name" class="text-input" placeholder="留空=左上每周百战/竞速" value="${escapeHtml(cfg.zone_name || "")}" />
+          </label>
+          <label class="field"><span>目标层数</span>
+            <input id="f-stage" class="text-input" placeholder="留空=当前高亮层(壹~拾)" value="${escapeHtml(cfg.stage || "")}" />
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field"><span>战斗次数（0=不限）</span>
+            <input id="f-battles" class="text-input" type="number" min="0" value="${cfg.max_battles ?? 10}" />
+          </label>
+          <label class="field"><span>使用阵容</span>
+            <input id="f-preset-team" class="text-input" placeholder="留空不切，如：分组/阵容" value="${escapeHtml(cfg.preset_team || "")}" />
+          </label>
+        </div>
+        <div class="chip-row">
+          <label class="toggle-chip">
+            <input type="checkbox" id="f-stop-defeat" ${(cfg.stop_on_defeat ?? true) ? "checked" : ""} />
+            <span>战败即停止</span>
+          </label>
+        </div>
+      `;
+    } else if (rawType === "shikigami_challenge") {
+      box.innerHTML = `
+        <div class="field-row">
+          <label class="field"><span>章节名称</span>
+            <input id="f-chapter-name" class="text-input" placeholder="留空=当前章节(如:第五章)" value="${escapeHtml(cfg.chapter_name || "")}" />
+          </label>
+          <label class="field"><span>式神名称</span>
+            <input id="f-shiki-name" class="text-input" placeholder="留空=当前选中式神" value="${escapeHtml(cfg.shikigami_name || "")}" />
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field"><span>挑战次数</span>
+            <input id="f-battles" class="text-input" type="number" min="0" value="${cfg.max_battles ?? 1}" />
+          </label>
+          <label class="field"><span>使用阵容</span>
+            <input id="f-preset-team" class="text-input" placeholder="留空不切，如：分组/阵容" value="${escapeHtml(cfg.preset_team || "")}" />
+          </label>
+        </div>
+      `;
+    } else if (rawType === "equip_souls") {
+      box.innerHTML = `
+        <div class="field-row">
+          <label class="field"><span>分组名称</span>
+            <input id="f-group" class="text-input" placeholder="留空=当前分组(如:常用/御魂)" value="${escapeHtml(cfg.group_name || "")}" />
+          </label>
+          <label class="field"><span>阵容名称（必填）</span>
+            <input id="f-team" class="text-input" placeholder="如：常用输出/魂土" value="${escapeHtml(cfg.team_name || "")}" />
+          </label>
+        </div>
+      `;
+    }
+  }
+
+  function collectCheckedValues(attr) {
+    return Array.from(document.querySelectorAll(`[${attr}]:checked`)).map((el) =>
+      el.getAttribute(attr)
+    );
+  }
+
+  function collectTaskPayload() {
+    const rawType = $("#task-type-select").value;
+    if (rawType.startsWith(SCRIPT_PREFIX)) {
+      return {
+        task_type: "custom_script",
+        config: { name: rawType.slice(SCRIPT_PREFIX.length) },
+      };
+    }
+
+    const config = {};
+    const maxStaminaRaw = $("#f-max-stamina")?.value?.trim();
+    const maxStamina = maxStaminaRaw ? Number(maxStaminaRaw) : null;
+    const presetTeam = ($("#f-preset-team")?.value || "").trim();
+
+    if (rawType === "exploration") {
+      config.difficulty = $("#f-difficulty")?.value || "困难";
+      config.max_chapters = Number($("#f-chapters")?.value || 0);
+      config.max_stamina_consume = maxStamina;
+      config.target_buffs = collectCheckedValues("data-buff");
+      config.preset_team = presetTeam;
+      config.bonuses = collectCheckedValues("data-bonus");
+      config.stop_on_realm_tickets_full = Boolean($("#f-stop-tickets")?.checked);
+    } else if (rawType === "realm_raid") {
+      config.max_rounds = Number($("#f-rounds")?.value || 0);
+      config.max_attempts_per_target = Number($("#f-attempts")?.value || 2);
+      config.min_tickets = Number($("#f-min-tickets")?.value || 1);
+      config.refresh_on_target_failed = Boolean($("#f-refresh-fail")?.checked);
+      config.preset_team = presetTeam;
+      config.bonuses = collectCheckedValues("data-bonus");
+    } else if (rawType === "soul_zone") {
+      config.dungeon = $("#f-dungeon")?.value || "八岐大蛇";
+      config.stage = ($("#f-stage")?.value || "悲鸣").trim();
+      config.max_battles = Number($("#f-battles")?.value || 0);
+      config.max_stamina_consume = maxStamina;
+      config.preset_team = presetTeam;
+      config.bonuses = collectCheckedValues("data-bonus");
+      config.stop_on_storage_full = Boolean($("#f-stop-storage")?.checked);
+    } else if (rawType === "awakening_zone") {
+      config.dungeon = $("#f-dungeon")?.value || "火麒麟";
+      config.stage = ($("#f-stage")?.value || "拾层").trim();
+      config.max_battles = Number($("#f-battles")?.value || 0);
+      config.max_stamina_consume = maxStamina;
+      config.preset_team = presetTeam;
+      config.bonuses = collectCheckedValues("data-bonus");
+    } else if (rawType === "wanted_quests") {
+      config.max_bounties = Number($("#f-bounties")?.value || 4);
+      config.max_battles = Number($("#f-battles")?.value || 0);
+      config.preset_team = presetTeam;
+      config.skip_demon_seal = Boolean($("#f-skip-demon")?.checked);
+      config.allow_challenge_ticket = Boolean($("#f-allow-ticket")?.checked);
+    } else if (rawType === "secret_zone") {
+      config.zone_name = ($("#f-zone-name")?.value || "").trim();
+      config.stage = ($("#f-stage")?.value || "").trim();
+      config.max_battles = Number($("#f-battles")?.value || 0);
+      config.preset_team = presetTeam;
+      config.stop_on_defeat = Boolean($("#f-stop-defeat")?.checked);
+    } else if (rawType === "shikigami_challenge") {
+      config.chapter_name = ($("#f-chapter-name")?.value || "").trim();
+      config.shikigami_name = ($("#f-shiki-name")?.value || "").trim();
+      config.max_battles = Number($("#f-battles")?.value || 1);
+      config.preset_team = presetTeam;
+    } else if (rawType === "equip_souls") {
+      config.group_name = ($("#f-group")?.value || "").trim();
+      config.team_name = ($("#f-team")?.value || "").trim();
+    }
+    return { task_type: rawType, config };
+  }
+
+  function beginEditTask(idx, task) {
+    state.editingTaskIndex = idx;
+    const sel = $("#task-type-select");
+    const targetVal =
+      task.task_type === "custom_script"
+        ? `${SCRIPT_PREFIX}${task.config?.name || ""}`
+        : task.task_type;
+    if (Array.from(sel.options).some((o) => o.value === targetVal)) {
+      sel.value = targetVal;
+    }
+    renderTaskForm(sel.value, task.config || {});
+    $("#editing-badge").classList.remove("hidden");
+    $("#btn-cancel-edit").classList.remove("hidden");
+    $("#btn-submit-task").textContent = `保存第 ${idx + 1} 项修改`;
+    renderQueue(state.snapshot?.tasks || [], Boolean(state.snapshot?.is_running));
+  }
+
+  function cancelEditTask() {
+    state.editingTaskIndex = null;
+    $("#editing-badge").classList.add("hidden");
+    $("#btn-cancel-edit").classList.add("hidden");
+    $("#btn-submit-task").textContent = "+ 添加到执行顺序";
+    renderQueue(state.snapshot?.tasks || [], Boolean(state.snapshot?.is_running));
   }
 
   async function moveTask(index, delta) {
@@ -257,6 +789,7 @@
 
   async function deleteTask(index) {
     try {
+      if (state.editingTaskIndex === index) cancelEditTask();
       const snap = await apiFetch(`/api/queue/tasks/${index}`, { method: "DELETE" });
       renderState(snap);
       showToast("已移除任务");
@@ -265,153 +798,275 @@
     }
   }
 
-  function renderDynamicTaskFields() {
-    const type = $("#new-task-type").value;
-    const box = $("#dynamic-task-fields");
-    if (type === "exploration") {
-      box.innerHTML = `
-        <div class="field-row">
-          <label class="field"><span>难度</span>
-            <select id="f-difficulty" class="select-input">
-              <option value="困难" selected>困难</option>
-              <option value="普通">普通</option>
-            </select>
-          </label>
-          <label class="field"><span>最多章节数（0=不限）</span><input id="f-chapters" class="text-input" type="number" min="0" value="3" /></label>
-        </div>
-        <div class="checkbox-row">
-          <label><input type="checkbox" id="f-stop-tickets" checked /> 突破券满时停止</label>
-          <label><input type="checkbox" id="f-bonus-exp" checked /> 经验加成</label>
-          <label><input type="checkbox" id="f-bonus-gold" /> 金币加成</label>
-        </div>
-      `;
-    } else if (type === "realm_raid") {
-      box.innerHTML = `
-        <div class="field-row">
-          <label class="field"><span>最多轮数（0=清完）</span><input id="f-rounds" class="text-input" type="number" min="0" value="0" /></label>
-          <label class="field"><span>单目标重试次数</span><input id="f-attempts" class="text-input" type="number" min="1" max="5" value="2" /></label>
-        </div>
-      `;
-    } else if (type === "soul_zone") {
-      box.innerHTML = `
-        <div class="field-row">
-          <label class="field"><span>副本类型</span>
-            <select id="f-dungeon" class="select-input">
-              <option value="八岐大蛇" selected>八岐大蛇</option>
-              <option value="业原火">业原火</option>
-              <option value="日轮之陨">日轮之陨</option>
-              <option value="永生之海">永生之海</option>
-            </select>
-          </label>
-          <label class="field"><span>层数（如 悲鸣 / 拾层）</span><input id="f-stage" class="text-input" value="悲鸣" /></label>
-        </div>
-        <label class="field"><span>目标场次</span><input id="f-battles" class="text-input" type="number" min="0" value="30" /></label>
-        <div class="checkbox-row">
-          <label><input type="checkbox" id="f-bonus-soul" checked /> 自动开关御魂加成</label>
-        </div>
-      `;
-    } else if (type === "awakening_zone") {
-      box.innerHTML = `
-        <div class="field-row">
-          <label class="field"><span>麒麟类型</span>
-            <select id="f-dungeon" class="select-input">
-              <option value="火麒麟">火麒麟</option>
-              <option value="风麒麟">风麒麟</option>
-              <option value="水麒麟">水麒麟</option>
-              <option value="雷麒麟">雷麒麟</option>
-            </select>
-          </label>
-          <label class="field"><span>层数</span><input id="f-stage" class="text-input" value="拾层" /></label>
-        </div>
-        <label class="field"><span>目标场次</span><input id="f-battles" class="text-input" type="number" min="0" value="20" /></label>
-      `;
-    } else if (type === "wanted_quests") {
-      box.innerHTML = `
-        <label class="field"><span>最多处理悬赏数</span><input id="f-bounties" class="text-input" type="number" min="1" max="10" value="4" /></label>
-      `;
-    } else if (type === "secret_zone") {
-      box.innerHTML = `
-        <div class="field-row">
-          <label class="field"><span>秘闻副本名</span><input id="f-zone-name" class="text-input" placeholder="如：山兔大暴走" /></label>
-          <label class="field"><span>层数</span><input id="f-stage" class="text-input" placeholder="如：拾层" /></label>
-        </div>
-        <label class="field"><span>目标场次</span><input id="f-battles" class="text-input" type="number" min="0" value="10" /></label>
-      `;
-    } else if (type === "shikigami_challenge") {
-      box.innerHTML = `
-        <div class="field-row">
-          <label class="field"><span>章节名</span><input id="f-chapter-name" class="text-input" placeholder="如：第二十八章" /></label>
-          <label class="field"><span>式神名</span><input id="f-shiki-name" class="text-input" placeholder="如：跳跳弟弟" /></label>
-        </div>
-        <label class="field"><span>目标场次</span><input id="f-battles" class="text-input" type="number" min="0" value="1" /></label>
-      `;
-    } else if (type === "equip_souls") {
-      box.innerHTML = `
-        <div class="field-row">
-          <label class="field"><span>预设分组（可选）</span><input id="f-group" class="text-input" placeholder="如：探索" /></label>
-          <label class="field"><span>预设阵容名</span><input id="f-team" class="text-input" placeholder="如：困难28" /></label>
-        </div>
-      `;
-    } else if (type === "custom_script") {
-      const options = state.scripts
-        .map((s) => `<option value="${escapeHtml(s.name)}">${escapeHtml(s.name)}</option>`)
-        .join("");
-      box.innerHTML = `
-        <label class="field"><span>选择 .oas 脚本</span>
-          <select id="f-script-name" class="select-input full-width">${options || '<option value="">暂无可用脚本</option>'}</select>
-        </label>
-      `;
+  // ------------------------------------------------------------------
+  // .oas 实时语法高亮引擎（与 TUI _highlight_oas_line 完全一致）
+  // ------------------------------------------------------------------
+  const DSL_TASK_NAMES = new Set([
+    "explore", "realm_raid", "soul_zone", "awakening_zone",
+    "secret_zone", "shikigami_challenge", "wanted_quests", "equip_souls", "state",
+  ]);
+  const DSL_STATE_NAMES = new Set([
+    "tickets", "ticket_cap", "tickets_full", "tickets_empty", "has_tickets",
+    "challenge_tickets", "orochi_scales", "orochi_scales_cap", "golden_scales",
+    "awakening_high", "awakening_mid", "awakening_low",
+    "stamina", "stamina_spent", "has_stamina", "battles", "wins", "losses", "win_rate",
+    "elapsed_seconds", "elapsed_minutes", "elapsed_hours",
+    "wall_elapsed_seconds", "wall_elapsed_minutes", "wall_elapsed_hours",
+    "excluded_seconds", "clock", "clock_hour", "clock_minute", "stamina_per_hour",
+    "current_team", "current_group", "schedule_profile", "last_stop_reason",
+    "rounds", "spent", "elapsed", "wall_elapsed",
+    "storage_full", "battle_loss", "disconnect", "error", "stamina_low",
+  ]);
+  const DSL_ACTION_NAMES = new Set([
+    "explore", "raid", "orochi", "soul", "souls", "yuhun", "equip", "use",
+    "run", "run_when", "run_until", "run_while", "preset", "ensure",
+    "farm_cycle", "refresh", "schedule", "set_schedule",
+    "after", "before", "between", "wait", "sleep", "log",
+    "return_courtyard", "shutdown", "shutdown_emulator",
+  ]);
+  const DSL_MODIFIERS = new Set([
+    "hard", "normal", "solo", "leader", "member",
+    "light", "medium", "heavy", "auto", "event", "manual",
+    "team", "group", "exp", "drop", "gold", "boss", "all", "clear", "once", "fast",
+  ]);
+  const COND_KW = new Set(["if", "elif", "else", "when", "whenever", "on", "unless"]);
+  const REPEAT_KW = new Set(["repeat", "while", "for", "until", "break", "continue", "stop"]);
+  const DSL_KW = new Set([
+    "params", "keep", "task", "finally", "try", "def", "return", "as", "pass", "with", "bonus", "from", "to",
+  ]);
+  const WORD_OPS = new Set(["and", "or", "not", "in", "is"]);
+
+  const OAS_TOKEN_RE =
+    /(#[^\n]*)|(f?(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))|\b(stop\s+when|return\s+courtyard|shutdown\s+emulator|tickets\s+full|tickets\s+empty)\b|\b(\d{1,2}:\d{2})\b|\b(\d+(?:\.\d+)?(?:ms|min|s|m|h|x))\b|\b(\d+\.\d+|\d+)\b|(->|>=|<=|==|!=|[+\-*/%<>=])|\b([A-Za-z_][A-Za-z0-9_]*)\b/g;
+
+  function highlightOasLine(line) {
+    let out = "";
+    let last = 0;
+    OAS_TOKEN_RE.lastIndex = 0;
+    let m;
+    while ((m = OAS_TOKEN_RE.exec(line)) !== null) {
+      if (m.index > last) {
+        out += escapeHtml(line.slice(last, m.index));
+      }
+      const raw = m[0];
+      const nextChar = line[m.index + raw.length] || "";
+      let cls = "";
+      if (m[1]) cls = "tok-comment";
+      else if (m[2]) cls = "tok-string";
+      else if (m[3]) cls = m[3].startsWith("tickets") ? "tok-state" : "tok-keyword";
+      else if (m[4] || m[5] || m[6]) cls = "tok-number";
+      else if (m[7]) cls = "tok-op";
+      else if (m[8]) {
+        const id = m[8];
+        if (id === "True" || id === "False" || id === "true" || id === "false" || id === "None") {
+          cls = "tok-state";
+        } else if (COND_KW.has(id)) cls = "tok-cond";
+        else if (REPEAT_KW.has(id)) cls = "tok-repeat";
+        else if (WORD_OPS.has(id) || DSL_KW.has(id)) cls = "tok-keyword";
+        else if (DSL_TASK_NAMES.has(id) && nextChar === ".") cls = "tok-class";
+        else if (DSL_ACTION_NAMES.has(id)) cls = "tok-action";
+        else if (DSL_STATE_NAMES.has(id)) cls = "tok-state";
+        else if (DSL_MODIFIERS.has(id)) cls = "tok-modifier";
+        else if (nextChar === "(") cls = "tok-func";
+      }
+      out += cls ? `<span class="${cls}">${escapeHtml(raw)}</span>` : escapeHtml(raw);
+      last = m.index + raw.length;
     }
+    if (last < line.length) out += escapeHtml(line.slice(last));
+    return out;
   }
 
-  function collectTaskPayload() {
-    const taskType = $("#new-task-type").value;
-    const config = {};
-    if (taskType === "exploration") {
-      config.difficulty = $("#f-difficulty")?.value || "困难";
-      config.max_chapters = Number($("#f-chapters")?.value || 3);
-      config.stop_on_realm_tickets_full = Boolean($("#f-stop-tickets")?.checked);
-      const bonuses = [];
-      if ($("#f-bonus-exp")?.checked) bonuses.push("exp");
-      if ($("#f-bonus-gold")?.checked) bonuses.push("gold");
-      config.bonuses = bonuses;
-    } else if (taskType === "realm_raid") {
-      config.max_rounds = Number($("#f-rounds")?.value || 0);
-      config.max_attempts_per_target = Number($("#f-attempts")?.value || 2);
-    } else if (taskType === "soul_zone") {
-      config.dungeon = $("#f-dungeon")?.value || "八岐大蛇";
-      config.stage = ($("#f-stage")?.value || "悲鸣").trim();
-      config.max_battles = Number($("#f-battles")?.value || 30);
-      config.bonuses = $("#f-bonus-soul")?.checked ? ["soul"] : [];
-    } else if (taskType === "awakening_zone") {
-      config.dungeon = $("#f-dungeon")?.value || "火麒麟";
-      config.stage = ($("#f-stage")?.value || "拾层").trim();
-      config.max_battles = Number($("#f-battles")?.value || 20);
-    } else if (taskType === "wanted_quests") {
-      config.max_bounties = Number($("#f-bounties")?.value || 4);
-    } else if (taskType === "secret_zone") {
-      config.zone_name = ($("#f-zone-name")?.value || "").trim();
-      config.stage = ($("#f-stage")?.value || "").trim();
-      config.max_battles = Number($("#f-battles")?.value || 10);
-    } else if (taskType === "shikigami_challenge") {
-      config.chapter_name = ($("#f-chapter-name")?.value || "").trim();
-      config.shikigami_name = ($("#f-shiki-name")?.value || "").trim();
-      config.max_battles = Number($("#f-battles")?.value || 1);
-    } else if (taskType === "equip_souls") {
-      config.group_name = ($("#f-group")?.value || "").trim();
-      config.team_name = ($("#f-team")?.value || "").trim();
-    } else if (taskType === "custom_script") {
-      config.name = $("#f-script-name")?.value || "";
-    }
-    return { task_type: taskType, config };
+  function highlightOasCode(code) {
+    return String(code)
+      .split("\n")
+      .map(highlightOasLine)
+      .join("\n");
   }
 
+  function syncCodeEditorVisuals() {
+    const ta = $("#script-code-input");
+    const pre = $("#code-highlight");
+    const gutter = $("#code-gutter");
+    const val = ta.value;
+    // 末尾补换行保证滚动高度完全对齐
+    pre.innerHTML = highlightOasCode(val) + "\n";
+    const lineCount = Math.max(1, val.split("\n").length);
+    const nums = [];
+    for (let i = 1; i <= lineCount; i++) nums.push(i);
+    gutter.textContent = nums.join("\n") + "\n";
+    syncCodeScroll();
+  }
+
+  function syncCodeScroll() {
+    const ta = $("#script-code-input");
+    const pre = $("#code-highlight");
+    const gutter = $("#code-gutter");
+    pre.scrollTop = ta.scrollTop;
+    pre.scrollLeft = ta.scrollLeft;
+    gutter.scrollTop = ta.scrollTop;
+  }
+
+  function getCursorRowCol(ta) {
+    const pos = ta.selectionStart || 0;
+    const before = ta.value.slice(0, pos);
+    const lines = before.split("\n");
+    return { row: lines.length - 1, col: lines[lines.length - 1].length, pos };
+  }
+
+  // ------------------------------------------------------------------
+  // 智能补全与语境提示（对齐 TUI /api/scripts/complete）
+  // ------------------------------------------------------------------
+  function hideCompletions() {
+    state.completions.open = false;
+    state.completions.items = [];
+    $("#completion-popup").classList.add("hidden");
+  }
+
+  function renderCompletionPopup() {
+    const popup = $("#completion-popup");
+    const { items, activeIndex } = state.completions;
+    if (!items.length) {
+      hideCompletions();
+      return;
+    }
+    popup.innerHTML = "";
+    items.forEach((item, idx) => {
+      const div = document.createElement("div");
+      div.className = `comp-item${idx === activeIndex ? " active" : ""}`;
+      div.setAttribute("role", "option");
+      const kind = document.createElement("span");
+      kind.className = `comp-kind kind-${item.kind || "var"}`;
+      kind.textContent = item.kind || "var";
+      const label = document.createElement("span");
+      label.className = "comp-label";
+      label.textContent = item.label || item.insert_text || "";
+      const doc = document.createElement("span");
+      doc.className = "comp-doc";
+      doc.textContent = [item.detail, item.doc].filter(Boolean).join(" — ");
+      div.append(kind, label, doc);
+      div.addEventListener("mousedown", (ev) => {
+        ev.preventDefault();
+        acceptCompletion(idx);
+      });
+      popup.append(div);
+    });
+
+    // 定位在当前光标行附近
+    const ta = $("#script-code-input");
+    const { row } = getCursorRowCol(ta);
+    const lineHeight = 21.45;
+    const rawTop = 14 + (row + 1) * lineHeight - ta.scrollTop + 4;
+    const maxTop = Math.max(12, ta.clientHeight - 180);
+    popup.style.top = `${Math.max(12, Math.min(rawTop, maxTop))}px`;
+    popup.classList.remove("hidden");
+
+    const activeEl = popup.children[activeIndex];
+    if (activeEl) activeEl.scrollIntoView({ block: "nearest" });
+  }
+
+  function acceptCompletion(idx = state.completions.activeIndex) {
+    const item = state.completions.items[idx];
+    if (!item) return;
+    const ta = $("#script-code-input");
+    const { row, col } = getCursorRowCol(ta);
+    const lines = ta.value.split("\n");
+    const line = lines[row] || "";
+    const startCol = Math.min(state.completions.startCol, col);
+    const insertText = item.insert_text || item.label || "";
+    lines[row] = line.slice(0, startCol) + insertText + line.slice(col);
+    const newVal = lines.join("\n");
+    ta.value = newVal;
+
+    let newPos = 0;
+    for (let i = 0; i < row; i++) newPos += lines[i].length + 1;
+    newPos += startCol + insertText.length;
+    ta.focus();
+    ta.setSelectionRange(newPos, newPos);
+
+    hideCompletions();
+    syncCodeEditorVisuals();
+    scheduleLiveValidate(false);
+    requestCompletions(false, true);
+  }
+
+  function requestCompletions(explicit = false, hintOnly = false) {
+    clearTimeout(state.completeTimer);
+    const ta = $("#script-code-input");
+    const run = async () => {
+      const seq = ++state.completeSeq;
+      const { row, col } = getCursorRowCol(ta);
+      try {
+        const res = await apiFetch("/api/scripts/complete", {
+          method: "POST",
+          body: JSON.stringify({ code: ta.value, row, col, explicit }),
+        });
+        if (seq !== state.completeSeq) return;
+        if (res.hint) {
+          $("#script-context-text").textContent = res.hint;
+        }
+        if (hintOnly) return;
+        const items = res.items || [];
+        if (!items.length) {
+          hideCompletions();
+          return;
+        }
+        state.completions = {
+          open: true,
+          items,
+          startCol: res.start_col ?? col,
+          activeIndex: 0,
+        };
+        renderCompletionPopup();
+      } catch {}
+    };
+    if (explicit) run();
+    else state.completeTimer = setTimeout(run, 90);
+  }
+
+  function setHint(text, kind) {
+    const bar = $("#script-hint-bar");
+    $("#script-hint-text").textContent = text;
+    bar.className = `hint-bar${kind ? " " + kind : ""}`;
+  }
+
+  function scheduleLiveValidate(immediate = false) {
+    clearTimeout(state.validateTimer);
+    const code = $("#script-code-input").value;
+    if (!code.trim()) {
+      state.validateSeq += 1;
+      setHint("待输入脚本内容", "");
+      return;
+    }
+    const run = async () => {
+      const seq = ++state.validateSeq;
+      try {
+        const res = await apiFetch("/api/scripts/validate", {
+          method: "POST",
+          body: JSON.stringify({ code }),
+        });
+        if (seq !== state.validateSeq) return;
+        if (res.ok) {
+          const mode = res.mode ? `${res.mode} ` : "";
+          setHint(`${mode}语法正常`, "ok");
+        } else {
+          setHint(`语法错误：${res.error}`, "err");
+        }
+      } catch {}
+    };
+    if (immediate) run();
+    else state.validateTimer = setTimeout(run, 300);
+  }
+
+  // ------------------------------------------------------------------
+  // 脚本库与帮助文档
+  // ------------------------------------------------------------------
   async function loadScripts() {
     try {
       const data = await apiFetch("/api/scripts");
       state.scripts = data.scripts || [];
       state.defaultTemplate = data.default_template || "";
       renderScriptsList();
+      refreshTaskTypeDropdown();
       if (!state.selectedScript && state.scripts.length && !state.isNewScript) {
         selectScript(state.scripts[0].name);
       }
@@ -424,15 +1079,13 @@
     const list = $("#scripts-list");
     list.innerHTML = "";
     if (!state.scripts.length) {
-      list.innerHTML =
-        '<div class="queue-empty">暂无自定义脚本，点击右上角「新建」创建。</div>';
+      list.innerHTML = '<div class="queue-empty">暂无自定义脚本，点右上角「+ 新建」开始编写</div>';
       return;
     }
     state.scripts.forEach((item) => {
       const btn = document.createElement("button");
       btn.className = `script-row${state.selectedScript === item.name && !state.isNewScript ? " active" : ""}`;
       const nameSpan = document.createElement("span");
-      nameSpan.className = "script-row-name";
       nameSpan.textContent = item.name;
       btn.append(nameSpan);
       btn.addEventListener("click", () => selectScript(item.name));
@@ -446,85 +1099,124 @@
     state.selectedScript = found.name;
     state.isNewScript = false;
     $("#script-name-input").value = found.name;
-    $("#script-name-input").readOnly = false;
     $("#script-code-input").value = found.code || "";
-    $("#script-code-input").readOnly = false;
-    $("#btn-save-script").disabled = false;
     $("#btn-delete-script").disabled = false;
+    hideCompletions();
+    syncCodeEditorVisuals();
     renderScriptsList();
     scheduleLiveValidate(true);
+    requestCompletions(false, true);
   }
 
-  function setHint(text, kind) {
-    const bar = $("#script-hint-bar");
-    bar.textContent = text;
-    bar.className = `hint-bar${kind ? " " + kind : ""}`;
-  }
-
-  function scheduleLiveValidate(immediate = false) {
-    clearTimeout(state.validateTimer);
-    const code = $("#script-code-input").value;
-    if (!code.trim()) {
-      state.validateSeq += 1;
-      setHint(
-        "提示：支持 schedule 档位切换、elapsed / wall_elapsed 耗时与 after / between 时段条件",
-        ""
-      );
+  async function saveCurrentScript() {
+    const name = $("#script-name-input").value.trim();
+    if (!name) {
+      showToast("请先输入脚本名称");
+      $("#script-name-input").focus();
       return;
     }
-    const run = async () => {
-      const seq = ++state.validateSeq;
-      try {
-        const res = await apiFetch("/api/scripts/validate", {
-          method: "POST",
-          body: JSON.stringify({ code }),
-        });
-        if (seq !== state.validateSeq) return;
-        if (res.ok) {
-          setHint("语法正确", "ok");
-        } else {
-          setHint(`语法错误：${res.error}`, "err");
-        }
-      } catch {
-        // 网络异常或未鉴权时静默忽略，不打扰输入
-      }
-    };
-    if (immediate) {
-      run();
-    } else {
-      state.validateTimer = setTimeout(run, 320);
+    try {
+      await apiFetch(`/api/scripts/${encodeURIComponent(name)}`, {
+        method: "PUT",
+        body: JSON.stringify({ code: $("#script-code-input").value }),
+      });
+      state.selectedScript = name;
+      state.isNewScript = false;
+      await loadScripts();
+      selectScript(name);
+      setHint("已保存", "ok");
+      showToast(`已保存脚本「${name}」`);
+    } catch (err) {
+      setHint(`保存失败：${err.message}`, "err");
+      showToast(err.message);
     }
   }
 
+  function renderSimpleMarkdown(md) {
+    const escaped = escapeHtml(md || "");
+    const blocks = escaped.split(/```[\w]*\n([\s\S]*?)```/g);
+    let html = "";
+    for (let i = 0; i < blocks.length; i++) {
+      if (i % 2 === 1) {
+        html += `<pre><code>${blocks[i]}</code></pre>`;
+      } else {
+        html += blocks[i]
+          .replace(/^### (.+)$/gm, "<h3>$1</h3>")
+          .replace(/^## (.+)$/gm, "<h2>$1</h2>")
+          .replace(/^# (.+)$/gm, "<h1>$1</h1>")
+          .replace(/`([^`]+)`/g, "<code>$1</code>")
+          .replace(/\n/g, "<br/>");
+      }
+    }
+    return html;
+  }
+
+  function openDocsDrawer() {
+    $("#docs-content").innerHTML = renderSimpleMarkdown(
+      state.meta.script_api_docs || "暂无文档"
+    );
+    $("#drawer-docs").classList.remove("hidden");
+  }
+
+  function closeDocsDrawer() {
+    $("#drawer-docs").classList.add("hidden");
+  }
+
+  // ------------------------------------------------------------------
+  // 日志流（含 DEBUG/INFO/WARN/ERROR + 关键字过滤）
+  // ------------------------------------------------------------------
   async function loadLogs() {
     const minLevel = Number($("#log-level-select").value || 20);
     try {
-      const data = await apiFetch(`/api/logs?min_level=${minLevel}&limit=150`);
-      const box = $("#logs-container");
-      box.innerHTML = "";
-      (data.logs || []).forEach((entry) => appendLogLine(entry, false));
-      box.scrollTop = box.scrollHeight;
+      const data = await apiFetch(`/api/logs?min_level=${minLevel}&limit=300`);
+      state.logs = data.logs || [];
+      renderFilteredLogs();
     } catch (err) {
       showToast(err.message);
     }
   }
 
-  function appendLogLine(entry, autoScroll = true) {
+  function renderFilteredLogs() {
     const minLevel = Number($("#log-level-select").value || 20);
-    if ((entry.level_no || 20) < minLevel) return;
+    const q = ($("#log-search-input").value || "").trim().toLowerCase();
     const box = $("#logs-container");
-    const div = document.createElement("div");
-    div.className = `log-line ${entry.level || "INFO"}`;
-    div.textContent = entry.formatted || entry.message || "";
-    box.append(div);
-    while (box.children.length > 300) {
-      box.removeChild(box.firstChild);
-    }
-    if (autoScroll) {
+    box.innerHTML = "";
+    state.logs.forEach((entry) => {
+      if ((entry.level_no || 20) < minLevel) return;
+      const text = entry.formatted || entry.message || "";
+      if (q && !text.toLowerCase().includes(q)) return;
+      const div = document.createElement("div");
+      div.className = `log-line ${entry.level || "INFO"}`;
+      div.textContent = text;
+      box.append(div);
+    });
+    if ($("#chk-log-autoscroll").checked) {
       box.scrollTop = box.scrollHeight;
     }
   }
 
+  function appendLogLine(entry) {
+    state.logs.push(entry);
+    if (state.logs.length > 500) state.logs.shift();
+    const minLevel = Number($("#log-level-select").value || 20);
+    if ((entry.level_no || 20) < minLevel) return;
+    const text = entry.formatted || entry.message || "";
+    const q = ($("#log-search-input").value || "").trim().toLowerCase();
+    if (q && !text.toLowerCase().includes(q)) return;
+    const box = $("#logs-container");
+    const div = document.createElement("div");
+    div.className = `log-line ${entry.level || "INFO"}`;
+    div.textContent = text;
+    box.append(div);
+    while (box.children.length > 400) box.removeChild(box.firstChild);
+    if ($("#chk-log-autoscroll").checked) {
+      box.scrollTop = box.scrollHeight;
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 手机远程遥控配对弹窗
+  // ------------------------------------------------------------------
   async function openRemoteModal() {
     openModal("modal-remote");
     const body = $("#remote-pairing-body");
@@ -534,7 +1226,7 @@
       if (!info.remote_enabled) {
         body.innerHTML = `
           <p class="muted">当前仅限本机访问，手机远程遥控尚未开启。</p>
-          <p class="muted">在电脑终端使用以下命令启动即可开启局域网 / Tailscale 手机遥控：</p>
+          <p class="muted">在终端使用以下命令启动即可开启局域网 / Tailscale 手机遥控（或在 TUI 中按 <code class="mono">r</code> 一键开启）：</p>
           <code class="code-chip mono">.venv/bin/python scripts/gui.py --remote</code>
         `;
         return;
@@ -543,7 +1235,7 @@
       if (!urls.length) {
         body.innerHTML = `
           <p class="muted">远程模式已开启，但未探测到局域网 IP。请确认电脑已连接 Wi-Fi 或 Tailscale。</p>
-          <p class="muted">当前访问令牌：<code class="mono">${escapeHtml(info.token)}</code></p>
+          <p class="muted">访问令牌：<code class="mono">${escapeHtml(info.token)}</code></p>
         `;
         return;
       }
@@ -558,7 +1250,7 @@
         )
         .join("");
       body.innerHTML = `
-        <p class="muted">在手机浏览器打开以下任意配对链接即可直接遥控，并可「添加到主屏幕」作为轻量 App 使用：</p>
+        <p class="muted">手机浏览器打开以下任意配对链接即可直接遥控，并可「添加到主屏幕」作为轻量 App 使用：</p>
         ${listHtml}
         <p class="muted">访问令牌：<code class="mono">${escapeHtml(info.token)}</code></p>
       `;
@@ -578,6 +1270,9 @@
     }
   }
 
+  // ------------------------------------------------------------------
+  // SSE 实时推送
+  // ------------------------------------------------------------------
   function connectSSE() {
     if (state.sse) {
       state.sse.close();
@@ -604,7 +1299,7 @@
 
     es.addEventListener("log", (ev) => {
       try {
-        appendLogLine(JSON.parse(ev.data), true);
+        appendLogLine(JSON.parse(ev.data));
       } catch {}
     });
 
@@ -625,14 +1320,9 @@
     };
   }
 
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
-
+  // ------------------------------------------------------------------
+  // 事件绑定与快捷键
+  // ------------------------------------------------------------------
   function bindEvents() {
     $$(".nav-item[data-view], .mobile-tab[data-view]").forEach((btn) => {
       btn.addEventListener("click", () => switchView(btn.dataset.view));
@@ -650,6 +1340,12 @@
       btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
     });
 
+    $("#btn-open-docs").addEventListener("click", openDocsDrawer);
+    $("#btn-close-docs").addEventListener("click", closeDocsDrawer);
+    $("#drawer-docs").addEventListener("click", (ev) => {
+      if (ev.target.id === "drawer-docs") closeDocsDrawer();
+    });
+
     $$(".seg-btn[data-profile]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const profile = btn.dataset.profile;
@@ -659,7 +1355,7 @@
             body: JSON.stringify({ profile }),
           });
           renderState(snap);
-          showToast(`已切换至「${snap.schedule_profile_label}」托管档位`);
+          showToast(`已切换至「${snap.schedule_profile_label}」档位`);
         } catch (err) {
           showToast(err.message);
         }
@@ -704,26 +1400,31 @@
       }
     });
 
-    $("#btn-add-task").addEventListener("click", async () => {
-      if (!state.scripts.length) {
-        await loadScripts().catch(() => {});
-      }
-      renderDynamicTaskFields();
-      openModal("modal-add-task");
+    $("#task-type-select").addEventListener("change", (ev) => {
+      renderTaskForm(ev.target.value);
     });
 
-    $("#new-task-type").addEventListener("change", renderDynamicTaskFields);
+    $("#btn-cancel-edit").addEventListener("click", cancelEditTask);
 
-    $("#btn-confirm-add-task").addEventListener("click", async () => {
+    $("#btn-submit-task").addEventListener("click", async () => {
       try {
         const payload = collectTaskPayload();
-        const snap = await apiFetch("/api/queue/tasks", {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
+        let snap;
+        if (state.editingTaskIndex !== null) {
+          snap = await apiFetch(`/api/queue/tasks/${state.editingTaskIndex}`, {
+            method: "PUT",
+            body: JSON.stringify(payload),
+          });
+          cancelEditTask();
+          showToast("已更新队列任务");
+        } else {
+          snap = await apiFetch("/api/queue/tasks", {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+          showToast("已添加到执行顺序");
+        }
         renderState(snap);
-        closeModal("modal-add-task");
-        showToast("已加入执行队列");
       } catch (err) {
         showToast(err.message);
       }
@@ -731,6 +1432,7 @@
 
     $("#btn-clear-queue").addEventListener("click", async () => {
       try {
+        cancelEditTask();
         const snap = await apiFetch("/api/queue", { method: "DELETE" });
         renderState(snap);
         showToast("已清空队列");
@@ -739,53 +1441,111 @@
       }
     });
 
+    // 脚本编辑器事件
     $("#btn-new-script").addEventListener("click", () => {
       state.isNewScript = true;
       state.selectedScript = null;
       $("#script-name-input").value = "";
-      $("#script-name-input").readOnly = false;
       $("#script-code-input").value = state.defaultTemplate || "";
-      $("#script-code-input").readOnly = false;
-      $("#btn-save-script").disabled = false;
       $("#btn-delete-script").disabled = true;
+      hideCompletions();
+      syncCodeEditorVisuals();
       renderScriptsList();
       scheduleLiveValidate(true);
       $("#script-name-input").focus();
     });
 
-    $("#script-code-input").addEventListener("input", () => {
+    const ta = $("#script-code-input");
+    ta.addEventListener("input", () => {
+      syncCodeEditorVisuals();
       scheduleLiveValidate(false);
+      requestCompletions(false, false);
+    });
+    ta.addEventListener("scroll", syncCodeScroll);
+    ta.addEventListener("click", () => {
+      hideCompletions();
+      requestCompletions(false, true);
+    });
+    ta.addEventListener("keyup", (ev) => {
+      if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(ev.key)) {
+        requestCompletions(false, true);
+      }
+    });
+    ta.addEventListener("blur", () => {
+      setTimeout(hideCompletions, 120);
     });
 
-    $("#btn-save-script").addEventListener("click", async () => {
-      const name = $("#script-name-input").value.trim();
-      if (!name) {
-        showToast("请先输入脚本名称");
+    ta.addEventListener("keydown", (ev) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s") {
+        ev.preventDefault();
+        saveCurrentScript();
         return;
       }
-      try {
-        await apiFetch(`/api/scripts/${encodeURIComponent(name)}`, {
-          method: "PUT",
-          body: JSON.stringify({ code: $("#script-code-input").value }),
-        });
-        state.selectedScript = name;
-        state.isNewScript = false;
-        await loadScripts();
-        selectScript(name);
-        setHint("脚本已保存。", "ok");
-        showToast(`已保存脚本「${name}」`);
-      } catch (err) {
-        setHint(`保存失败：${err.message}`, "err");
+      if (ev.ctrlKey && ev.code === "Space") {
+        ev.preventDefault();
+        requestCompletions(true, false);
+        return;
+      }
+      if (state.completions.open) {
+        const count = state.completions.items.length;
+        if (ev.key === "ArrowDown") {
+          ev.preventDefault();
+          state.completions.activeIndex = (state.completions.activeIndex + 1) % count;
+          renderCompletionPopup();
+          return;
+        }
+        if (ev.key === "ArrowUp") {
+          ev.preventDefault();
+          state.completions.activeIndex = (state.completions.activeIndex - 1 + count) % count;
+          renderCompletionPopup();
+          return;
+        }
+        if (ev.key === "Tab" || ev.key === "Enter") {
+          ev.preventDefault();
+          acceptCompletion();
+          return;
+        }
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          hideCompletions();
+          return;
+        }
+      }
+      // Tab 插入 4 空格
+      if (ev.key === "Tab") {
+        ev.preventDefault();
+        const start = ta.selectionStart;
+        const end = ta.selectionEnd;
+        ta.value = ta.value.slice(0, start) + "    " + ta.value.slice(end);
+        ta.setSelectionRange(start + 4, start + 4);
+        syncCodeEditorVisuals();
+        return;
+      }
+      // Enter 智能缩进（冒号后自动 +4 空格，与 TUI 一致）
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        const start = ta.selectionStart;
+        const end = ta.selectionEnd;
+        const before = ta.value.slice(0, start);
+        const curLine = before.split("\n").pop() || "";
+        const baseIndent = curLine.match(/^\s*/)?.[0] || "";
+        const codePart = curLine.split("#")[0].trimEnd();
+        const nextIndent = codePart.endsWith(":") ? baseIndent + "    " : baseIndent;
+        const insertion = "\n" + nextIndent;
+        ta.value = ta.value.slice(0, start) + insertion + ta.value.slice(end);
+        const nextPos = start + insertion.length;
+        ta.setSelectionRange(nextPos, nextPos);
+        syncCodeEditorVisuals();
+        scheduleLiveValidate(false);
       }
     });
 
+    $("#btn-save-script").addEventListener("click", saveCurrentScript);
     $("#btn-delete-script").addEventListener("click", async () => {
       const name = state.selectedScript;
       if (!name) return;
       try {
-        await apiFetch(`/api/scripts/${encodeURIComponent(name)}`, {
-          method: "DELETE",
-        });
+        await apiFetch(`/api/scripts/${encodeURIComponent(name)}`, { method: "DELETE" });
         state.selectedScript = null;
         await loadScripts();
         showToast(`已删除脚本「${name}」`);
@@ -794,11 +1554,30 @@
       }
     });
 
+    // 日志事件
     $("#log-level-select").addEventListener("change", loadLogs);
-    $("#btn-clear-logs").addEventListener("click", () => {
-      $("#logs-container").innerHTML = "";
+    $("#log-search-input").addEventListener("input", renderFilteredLogs);
+    $("#btn-copy-logs").addEventListener("click", async () => {
+      const text = $("#logs-container").innerText || "";
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast("已复制当前日志");
+      } catch {
+        showToast("复制失败");
+      }
+    });
+    $("#btn-clear-logs").addEventListener("click", async () => {
+      try {
+        await apiFetch("/api/logs", { method: "DELETE" });
+        state.logs = [];
+        $("#logs-container").innerHTML = "";
+        showToast("已清空日志");
+      } catch (err) {
+        showToast(err.message);
+      }
     });
 
+    // 鉴权弹窗
     $("#btn-submit-token").addEventListener("click", async () => {
       const tok = $("#auth-token-input").value.trim();
       if (!tok) return;
@@ -814,18 +1593,59 @@
         showToast(err.message);
       }
     });
+
+    // 全局快捷键（1/2/3 切视图，F1 帮助文档，Esc 关抽屉/弹窗）
+    document.addEventListener("keydown", (ev) => {
+      const tag = (ev.target?.tagName || "").toLowerCase();
+      const inInput = tag === "input" || tag === "textarea" || tag === "select";
+      if (ev.key === "F1") {
+        ev.preventDefault();
+        if ($("#drawer-docs").classList.contains("hidden")) openDocsDrawer();
+        else closeDocsDrawer();
+        return;
+      }
+      if (ev.key === "Escape") {
+        if (!$("#drawer-docs").classList.contains("hidden")) closeDocsDrawer();
+        closeModal("modal-remote");
+        return;
+      }
+      if (!inInput) {
+        if (ev.key === "1") switchView("overview");
+        else if (ev.key === "2") switchView("scripts");
+        else if (ev.key === "3") switchView("logs");
+      }
+    });
+
+    window.addEventListener("resize", syncNavIndicator);
   }
 
   async function bootstrap() {
     initToken();
-    initTheme();
+    applyTheme(localStorage.getItem(THEME_KEY) || "dark");
     bindEvents();
+    syncNavIndicator();
+    renderTaskForm("exploration");
+    syncCodeEditorVisuals();
+
     try {
-      const snap = await apiFetch("/api/state");
+      const [meta, snap, scriptsData] = await Promise.all([
+        apiFetch("/api/meta").catch(() => null),
+        apiFetch("/api/state"),
+        apiFetch("/api/scripts").catch(() => ({ scripts: [], default_template: "" })),
+      ]);
+      if (meta) {
+        state.meta = Object.assign(state.meta, meta);
+        if (meta.log_file) {
+          $("#log-file-hint").textContent = meta.log_file;
+        }
+      }
+      state.scripts = scriptsData.scripts || [];
+      state.defaultTemplate = scriptsData.default_template || "";
+      refreshTaskTypeDropdown();
       renderState(snap);
       connectSSE();
     } catch {
-      // 401 时已自动弹出配对验证框
+      // 401 时已自动弹出远程配对验证框
     }
   }
 

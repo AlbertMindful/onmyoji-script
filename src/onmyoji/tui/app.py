@@ -2360,6 +2360,169 @@ class ScriptEditorModal(ModalScreen[Optional[tuple[str, str, str]]]):
         self.dismiss(None)
 
 
+class RemoteControlModal(ModalScreen[None]):
+    """快捷键 `r` 弹出的手机远程遥控面板（不改变 TUI 主界面布局）。"""
+
+    BINDINGS = [
+        Binding("escape", "close_modal", "关闭", show=True),
+    ]
+
+    CSS = """
+    RemoteControlModal {
+        align: center middle;
+        background: rgba(17, 17, 27, 0.72);
+    }
+
+    #remote-dialog {
+        width: 74;
+        max-width: 92%;
+        height: auto;
+        max-height: 84%;
+        background: #1e2030;
+        border: round #b7bdf8;
+        padding: 1 2;
+    }
+
+    #remote-title {
+        color: #eed49f;
+        text-style: bold;
+        margin-bottom: 1;
+    }
+
+    #remote-status-line {
+        color: #cad3f5;
+        margin-bottom: 1;
+    }
+
+    #remote-urls-box {
+        background: #24273a;
+        border: round #494d64;
+        padding: 1;
+        color: #8bd5ca;
+        margin-bottom: 1;
+    }
+
+    #remote-hint {
+        color: #939ab7;
+        margin-bottom: 1;
+    }
+
+    #remote-actions {
+        height: 1;
+        align: right middle;
+    }
+
+    #remote-actions Button {
+        min-width: 10;
+        height: 1;
+        margin-left: 1;
+        border: none;
+        background: #363a4f;
+        color: #cad3f5;
+    }
+
+    #remote-actions Button:hover {
+        background: #494d64;
+    }
+
+    #btn-remote-toggle.-success {
+        background: #274038;
+        color: #a6da95;
+        text-style: bold;
+    }
+
+    #btn-remote-toggle.-error {
+        background: #442733;
+        color: #ed8796;
+        text-style: bold;
+    }
+    """
+
+    def __init__(self, tui_app: "OnmyojiTUI") -> None:
+        super().__init__()
+        self._tui = tui_app
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="remote-dialog"):
+            yield Static("◈ 手机远程遥控（与当前 TUI 实时同步）", id="remote-title")
+            yield Static("", id="remote-status-line")
+            yield Static("", id="remote-urls-box")
+            yield Static(
+                "开启后，手机在同一 Wi-Fi 或 Tailscale 下打开链接即可同步控制，关闭弹窗不影响后台遥控。",
+                id="remote-hint",
+            )
+            with Horizontal(id="remote-actions"):
+                yield Button("复制链接", id="btn-remote-copy", compact=True)
+                yield Button("开启遥控", id="btn-remote-toggle", variant="success", compact=True)
+                yield Button("关闭 (Esc)", id="btn-remote-close", compact=True)
+
+    def on_mount(self) -> None:
+        self._refresh_view()
+
+    def _refresh_view(self) -> None:
+        info = self._tui._get_remote_info()
+        running = bool(info["running"])
+        status_el = self.query_one("#remote-status-line", Static)
+        urls_el = self.query_one("#remote-urls-box", Static)
+        toggle_btn = self.query_one("#btn-remote-toggle", Button)
+        copy_btn = self.query_one("#btn-remote-copy", Button)
+
+        if running:
+            status_el.update(Text("● 远程遥控已开启", style="bold #a6da95"))
+            lines: list[str] = []
+            remote_urls = info.get("remote_urls") or []
+            if remote_urls:
+                lines.append("手机配对链接（局域网 / Tailscale）：")
+                for u in remote_urls:
+                    lines.append(f"  {u}")
+            else:
+                lines.append("未探测到局域网 IP，可使用本机地址或检查 Wi-Fi/Tailscale：")
+            if info.get("local_url"):
+                lines.append(f"本机访问：{info['local_url']}")
+            lines.append(f"配对令牌：{info.get('token', '')}")
+            urls_el.update("\n".join(lines))
+            toggle_btn.label = "关闭遥控"
+            toggle_btn.variant = "error"
+            copy_btn.disabled = False
+        else:
+            status_el.update(Text("○ 远程遥控未开启", style="bold #939ab7"))
+            urls_el.update("点击下方「开启遥控」即可在当前 TUI 会话中启动加密配对链接。")
+            toggle_btn.label = "开启遥控"
+            toggle_btn.variant = "success"
+            copy_btn.disabled = True
+
+    def action_close_modal(self) -> None:
+        self.dismiss(None)
+
+    @on(Button.Pressed, "#btn-remote-toggle")
+    def _on_toggle(self) -> None:
+        try:
+            if self._tui._get_remote_info()["running"]:
+                self._tui._stop_remote_server()
+            else:
+                self._tui._start_remote_server()
+        except Exception as exc:
+            self._tui.notify(f"远程遥控切换失败：{exc}", severity="error")
+        self._refresh_view()
+
+    @on(Button.Pressed, "#btn-remote-copy")
+    def _on_copy(self) -> None:
+        info = self._tui._get_remote_info()
+        urls = info.get("remote_urls") or []
+        target = urls[0] if urls else info.get("local_url", "")
+        if not target:
+            return
+        try:
+            self._tui.copy_to_clipboard(target)
+            self._tui.notify("已复制配对链接", severity="information")
+        except Exception:
+            self._tui.notify(f"请手动复制：{target}", severity="information")
+
+    @on(Button.Pressed, "#btn-remote-close")
+    def _on_close(self) -> None:
+        self.dismiss(None)
+
+
 class OnmyojiTUI(App[None]):
     """阴阳师自动化精简 TUI 主界面。"""
 
@@ -2939,6 +3102,7 @@ class OnmyojiTUI(App[None]):
         Binding("1", "show_dashboard", "概览", show=True),
         Binding("2", "show_logs", "日志", show=True),
         Binding("e", "open_script_editor", "脚本", show=True),
+        Binding("r", "open_remote_modal", "遥控", show=True),
         Binding("a", "add_task", "添加", show=True),
         Binding("p", "toggle_pause", "暂停", show=True),
         Binding("q", "quit_app", "退出", show=True),
@@ -2994,6 +3158,7 @@ class OnmyojiTUI(App[None]):
         self._log_buffer: deque[tuple[int, str]] = deque(maxlen=1500)
         self._tui_log_handler: Optional[TUILogHandler] = None
         self._notice_timer = None
+        self._remote_manager: Optional[object] = None
 
     def _build_task_type_options(self) -> list[tuple[str, str]]:
         options: list[tuple[str, str]] = [
@@ -3619,6 +3784,7 @@ class OnmyojiTUI(App[None]):
             self._notice_timer = self.set_timer(duration, self._clear_notice)
 
     def on_unmount(self) -> None:
+        self._stop_remote_server()
         self._controller.request_stop()
         if self._worker is not None and self._worker.is_alive():
             self._worker.join(timeout=0.5)
@@ -3651,6 +3817,7 @@ class OnmyojiTUI(App[None]):
         self._log_buffer.append((level, formatted))
         if level >= self._log_level_filter:
             self._write_log_line(level, formatted)
+        self._push_remote_log(level, formatted)
 
         if (
             level >= logging.INFO
@@ -3710,8 +3877,48 @@ class OnmyojiTUI(App[None]):
             self._toggle_pause_state()
 
     def action_quit_app(self) -> None:
+        self._stop_remote_server()
         self._controller.request_stop()
         self.exit()
+
+    def action_open_remote_modal(self) -> None:
+        self.push_screen(RemoteControlModal(self))
+
+    def _get_remote_info(self) -> dict:
+        mgr = self._remote_manager
+        if mgr is None:
+            return {"running": False, "local_url": "", "remote_urls": [], "token": ""}
+        return mgr.info()  # type: ignore[attr-defined]
+
+    def _start_remote_server(self) -> dict:
+        from onmyoji.gui_server.tui_remote import TuiRemoteManager
+
+        if self._remote_manager is None:
+            self._remote_manager = TuiRemoteManager(self)
+        info = self._remote_manager.start()  # type: ignore[attr-defined]
+        self._refresh_status_card()
+        self.notify("手机远程遥控已开启", severity="information")
+        logger.info("TUI 手机远程遥控已开启: %s", info.get("remote_urls") or info.get("local_url"))
+        return info
+
+    def _stop_remote_server(self) -> None:
+        mgr = self._remote_manager
+        if mgr is not None and getattr(mgr, "is_running", False):
+            mgr.stop()  # type: ignore[attr-defined]
+            if self.is_mounted:
+                self._refresh_status_card()
+                self.notify("手机远程遥控已关闭", severity="information")
+            logger.info("TUI 手机远程遥控已关闭")
+
+    def _push_remote_state(self) -> None:
+        mgr = self._remote_manager
+        if mgr is not None and getattr(mgr, "is_running", False):
+            mgr.bridge.push_state()  # type: ignore[attr-defined]
+
+    def _push_remote_log(self, level: int, formatted: str) -> None:
+        mgr = self._remote_manager
+        if mgr is not None and getattr(mgr, "is_running", False):
+            mgr.bridge.push_log(level, formatted)  # type: ignore[attr-defined]
 
     def action_open_script_editor(self) -> None:
         selected = str(self.query_one("#select-task-type", Select).value)
@@ -4179,6 +4386,7 @@ class OnmyojiTUI(App[None]):
                 queue_list.index = len(self._tasks) - 1
             else:
                 queue_list.index = max(0, min(prev_index, len(self._tasks) - 1))
+        self._push_remote_state()
 
     def _persist_queue(self) -> None:
         if self.is_mounted:
@@ -4495,9 +4703,14 @@ class OnmyojiTUI(App[None]):
             RunState.STOPPING: "#f85149",
         }
         color = pill_colors[snap.run_state]
-        self.query_one("#top-state-pill", Static).update(
-            Text(f"● {snap.run_state.value}", style=f"bold {color}")
+        remote_on = self._remote_manager is not None and getattr(
+            self._remote_manager, "is_running", False
         )
+        pill_prefix = "📡 " if remote_on else ""
+        self.query_one("#top-state-pill", Static).update(
+            Text(f"{pill_prefix}● {snap.run_state.value}", style=f"bold {color}")
+        )
+        self._push_remote_state()
         state_text = (
             f"{snap.run_state.value}·{snap.attention_state}"
             if snap.run_state is RunState.RUNNING and snap.attention_state

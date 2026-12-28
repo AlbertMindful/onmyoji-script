@@ -19,12 +19,14 @@ from onmyoji.device import connect_adb_device
 from onmyoji.dsl import (
     DEFAULT_SCRIPTS_FILE,
     DEFAULT_SCRIPT_TEMPLATE,
+    SCRIPT_API_DOCS,
     ScriptError,
     ScriptStore,
     get_code_hint,
     get_completions,
     validate_script,
 )
+from onmyoji.dsl_frontend import is_high_level_dsl
 from onmyoji.logger import DEFAULT_LOG_FILE, ROOT_LOGGER_NAME, get_logger
 from onmyoji.scheduler import (
     AutoScheduleManager,
@@ -33,21 +35,20 @@ from onmyoji.scheduler import (
     normalize_schedule_profile,
 )
 from onmyoji.tasks import (
+    AWAKENING_STAGE_OPTIONS,
     AwakeningDungeon,
-    AwakeningZoneConfig,
-    EquipSoulsConfig,
-    ExplorationConfig,
     MonsterBuff,
-    RealmRaidConfig,
-    SecretZoneConfig,
-    ShikigamiChallengeConfig,
     SoulDungeon,
-    SoulZoneConfig,
-    WantedQuestsConfig,
     normalize_awakening_dungeon,
     normalize_bonuses,
+    stamina_cost_for_awakening_stage,
+    stamina_cost_for_stage,
 )
-from onmyoji.tui.queue_store import DEFAULT_QUEUE_FILE, QueueStore
+from onmyoji.tui.queue_store import (
+    DEFAULT_QUEUE_FILE,
+    QueueStore,
+    _serialize_queued_task,
+)
 from onmyoji.tui.runner import (
     ConfigMode,
     CustomScriptConfig,
@@ -59,6 +60,14 @@ from onmyoji.tui.runner import (
     TUILogHandler,
     TaskStatus,
     TaskType,
+    build_default_awakening_zone_config,
+    build_default_equip_souls_config,
+    build_default_exploration_config,
+    build_default_realm_config,
+    build_default_secret_zone_config,
+    build_default_shikigami_challenge_config,
+    build_default_soul_zone_config,
+    build_default_wanted_quests_config,
     format_stamina_display,
     format_stamina_eta,
 )
@@ -86,6 +95,221 @@ def _elapsed_seconds(started_at: Optional[float], finished_at: Optional[float]) 
         return 0.0
     end = finished_at if finished_at is not None else time.monotonic()
     return max(0.0, end - started_at)
+
+
+def _optional_positive_int(raw: Any) -> Optional[int]:
+    if raw is None or raw == "":
+        return None
+    try:
+        val = int(raw)
+        return val if val >= 1 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def build_task_from_payload(
+    payload: dict[str, Any], *, script_store: ScriptStore
+) -> QueuedTask:
+    """将 GUI / 远程 API 提交的任务配置字典转换为 QueuedTask（与 TUI 表单参数 100% 对齐）。"""
+    raw_type = str(payload.get("task_type", "")).strip()
+    cfg = payload.get("config") or {}
+    if not isinstance(cfg, dict):
+        cfg = {}
+    try:
+        task_type = TaskType(raw_type)
+    except ValueError as exc:
+        raise ValueError(f"不支持的任务类型: {raw_type}") from exc
+
+    if task_type is TaskType.CUSTOM_SCRIPT:
+        name = str(cfg.get("name", "")).strip()
+        script = script_store.get(name) if name else None
+        code = str(cfg.get("code", "")).strip() or (script.code if script else "")
+        if not name or not code:
+            raise ValueError("请选择或提供有效的自定义脚本")
+        validate_script(code)
+        return QueuedTask(
+            task_type=TaskType.CUSTOM_SCRIPT,
+            config=CustomScriptConfig(name=name, code=code),
+            config_mode=ConfigMode.SIMPLE,
+        )
+
+    if task_type is TaskType.EXPLORATION:
+        diff = "普通" if cfg.get("difficulty") == "普通" else "困难"
+        raw_buffs = cfg.get("target_buffs")
+        buffs = (
+            tuple(MonsterBuff(b) for b in raw_buffs)
+            if isinstance(raw_buffs, list) and raw_buffs
+            else None
+        )
+        return QueuedTask(
+            task_type=TaskType.EXPLORATION,
+            config=build_default_exploration_config(
+                difficulty=diff,
+                max_chapters=max(0, int(cfg.get("max_chapters", 2))),
+                max_stamina_consume=_optional_positive_int(
+                    cfg.get("max_stamina_consume")
+                ),
+                stop_on_realm_tickets_full=bool(
+                    cfg.get("stop_on_realm_tickets_full", True)
+                ),
+                target_buffs=buffs,
+                buff_match_mode="all" if cfg.get("buff_match_mode") == "all" else "any",
+                preset_team=str(cfg.get("preset_team", "") or "").strip(),
+                bonuses=normalize_bonuses(cfg.get("bonuses")),
+            ),
+            config_mode=ConfigMode.SIMPLE,
+        )
+
+    if task_type is TaskType.REALM_RAID:
+        return QueuedTask(
+            task_type=TaskType.REALM_RAID,
+            config=build_default_realm_config(
+                max_rounds=max(0, int(cfg.get("max_rounds", 0))),
+                max_attempts_per_target=max(
+                    1, int(cfg.get("max_attempts_per_target", 2))
+                ),
+                refresh_on_target_failed=bool(
+                    cfg.get("refresh_on_target_failed", True)
+                ),
+                min_tickets=max(0, int(cfg.get("min_tickets", 1))),
+                preset_team=str(cfg.get("preset_team", "") or "").strip(),
+                bonuses=normalize_bonuses(cfg.get("bonuses")),
+            ),
+            config_mode=ConfigMode.SIMPLE,
+        )
+
+    if task_type is TaskType.SOUL_ZONE:
+        dungeon = SoulDungeon(str(cfg.get("dungeon", SoulDungeon.OROCHI.value)))
+        stage = (
+            str(cfg.get("stage", dungeon.default_stage)).strip()
+            or dungeon.default_stage
+        )
+        return QueuedTask(
+            task_type=TaskType.SOUL_ZONE,
+            config=build_default_soul_zone_config(
+                dungeon=dungeon,
+                stage=stage,
+                max_battles=max(0, int(cfg.get("max_battles", 20))),
+                max_stamina_consume=_optional_positive_int(
+                    cfg.get("max_stamina_consume")
+                ),
+                min_stamina=stamina_cost_for_stage(dungeon, stage),
+                stop_on_storage_full=bool(cfg.get("stop_on_storage_full", True)),
+                preset_team=str(cfg.get("preset_team", "") or "").strip(),
+                bonuses=normalize_bonuses(cfg.get("bonuses")),
+            ),
+            config_mode=ConfigMode.SIMPLE,
+        )
+
+    if task_type is TaskType.AWAKENING_ZONE:
+        dungeon = normalize_awakening_dungeon(
+            str(cfg.get("dungeon", AwakeningDungeon.FIRE.value))
+        )
+        stage = str(cfg.get("stage", "拾层")).strip() or "拾层"
+        return QueuedTask(
+            task_type=TaskType.AWAKENING_ZONE,
+            config=build_default_awakening_zone_config(
+                dungeon=dungeon,
+                stage=stage,
+                max_battles=max(0, int(cfg.get("max_battles", 20))),
+                max_stamina_consume=_optional_positive_int(
+                    cfg.get("max_stamina_consume")
+                ),
+                min_stamina=stamina_cost_for_awakening_stage(stage),
+                preset_team=str(cfg.get("preset_team", "") or "").strip(),
+                bonuses=normalize_bonuses(cfg.get("bonuses")),
+            ),
+            config_mode=ConfigMode.SIMPLE,
+        )
+
+    if task_type is TaskType.SECRET_ZONE:
+        return QueuedTask(
+            task_type=TaskType.SECRET_ZONE,
+            config=build_default_secret_zone_config(
+                zone_name=str(cfg.get("zone_name", "") or "").strip(),
+                stage=str(cfg.get("stage", "") or "").strip(),
+                max_battles=max(0, int(cfg.get("max_battles", 10))),
+                stop_on_defeat=bool(cfg.get("stop_on_defeat", True)),
+                preset_team=str(cfg.get("preset_team", "") or "").strip(),
+            ),
+            config_mode=ConfigMode.SIMPLE,
+        )
+
+    if task_type is TaskType.SHIKIGAMI_CHALLENGE:
+        return QueuedTask(
+            task_type=TaskType.SHIKIGAMI_CHALLENGE,
+            config=build_default_shikigami_challenge_config(
+                chapter_name=str(cfg.get("chapter_name", "") or "").strip(),
+                shikigami_name=str(cfg.get("shikigami_name", "") or "").strip(),
+                max_battles=max(0, int(cfg.get("max_battles", 1))),
+                preset_team=str(cfg.get("preset_team", "") or "").strip(),
+            ),
+            config_mode=ConfigMode.SIMPLE,
+        )
+
+    if task_type is TaskType.WANTED_QUESTS:
+        return QueuedTask(
+            task_type=TaskType.WANTED_QUESTS,
+            config=build_default_wanted_quests_config(
+                skip_demon_seal=bool(cfg.get("skip_demon_seal", True)),
+                allow_challenge_ticket=bool(cfg.get("allow_challenge_ticket", True)),
+                max_bounties=max(1, int(cfg.get("max_bounties", 4))),
+                max_battles=max(0, int(cfg.get("max_battles", 0))),
+                preset_team=str(cfg.get("preset_team", "") or "").strip(),
+            ),
+            config_mode=ConfigMode.SIMPLE,
+        )
+
+    team_name = str(cfg.get("team_name", "") or "").strip()
+    if not team_name:
+        raise ValueError("装备御魂任务需要填写预设阵容名")
+    return QueuedTask(
+        task_type=TaskType.EQUIP_SOULS,
+        config=build_default_equip_souls_config(
+            team_name=team_name,
+            group_name=str(cfg.get("group_name", "") or "").strip(),
+        ),
+        config_mode=ConfigMode.SIMPLE,
+    )
+
+
+def build_ui_metadata(*, log_file: Optional[Path] = DEFAULT_LOG_FILE) -> dict[str, Any]:
+    """返回前端表单选项、DSL 帮助文档与日志路径等元数据。"""
+    return {
+        "soul_dungeons": [
+            {
+                "value": d.value,
+                "label": d.value,
+                "default_stage": d.default_stage,
+                "stages": [
+                    {"label": label, "value": val} for label, val in d.stage_options
+                ],
+            }
+            for d in SoulDungeon
+        ],
+        "awakening_dungeons": [
+            {"value": d.value, "label": d.value} for d in AwakeningDungeon
+        ],
+        "awakening_stages": [
+            {"label": label, "value": val} for label, val in AWAKENING_STAGE_OPTIONS
+        ],
+        "script_api_docs": SCRIPT_API_DOCS,
+        "log_file": str(log_file) if log_file is not None else "",
+    }
+
+
+def serialize_task_item(idx: int, task: QueuedTask) -> dict[str, Any]:
+    serialized = _serialize_queued_task(task)
+    return {
+        "index": idx,
+        "id": task.task_id,
+        "task_type": task.task_type.value,
+        "label": task.task_type.label,
+        "summary": task.config_summary(),
+        "status": task.status.value,
+        "result_summary": task.result_summary,
+        "config": serialized.get("config", {}),
+    }
 
 
 class GuiBackendService:
@@ -123,12 +347,12 @@ class GuiBackendService:
             schedule_profile=self._schedule_profile.label,
         )
 
-        self._logs: deque[dict[str, Any]] = deque(maxlen=400)
+        self._logs: deque[dict[str, Any]] = deque(maxlen=1000)
         self._log_seq: int = 0
         self._subscribers: set[queue.Queue[dict[str, Any]]] = set()
         self._log_handler: Optional[TUILogHandler] = None
         if attach_root_logger:
-            self._log_handler = TUILogHandler(self._on_log_record, level=logging.INFO)
+            self._log_handler = TUILogHandler(self._on_log_record, level=logging.DEBUG)
             logging.getLogger(ROOT_LOGGER_NAME).addHandler(self._log_handler)
 
     def close(self) -> None:
@@ -137,6 +361,9 @@ class GuiBackendService:
             self._log_handler = None
         if self.is_running():
             self.stop()
+
+    def get_meta(self) -> dict[str, Any]:
+        return build_ui_metadata(log_file=self._log_file)
 
     # ------------------------------------------------------------------
     # SSE 订阅与事件广播
@@ -168,6 +395,7 @@ class GuiBackendService:
     def _on_log_record(
         self, level: int, logger_name: str, raw_msg: str, formatted: str
     ) -> None:
+        state_to_broadcast: Optional[dict[str, Any]] = None
         with self._lock:
             self._log_seq += 1
             entry = {
@@ -179,7 +407,27 @@ class GuiBackendService:
                 "formatted": formatted,
             }
             self._logs.append(entry)
+
+            if (
+                level >= logging.INFO
+                and self._snapshot.run_state is RunState.RUNNING
+                and not self._controller.is_paused
+                and self._snapshot.current_scene not in ("已离线", "夜间休眠")
+                and (
+                    logger_name.startswith("onmyoji.tasks")
+                    or logger_name.startswith("onmyoji.bot")
+                    or logger_name.startswith("onmyoji.dsl")
+                    or logger_name.startswith("onmyoji.humanizer")
+                )
+            ):
+                first_line = raw_msg.strip().splitlines()[0] if raw_msg.strip() else ""
+                if first_line and first_line != self._snapshot.progress_text:
+                    self._snapshot.progress_text = first_line
+                    state_to_broadcast = self.get_state()
+
         self._broadcast("log", entry)
+        if state_to_broadcast is not None:
+            self._broadcast("state", state_to_broadcast)
 
     # ------------------------------------------------------------------
     # 状态快照序列化
@@ -187,17 +435,6 @@ class GuiBackendService:
     def is_running(self) -> bool:
         with self._lock:
             return self._worker is not None and self._worker.is_alive()
-
-    def _serialize_task(self, idx: int, task: QueuedTask) -> dict[str, Any]:
-        return {
-            "index": idx,
-            "id": task.task_id,
-            "task_type": task.task_type.value,
-            "label": task.task_type.label,
-            "summary": task.config_summary(),
-            "status": task.status.value,
-            "result_summary": task.result_summary,
-        }
 
     def get_state(self) -> dict[str, Any]:
         with self._lock:
@@ -237,14 +474,19 @@ class GuiBackendService:
                 "schedule_profile_label": self._schedule_profile.label,
                 "return_to_courtyard": self._return_to_courtyard,
                 "tasks": [
-                    self._serialize_task(i, t) for i, t in enumerate(self._tasks)
+                    serialize_task_item(i, t) for i, t in enumerate(self._tasks)
                 ],
             }
 
-    def get_logs(self, *, min_level: int = logging.INFO, limit: int = 120) -> list[dict[str, Any]]:
+    def get_logs(self, *, min_level: int = logging.INFO, limit: int = 200) -> list[dict[str, Any]]:
         with self._lock:
             items = [e for e in self._logs if e["level_no"] >= min_level]
-            return items[-max(1, min(limit, 400)) :]
+            return items[-max(1, min(limit, 1000)) :]
+
+    def clear_logs(self) -> dict[str, Any]:
+        with self._lock:
+            self._logs.clear()
+        return {"cleared": True}
 
     # ------------------------------------------------------------------
     # 托管节奏与执行控制
@@ -272,6 +514,7 @@ class GuiBackendService:
         with self._lock:
             if self.is_running():
                 return self.get_state()
+            self._sync_external_scripts_locked()
             if not self._tasks:
                 raise ValueError("执行队列为空，请先添加至少一个任务")
             for task in self._tasks:
@@ -415,8 +658,20 @@ class GuiBackendService:
     def add_task(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             self._ensure_not_running()
-            task = self._build_task_from_payload(payload)
+            task = build_task_from_payload(payload, script_store=self._script_store)
             self._tasks.append(task)
+            self._persist_queue()
+            state = self.get_state()
+        self._broadcast("state", state)
+        return state
+
+    def update_task(self, index: int, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            self._ensure_not_running()
+            if not (0 <= index < len(self._tasks)):
+                raise ValueError("任务索引越界")
+            task = build_task_from_payload(payload, script_store=self._script_store)
+            self._tasks[index] = task
             self._persist_queue()
             state = self.get_state()
         self._broadcast("state", state)
@@ -457,140 +712,25 @@ class GuiBackendService:
         self._broadcast("state", state)
         return state
 
-    def _build_task_from_payload(self, payload: dict[str, Any]) -> QueuedTask:
-        raw_type = str(payload.get("task_type", "")).strip()
-        cfg = payload.get("config") or {}
-        if not isinstance(cfg, dict):
-            cfg = {}
-        try:
-            task_type = TaskType(raw_type)
-        except ValueError as exc:
-            raise ValueError(f"不支持的任务类型: {raw_type}") from exc
-
-        if task_type is TaskType.CUSTOM_SCRIPT:
-            name = str(cfg.get("name", "")).strip()
-            script = self._script_store.get(name) if name else None
-            code = str(cfg.get("code", "")).strip() or (script.code if script else "")
-            if not name or not code:
-                raise ValueError("请选择或提供有效的自定义脚本")
-            validate_script(code)
-            return QueuedTask(
-                task_type=TaskType.CUSTOM_SCRIPT,
-                config=CustomScriptConfig(name=name, code=code),
-                config_mode=ConfigMode.SIMPLE,
-            )
-
-        if task_type is TaskType.EXPLORATION:
-            diff = "普通" if cfg.get("difficulty") == "普通" else "困难"
-            raw_buffs = cfg.get("target_buffs")
-            buffs = (
-                tuple(MonsterBuff(b) for b in raw_buffs)
-                if isinstance(raw_buffs, list) and raw_buffs
-                else None
-            )
-            return QueuedTask(
-                task_type=TaskType.EXPLORATION,
-                config=ExplorationConfig(
-                    difficulty=diff,
-                    max_chapters=max(0, int(cfg.get("max_chapters", 2))),
-                    stop_on_realm_tickets_full=bool(
-                        cfg.get("stop_on_realm_tickets_full", True)
-                    ),
-                    target_buffs=buffs,
-                    preset_team=str(cfg.get("preset_team", "") or "").strip(),
-                    bonuses=normalize_bonuses(cfg.get("bonuses")),
-                ),
-            )
-
-        if task_type is TaskType.REALM_RAID:
-            return QueuedTask(
-                task_type=TaskType.REALM_RAID,
-                config=RealmRaidConfig(
-                    max_rounds=max(0, int(cfg.get("max_rounds", 0))),
-                    max_attempts_per_target=max(
-                        1, int(cfg.get("max_attempts_per_target", 2))
-                    ),
-                    preset_team=str(cfg.get("preset_team", "") or "").strip(),
-                    bonuses=normalize_bonuses(cfg.get("bonuses")),
-                ),
-            )
-
-        if task_type is TaskType.SOUL_ZONE:
-            dungeon = SoulDungeon(str(cfg.get("dungeon", SoulDungeon.OROCHI.value)))
-            stage = str(cfg.get("stage", dungeon.default_stage)).strip() or dungeon.default_stage
-            return QueuedTask(
-                task_type=TaskType.SOUL_ZONE,
-                config=SoulZoneConfig(
-                    dungeon=dungeon,
-                    stage=stage,
-                    max_battles=max(0, int(cfg.get("max_battles", 20))),
-                    preset_team=str(cfg.get("preset_team", "") or "").strip(),
-                    bonuses=normalize_bonuses(cfg.get("bonuses")),
-                ),
-            )
-
-        if task_type is TaskType.AWAKENING_ZONE:
-            dungeon = normalize_awakening_dungeon(
-                str(cfg.get("dungeon", AwakeningDungeon.FIRE.value))
-            )
-            return QueuedTask(
-                task_type=TaskType.AWAKENING_ZONE,
-                config=AwakeningZoneConfig(
-                    dungeon=dungeon,
-                    stage=str(cfg.get("stage", "拾层")).strip() or "拾层",
-                    max_battles=max(0, int(cfg.get("max_battles", 20))),
-                    preset_team=str(cfg.get("preset_team", "") or "").strip(),
-                    bonuses=normalize_bonuses(cfg.get("bonuses")),
-                ),
-            )
-
-        if task_type is TaskType.SECRET_ZONE:
-            return QueuedTask(
-                task_type=TaskType.SECRET_ZONE,
-                config=SecretZoneConfig(
-                    zone_name=str(cfg.get("zone_name", "") or "").strip(),
-                    stage=str(cfg.get("stage", "") or "").strip(),
-                    max_battles=max(0, int(cfg.get("max_battles", 10))),
-                    preset_team=str(cfg.get("preset_team", "") or "").strip(),
-                ),
-            )
-
-        if task_type is TaskType.SHIKIGAMI_CHALLENGE:
-            return QueuedTask(
-                task_type=TaskType.SHIKIGAMI_CHALLENGE,
-                config=ShikigamiChallengeConfig(
-                    chapter_name=str(cfg.get("chapter_name", "") or "").strip(),
-                    shikigami_name=str(cfg.get("shikigami_name", "") or "").strip(),
-                    max_battles=max(0, int(cfg.get("max_battles", 1))),
-                    preset_team=str(cfg.get("preset_team", "") or "").strip(),
-                ),
-            )
-
-        if task_type is TaskType.WANTED_QUESTS:
-            return QueuedTask(
-                task_type=TaskType.WANTED_QUESTS,
-                config=WantedQuestsConfig(
-                    max_bounties=max(1, int(cfg.get("max_bounties", 4))),
-                    preset_team=str(cfg.get("preset_team", "") or "").strip(),
-                ),
-            )
-
-        team_name = str(cfg.get("team_name", "") or "").strip()
-        if not team_name:
-            raise ValueError("装备御魂任务需要填写预设阵容名")
-        return QueuedTask(
-            task_type=TaskType.EQUIP_SOULS,
-            config=EquipSoulsConfig(
-                team_name=team_name,
-                group_name=str(cfg.get("group_name", "") or "").strip(),
-            ),
-        )
-
     # ------------------------------------------------------------------
     # .oas 脚本库与实时语法检查 / 补全
     # ------------------------------------------------------------------
+    def _sync_external_scripts_locked(self) -> None:
+        if not self._script_store.reload_if_changed():
+            return
+        updated = False
+        for t in self._tasks:
+            if isinstance(t.config, CustomScriptConfig):
+                latest = self._script_store.get(t.config.name)
+                if latest is not None and latest.code != t.config.code:
+                    t.config = CustomScriptConfig(name=latest.name, code=latest.code)
+                    updated = True
+        if updated:
+            self._persist_queue()
+
     def list_scripts(self) -> list[dict[str, Any]]:
         with self._lock:
+            self._sync_external_scripts_locked()
             return [
                 {
                     "name": s.name,
@@ -603,6 +743,7 @@ class GuiBackendService:
 
     def get_script(self, name: str) -> Optional[dict[str, Any]]:
         with self._lock:
+            self._sync_external_scripts_locked()
             s = self._script_store.get(name)
             if s is None:
                 return None
@@ -624,7 +765,6 @@ class GuiBackendService:
         validate_script(code)
         with self._lock:
             saved = self._script_store.save(clean_name, code)
-            # 同步队列中同名自定义脚本代码
             for t in self._tasks:
                 if (
                     t.task_type is TaskType.CUSTOM_SCRIPT
@@ -633,29 +773,36 @@ class GuiBackendService:
                 ):
                     t.config = CustomScriptConfig(name=saved.name, code=saved.code)
             self._persist_queue()
-            return {
-                "name": saved.name,
-                "description": "",
-                "readonly": False,
-                "code": saved.code,
-            }
+            state = self.get_state()
+        self._broadcast("state", state)
+        return {
+            "name": saved.name,
+            "description": "",
+            "readonly": False,
+            "code": saved.code,
+        }
 
     def delete_script(self, name: str) -> bool:
         with self._lock:
             return bool(self._script_store.delete(name))
 
     def validate_dsl(self, code: str) -> dict[str, Any]:
+        if not code.strip():
+            return {"ok": True, "mode": "", "error": None}
         try:
             validate_script(code)
-            return {"ok": True, "error": None}
+            mode = "高层 .oas" if is_high_level_dsl(code) else "底层 IR"
+            return {"ok": True, "mode": mode, "error": None}
         except ScriptError as exc:
-            return {"ok": False, "error": str(exc)}
+            return {"ok": False, "mode": "", "error": str(exc)}
 
-    def complete_dsl(self, code: str, row: int, col: int) -> dict[str, Any]:
-        start_col, items = get_completions(code, row, col, explicit=True)
+    def complete_dsl(
+        self, code: str, row: int, col: int, *, explicit: bool = True
+    ) -> dict[str, Any]:
+        start_col, items = get_completions(code, row, col, explicit=explicit)
         hint = get_code_hint(code, row, col)
         return {
             "start_col": start_col,
             "hint": hint,
-            "items": [asdict(it) for it in items[:25]],
+            "items": [asdict(it) for it in items[:20]],
         }

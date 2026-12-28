@@ -1069,7 +1069,34 @@ def test_tui_select_overlay_preserves_full_cjk_option_labels() -> None:
     asyncio.run(_run())
 
 
+def test_tui_remote_control_modal_shortcut_preserves_layout(tmp_path) -> None:
+    """按 r 打开手机远程遥控弹窗，不破坏原有 TUI 主界面布局。"""
+    from onmyoji.tui.app import RemoteControlModal
 
+    async def _run() -> None:
+        app = OnmyojiTUI(
+            bot_factory=lambda: _FakeBot(Scene.COURTYARD),  # type: ignore[arg-type]
+            log_file=None,
+            scripts_file=tmp_path / "scripts.json",
+            queue_file=None,
+        )
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            # 原有主界面结构保持不变
+            assert app.query_one("#main-tabs", TabbedContent).active == "tab-dashboard"
+            assert app.query_one("#config-scroll") is not None
+            assert app.query_one("#queue-list", ListView) is not None
 
+            # 按 r 弹出远程遥控弹窗
+            await pilot.press("r")
+            await pilot.pause()
+            assert isinstance(app.screen, RemoteControlModal)
+            assert app.screen.query_one("#btn-remote-toggle", Button) is not None
+            assert app.screen.query_one("#remote-status-line") is not None
 
+            # Esc 正常关闭回到主界面
+            await pilot.press("escape")
+            await pilot.pause()
+            assert not isinstance(app.screen, RemoteControlModal)
 
+    asyncio.run(_run())

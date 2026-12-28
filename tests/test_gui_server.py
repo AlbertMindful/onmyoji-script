@@ -347,3 +347,147 @@ def test_start_and_stop_lifecycle_with_fake_bot(tmp_path: Path):
         assert service.get_state()["is_running"] is False
     finally:
         service.close()
+
+
+def test_health_meta_full_tui_parity_and_task_editing(tmp_path: Path):
+    service = GuiBackendService(
+        queue_file=tmp_path / "queue.json",
+        scripts_file=tmp_path / "scripts.json",
+        schedule_state_file=tmp_path / "schedule.json",
+        log_file=None,
+        attach_root_logger=False,
+    )
+    server_stub = _make_server_stub(service, token="tok-health", remote_enabled=True)
+    try:
+        # /api/health 无需鉴权，供 Rust 桌面端启动探测
+        st, _, health = _dispatch(server_stub, "GET", "/api/health", client_ip="192.168.1.9")
+        assert st == 200
+        assert health["ok"] is True
+
+        # /api/meta 提供与 TUI 一致的副本层数与 DSL 帮助文档
+        st, _, meta = _dispatch(server_stub, "GET", "/api/meta")
+        assert st == 200
+        assert "soul_dungeons" in meta and len(meta["soul_dungeons"]) >= 3
+        assert "awakening_stages" in meta and len(meta["awakening_stages"]) >= 5
+        assert "script_api_docs" in meta and "explore" in meta["script_api_docs"]
+
+        # 完整 TUI 参数对齐：探索副本（含目标 Buff、体力上限、预设阵容、自动加成）
+        st, _, state = _dispatch(
+            server_stub,
+            "POST",
+            "/api/queue/tasks",
+            payload={
+                "task_type": "exploration",
+                "config": {
+                    "difficulty": "困难",
+                    "max_chapters": 4,
+                    "max_stamina_consume": 120,
+                    "target_buffs": ["exp", "drop"],
+                    "buff_match_mode": "all",
+                    "stop_on_realm_tickets_full": False,
+                    "preset_team": "探索队",
+                    "bonuses": ["exp_100"],
+                },
+            },
+        )
+        assert st == 201
+        cfg = state["tasks"][0]["config"]
+        assert cfg["max_chapters"] == 4
+        assert cfg["max_stamina_consume"] == 120
+        assert set(cfg["target_buffs"]) == {"exp", "drop"}
+        assert cfg["buff_match_mode"] == "all"
+        assert cfg["stop_on_realm_tickets_full"] is False
+        assert cfg["preset_team"] == "探索队"
+        assert cfg["bonuses"] == ["exp_100"]
+
+        # 原地编辑队列项（PUT /api/queue/tasks/<idx>）
+        st, _, updated = _dispatch(
+            server_stub,
+            "PUT",
+            "/api/queue/tasks/0",
+            payload={
+                "task_type": "soul_zone",
+                "config": {
+                    "dungeon": "orochi",
+                    "stage": "魂王",
+                    "max_battles": 25,
+                    "bonuses": ["soul"],
+                },
+            },
+        )
+        assert st == 200
+        assert updated["tasks"][0]["task_type"] == "soul_zone"
+        assert updated["tasks"][0]["config"]["stage"] == "魂王"
+        assert updated["tasks"][0]["config"]["max_battles"] == 25
+
+        # 清空日志接口
+        st, _, cleared = _dispatch(server_stub, "DELETE", "/api/logs")
+        assert st == 200
+        assert cleared["cleared"] is True
+
+        # 补全接口支持 explicit 参数
+        st, _, comp = _dispatch(
+            server_stub,
+            "POST",
+            "/api/scripts/complete",
+            payload={"code": "explore.", "row": 0, "col": 8, "explicit": True},
+        )
+        assert st == 200
+        assert len(comp["items"]) >= 1
+    finally:
+        service.close()
+
+
+def test_tui_remote_bridge_controls_live_tui(tmp_path: Path):
+    import asyncio
+    from onmyoji.gui_server import TuiRemoteBridge
+    from onmyoji.tui import OnmyojiTUI
+
+    async def _run() -> None:
+        app = OnmyojiTUI(
+            bot_factory=lambda: None,  # type: ignore[arg-type]
+            log_file=None,
+            scripts_file=tmp_path / "scripts.json",
+            queue_file=tmp_path / "queue.json",
+        )
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            bridge = TuiRemoteBridge(app)
+            server_stub = _make_server_stub(bridge, remote_enabled=True)
+
+            # 在后台线程模拟 HTTP 请求（与真实 HttpServer 线程模型一致）
+            def _call(method: str, path: str, payload: dict[str, Any] | None = None):
+                return _dispatch(server_stub, method, path, payload=payload)
+
+            st, _, state = await asyncio.to_thread(_call, "GET", "/api/state")
+            assert st == 200
+            assert state["tasks"] == []
+
+            st, _, state = await asyncio.to_thread(
+                _call,
+                "POST",
+                "/api/queue/tasks",
+                {"task_type": "realm_raid", "config": {"max_rounds": 2}},
+            )
+            assert st == 201
+            assert len(state["tasks"]) == 1
+            assert len(app._tasks) == 1
+
+            st, _, state = await asyncio.to_thread(
+                _call, "PUT", "/api/schedule", {"profile": "heavy"}
+            )
+            assert st == 200
+            assert state["schedule_profile"] == "event"
+            assert state["schedule_profile_label"] == "重度"
+
+            st, _, state = await asyncio.to_thread(
+                _call, "PUT", "/api/queue/options", {"return_to_courtyard": False}
+            )
+            assert st == 200
+            assert state["return_to_courtyard"] is False
+
+            st, _, state = await asyncio.to_thread(_call, "DELETE", "/api/queue")
+            assert st == 200
+            assert len(app._tasks) == 0
+
+    asyncio.run(_run())

@@ -1,0 +1,14 @@
+{
+  "name": "onmyoji-desktop",
+  "version": "0.2.0",
+  "private": true,
+  "description": "阴阳师 · 托管控制台跨平台 Rust 桌面客户端（Tauri v2）",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0"
+  }
+}

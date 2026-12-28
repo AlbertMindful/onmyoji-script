@@ -15,7 +15,6 @@ import subprocess
 from typing import Any, Optional
 from urllib.parse import parse_qs, unquote, urlparse
 
-from onmyoji.gui_server.service import GuiBackendService
 from onmyoji.logger import get_logger
 
 logger = get_logger("gui_server.http")
@@ -42,7 +41,6 @@ def discover_remote_hosts() -> list[str]:
         if ip not in found:
             found.append(ip)
 
-    # 1. 默认出网路由 IP（通常为 Wi-Fi 局域网 IP）
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("8.8.8.8", 80))
@@ -50,7 +48,6 @@ def discover_remote_hosts() -> list[str]:
     except OSError:
         pass
 
-    # 2. 解析本机网卡（兼容 macOS/Linux 捕捉 Tailscale 100.x.x.x 及多网卡）
     for cmd in (["ifconfig"], ["ip", "-4", "addr"]):
         try:
             proc = subprocess.run(
@@ -81,7 +78,7 @@ class GuiHTTPServer(ThreadingHTTPServer):
     def __init__(
         self,
         server_address: tuple[str, int],
-        service: GuiBackendService,
+        service: Any,
         *,
         token: str,
         remote_enabled: bool,
@@ -225,6 +222,10 @@ class _GuiRequestHandler(BaseHTTPRequestHandler):
             self._serve_static(path)
             return
 
+        if path == "/api/health":
+            self._send_json({"ok": True})
+            return
+
         if not self._check_auth(query):
             self._send_error_json(HTTPStatus.UNAUTHORIZED, "需要有效的远程配对令牌")
             return
@@ -236,8 +237,11 @@ class _GuiRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/state":
             self._send_json(svc.get_state())
             return
+        if path == "/api/meta":
+            self._send_json(svc.get_meta())
+            return
         if path == "/api/logs":
-            limit = int(query.get("limit", ["120"])[0])
+            limit = int(query.get("limit", ["200"])[0])
             min_level = int(query.get("min_level", ["20"])[0])
             self._send_json({"logs": svc.get_logs(min_level=min_level, limit=limit)})
             return
@@ -316,6 +320,7 @@ class _GuiRequestHandler(BaseHTTPRequestHandler):
                         str(body.get("code", "")),
                         int(body.get("row", 0)),
                         int(body.get("col", 0)),
+                        explicit=bool(body.get("explicit", True)),
                     )
                 )
                 return
@@ -350,6 +355,10 @@ class _GuiRequestHandler(BaseHTTPRequestHandler):
                     svc.set_return_to_courtyard(bool(body.get("return_to_courtyard", True)))
                 )
                 return
+            if path.startswith("/api/queue/tasks/"):
+                idx = int(path[len("/api/queue/tasks/") :])
+                self._send_json(svc.update_task(idx, body))
+                return
             if path.startswith("/api/scripts/"):
                 name = unquote(path[len("/api/scripts/") :])
                 saved = svc.save_script(
@@ -376,6 +385,9 @@ class _GuiRequestHandler(BaseHTTPRequestHandler):
 
         svc = self.server.service
         try:
+            if path == "/api/logs":
+                self._send_json(svc.clear_logs())
+                return
             if path == "/api/queue":
                 self._send_json(svc.clear_queue())
                 return
@@ -399,7 +411,7 @@ class _GuiRequestHandler(BaseHTTPRequestHandler):
 
 
 def create_gui_server(
-    service: GuiBackendService,
+    service: Any,
     *,
     host: str = "127.0.0.1",
     port: int = 17890,

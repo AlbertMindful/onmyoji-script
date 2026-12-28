@@ -4,7 +4,10 @@
 
 ## 核心能力
 
-- **Textual TUI 与极简 Web/PWA 控制台**：支持本地终端 TUI 与零依赖现代桌面/手机远程遥控 GUI（SSE 实时同步、深浅色主题、三档托管节奏、队列与 `.oas` 脚本工坊）。
+- **全平台控制台（Rust 桌面端 / Web PWA / Textual TUI）**：
+  - **Rust 桌面客户端（Tauri v2，`desktop/`）**：原生窗口承载现代 GUI，自动托管本地 Python 后端与生命周期。
+  - **Web / PWA 控制台（`scripts/gui.py`）**：与 TUI 100% 参数与功能对齐，包含完整 `.oas` 语法高亮、代码补全、实时校验、内置文档抽屉与手机远程遥控。
+  - **Textual TUI（`scripts/tui.py`）**：保持原有终端布局不变，新增 `r` 快捷键一键开启/关闭手机远程遥控（局域网 / Tailscale 实时同步队列与日志）。
 - **全流程日常与副本**：支持探索、结界突破、御魂（八岐大蛇/业原火/日轮/永生之海）、觉醒、秘闻、式神挑战、悬赏封印、装备预设御魂，以及自动领邮件（含万华牌）与跨任务加成自动开关。
 - **零配置全自动托管**：按所选节奏档位自动分配每日活跃预算、多段上线与夜间弹性睡眠；离线/休眠期自动关闭加成与游戏进程并在下个活跃窗口自动拉起续跑，支持高强度次日回血、后期疲劳衰减与重度档连跑防忘关降级。
 - **`.oas` 自动化 DSL**：支持参数化、循环、`schedule <light|medium|heavy>` 档位切换、跨场景资源探测与内置工作流复用，附带 LSP 语言服务与 Neovim 语法支持。
@@ -18,15 +21,28 @@
 python3.12 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 
-# 启动极简现代 GUI 控制台（自动打开浏览器）
+# 启动现代 GUI 控制台（自动打开浏览器）
 .venv/bin/python scripts/gui.py
 
 # 开启局域网 / Tailscale 手机远程遥控（支持 PWA 添加到主屏幕）
 .venv/bin/python scripts/gui.py --remote
 
-# 启动终端 TUI 控制台
+# 启动终端 TUI 控制台（在 TUI 中按 r 可直接开关手机远程遥控）
 .venv/bin/python scripts/tui.py
 ```
+
+### Rust 原生桌面客户端（Tauri v2）
+
+需安装 Rust 工具链（`rustup`）与 `pnpm` / `npm`：
+
+```bash
+cd desktop
+pnpm install
+pnpm tauri dev    # 开发运行
+pnpm tauri build  # 打包为 macOS .app / Windows .exe / Linux AppImage
+```
+
+> 启动桌面端时设置 `ONMYOJI_REMOTE=1` 可同时开启手机远程遥控；未在仓库目录运行时可通过 `ONMYOJI_ROOT` 指定项目路径。
 
 多设备时可通过环境变量指定目标 ADB 地址：
 
