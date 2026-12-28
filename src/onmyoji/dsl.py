@@ -75,17 +75,26 @@ params:
     reserve  = 300 stamina
     duration = 2h
 
+# 托管节奏档位：light（轻度）/ auto（自动）/ event（活动）
+schedule auto
+
+# elapsed 为有效活跃耗时（自动扣除离线/休眠/暂停）；如需按真实时间或时刻停止，可组合：
+# stop when elapsed >= duration or spent >= budget or wall_elapsed >= 24h or after 23:30
 stop when elapsed >= duration or spent >= budget
 keep reserve
 
 whenever tickets full:
-    raid with "默认/结界突破" until tickets == 0
+    raid with "默认/结界突破" until tickets empty
+
+# 时钟区间示例（支持跨午夜，如 between 23:00 and 07:00）：
+# whenever between 12:00 and 14:00:
+#     wanted with "默认/悬赏"
 
 repeat:
     explore hard (exp, drop) with "默认/探索" for 2 chapters
 
 finally:
-    log f"完成: 战斗 {battles} 场, 耗体 {stamina_spent}, 耗时 {elapsed_minutes:.1f}m"
+    log f"完成: 战斗 {battles} 场, 耗体 {stamina_spent}, 活跃 {elapsed_minutes:.1f}m / 墙上 {wall_elapsed_minutes:.1f}m"
     return courtyard
 """
 

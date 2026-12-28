@@ -6,9 +6,9 @@
 3. 进入结界突破，完成 1 次结界突破攻打；
 4. 自动关闭结界突破并返回庭院（Courtyard）。
 
-运行方式（确保 MuMu 模拟器已连接 ADB）：
+运行方式（确保模拟器已连接 ADB，默认自动使用 evdev 拟人触控并支持三档托管节奏）：
     .venv/bin/python scripts/demo_daily_routine.py
-    .venv/bin/python scripts/demo_daily_routine.py --buff exp --difficulty 困难
+    .venv/bin/python scripts/demo_daily_routine.py --buff exp --difficulty 困难 --schedule auto
 """
 
 from __future__ import annotations
@@ -17,13 +17,13 @@ import argparse
 import time
 from typing import Callable, Literal, Optional
 
-import adbutils
-
 from onmyoji.bot import Bot
 from onmyoji.capturer import ADBCapturer
-from onmyoji.controller import ADBController
+from onmyoji.controller import create_controller
+from onmyoji.device import connect_adb_device
 from onmyoji.exceptions import TargetNotNavigatedError
 from onmyoji.logger import DEFAULT_LOG_FILE, get_logger, setup_logging
+from onmyoji.scheduler import AutoScheduleManager, normalize_schedule_profile
 from onmyoji.tasks import (
     ExplorationConfig,
     ExplorationRunner,
@@ -246,6 +246,12 @@ def parse_args() -> argparse.Namespace:
         help="日志输出级别（默认：INFO）",
     )
     parser.add_argument(
+        "--schedule",
+        choices=("light", "auto", "event"),
+        default="auto",
+        help="托管节奏档位：light（轻度）/ auto（自动）/ event（活动），默认 auto",
+    )
+    parser.add_argument(
         "--log-file",
         default=str(DEFAULT_LOG_FILE),
         help=f"日志文件路径（默认：{DEFAULT_LOG_FILE}；传空字符串禁用文件日志）",
@@ -259,18 +265,29 @@ def main() -> None:
         level=args.log_level,
         log_file=args.log_file or None,
     )
-    device = adbutils.device()
-    bot = Bot(ADBCapturer(device), ADBController(device))
+    profile = normalize_schedule_profile(args.schedule)
+    schedule_mgr = AutoScheduleManager(profile=profile)
+    logger.info(
+        "托管节奏档位: %s（今日计划活跃约 %.1fh）",
+        profile.label,
+        schedule_mgr.expected_daily_active_hours,
+    )
+    device = connect_adb_device()
+    bot = Bot(ADBCapturer(device), create_controller(device))
 
     target_buffs = (
         tuple(_BUFF_MAP[b] for b in args.buff) if args.buff else None
     )
-    run_demo_routine(
-        bot,
-        chapter_entry=Point(args.chapter_x, args.chapter_y),
-        difficulty=args.difficulty,
-        target_buffs=target_buffs,
-    )
+    try:
+        run_demo_routine(
+            bot,
+            chapter_entry=Point(args.chapter_x, args.chapter_y),
+            difficulty=args.difficulty,
+            target_buffs=target_buffs,
+        )
+    finally:
+        schedule_mgr.account_active_time()
+        schedule_mgr.save_state()
 
 
 if __name__ == "__main__":

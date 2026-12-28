@@ -11,13 +11,22 @@ params:
     soul_team    = "御魂/魂土"
     sougenbi_team = "御魂/业原火"
 
-# 全局硬约束：超时或超体力预算时自动收尾，并始终保留 reserve 体力底线
+# 托管节奏档位：light（轻度）/ auto（自动）/ event（活动）
+schedule auto
+
+# 全局硬约束：elapsed 为有效活跃耗时（自动扣除离线与夜间休眠），同时始终保留 reserve 体力底线
+# 如需结合真实墙上耗时或时刻兜底，可写成：
+# stop when elapsed >= duration or spent >= budget or wall_elapsed >= 24h or after 23:30
 stop when elapsed >= duration or spent >= budget
 keep reserve
 
 # 全局响应式守卫：任意阶段突破券满时，优先切队清完结界突破
 whenever tickets full:
     raid with raid_team attempts 2 until tickets empty
+
+# 时钟窗口守卫示例（支持跨午夜，如 between 23:00 and 07:00）：
+# whenever between 12:00 and 14:00:
+#     raid with raid_team until tickets empty
 
 # 主循环：困难探索与御魂轮换，御魂满仓时自动回退去探索攒券
 repeat:
@@ -31,5 +40,5 @@ on stamina_low:
     sougenbi "痴之阵" with sougenbi_team for 10 battles
 
 finally:
-    log(f"日常托管完成：共 {battles} 场，消耗体力 {stamina_spent}，用时 {elapsed_minutes:.1f}m")
+    log(f"日常托管完成：共 {battles} 场，消耗体力 {stamina_spent}，活跃 {elapsed_minutes:.1f}m / 墙上 {wall_elapsed_minutes:.1f}m")
     return courtyard
