@@ -4017,7 +4017,7 @@ _HIGH_LEVEL_TOP_COMPLETIONS: tuple[CompletionItem, ...] = (
     CompletionItem("task", "task ", "keyword", "block", "定义可复用高层子任务，如 task farm_souls:"),
     CompletionItem("on", "on ", "keyword", "event", "事件处理块或行内兜底（on stamina_low: / on storage_full -> ...）"),
     CompletionItem("finally:", "finally:", "keyword", "block", "脚本结束前始终执行的收尾块（如 return courtyard）"),
-    CompletionItem("explore", "explore ", "task", "action", "探索副本：explore [hard|normal] [(exp, drop)] [with '阵容'] [for N chapters|battles | until ...]"),
+    CompletionItem("explore", "explore ", "task", "action", "探索副本（需显式写终止条件）：explore [hard|normal] [(exp, drop)] [with '阵容'] <for N chapters|battles | until ... | while ...>"),
     CompletionItem("raid", "raid ", "task", "action", "结界突破：raid [with '阵容'] [attempts N] [leave N tickets] [for N rounds|battles | until ...]"),
     CompletionItem("orochi", "orochi ", "task", "action", "八岐大蛇：orochi '悲鸣' [with '阵容'] [for N battles | until ...]"),
     CompletionItem("himiko", "himiko ", "task", "action", "日轮之陨：himiko '日蚀' [with '阵容'] [for N battles | until ...]"),
@@ -4209,7 +4209,7 @@ _HL_CLAUSE_HINTS: dict[str, str] = {
     "task": "语法: task <名称>:  定义可复用高层子任务，之后用 `run <名称>` 或直接 `<名称>` 调用",
     "on": "语法: 顶层 `on stamina_low:` 或动作缩进下 `on storage_full -> <兜底动作>`",
     "finally": "语法: finally:  脚本结束前始终执行（常放 log / return courtyard）",
-    "explore": "语法: explore [hard|normal] [(exp, drop)] [with \"分组/阵容\"] [bonus (exp100, coin100)] [for N chapters|battles | until/while 条件]",
+    "explore": "语法: explore [hard|normal] [(exp, drop)] [with \"分组/阵容\"] [bonus (exp100, coin100)] <for N chapters|battles | until/while 条件>（必须显式指定终止条件）",
     "raid": "语法: raid [with \"分组/阵容\"] [bonus coin100] [attempts N] [leave N tickets] [for N rounds|battles | until/while 条件]",
     "orochi": "语法: orochi \"悲鸣\" [with \"分组/阵容\"] [bonus soul] [for N battles | until/while 条件]",
     "himiko": "语法: himiko \"日蚀\" [with \"分组/阵容\"] [bonus (soul, coin100)] [for N battles | until/while 条件]",
@@ -4938,7 +4938,7 @@ repeat:
 
 ## 3. 核心玩法动作（自然短语）
 
-- **探索副本**：`explore [hard|normal] [(exp, drop)] [with "分组/阵容"] [bonus (exp100, coin100)] [for N chapters|battles | until/while 条件]`
+- **探索副本**（必须显式写终止条件）：`explore [hard|normal] [(exp, drop)] [with "分组/阵容"] [bonus (exp100, coin100)] <for N chapters|battles | until/while 条件>`
   - Buff 支持 `(exp)`、`(coin)`、`(drop)` 或组合 `(exp, drop)`。
 - **结界突破**：`raid [with "分组/阵容"] [bonus coin100] [attempts N] [leave N tickets] [for N rounds|battles | until/while 条件]`
   - `attempts N`：同一目标最多重试 N 次；`leave N tickets`：保留 N 张突破券。

@@ -329,7 +329,7 @@ params:
 stop when spent >= budget
 
 repeat:
-    explore hard (exp, drop) with "默认/探索"
+    explore hard (exp, drop) with "默认/探索" for 1 chapter
 """
     compiled = compile_high_level_dsl(code)
     assert "max_stamina=max(1, int((budget) - stamina_spent))" in compiled
@@ -369,7 +369,7 @@ repeat:
     and_code = """\
 stop when tickets == 0 and spent >= 100 stamina
 
-explore hard (exp)
+explore hard (exp) for 1 chapter
 """
     and_compiled = compile_high_level_dsl(and_code)
     assert "max_stamina=" not in and_compiled
@@ -590,6 +590,33 @@ finally:
     with pytest.raises(ManualAbort):
         interp.execute(code)
     assert courtyard_called[0] is False
+
+
+def test_explore_requires_explicit_stop_clause_and_controls_stop_on_full() -> None:
+    """High-level `explore` must specify for/until/while and disable implicit stop_on_full unless requested."""
+    for bare in ("explore\n", "explore hard\n", 'explore hard (exp) with "默认/探索"\n'):
+        with pytest.raises(HighLevelSyntaxError, match="explicit stop clause"):
+            compile_high_level_dsl(bare)
+
+    # Explicit chapter count without tickets_full disables implicit stop_on_full
+    compiled_for = compile_high_level_dsl('explore hard (exp) for 3 chapters\n')
+    assert "chapters=3" in compiled_for
+    assert "stop_on_full=False" in compiled_for
+
+    # Explicit until without tickets_full also disables implicit stop_on_full
+    compiled_until_stamina = compile_high_level_dsl('explore hard until spent >= 100 stamina\n')
+    assert "stop_on_full=False" in compiled_until_stamina
+
+    # Explicit `until tickets full` keeps stop_on_full=True for prompt mid-chapter stop
+    compiled_until_tickets = compile_high_level_dsl('explore hard until tickets full\n')
+    assert "stop_on_full=False" not in compiled_until_tickets
+
+    # `whenever tickets full:` also keeps stop_on_full=True so the guard can fire mid-chapter
+    compiled_whenever = compile_high_level_dsl(
+        "whenever tickets full:\n    raid\n\nexplore hard for 2 chapters\n"
+    )
+    assert "stop_on_full=False" not in compiled_whenever
+
 
 
 

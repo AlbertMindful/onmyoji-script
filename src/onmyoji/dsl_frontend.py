@@ -972,8 +972,13 @@ class _Compiler:
                 extra.append("stamina_low")
             return f"({lowered}) and not ({' or '.join(extra)})"
 
-        # 1. `explore [hard|normal] [(exp, drop)] [with ...] [bonus ...] [for N chapters|battles | until ... | while ...]`
+        # 1. `explore [hard|normal] [(exp, drop)] [with ...] [bonus ...] <for N chapters|battles | until ... | while ...>`
         if head == "explore":
+            if for_count is None and until_cond is None and while_cond is None:
+                raise HighLevelSyntaxError(
+                    f"Line {lineno}: 'explore' requires an explicit stop clause "
+                    "(use 'for N chapters|battles', 'until <cond>', or 'while <cond>')"
+                )
             kwargs: list[str] = []
             for p in positional:
                 if p in ("hard", "normal"):
@@ -1010,6 +1015,15 @@ class _Compiler:
                     raise HighLevelSyntaxError(
                         f"Line {lineno}: Unsupported unit '{for_unit}' for explore (use chapters or battles)"
                     )
+            lowered_until = _lower_expr(until_cond) if until_cond is not None else ""
+            lowered_while = _lower_expr(while_cond) if while_cond is not None else ""
+            wants_ticket_full_stop = (
+                "tickets_full" in lowered_until
+                or "tickets_full" in lowered_while
+                or any("tickets_full" in cond for cond, _ in self.whenever_blocks)
+            )
+            if not wants_ticket_full_stop:
+                kwargs.append("stop_on_full=False")
             if until_cond is not None:
                 args_str = ", ".join([_wrap_until(until_cond), *kwargs])
                 return f"explore.run_until({args_str})", True
