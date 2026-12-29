@@ -1,8 +1,16 @@
 (() => {
   const TOKEN_KEY = "onmyoji_gui_token";
-  const THEME_KEY = "onmyoji_gui_theme";
+  const LOOK_KEY = "onmyoji_gui_look";
   const VIM_KEY = "onmyoji_gui_vim";
-  const SCRIPT_PREFIX = "script:";
+  const PRESETS_KEY = "onmyoji_gui_presets";
+
+  const LOOKS = {
+    sky: { label: "晴空渐变", scheme: "light", themeColor: "#b0cef3" },
+    night: { label: "夜色渐变", scheme: "dark", themeColor: "#0a1731" },
+    light: { label: "纯白", scheme: "light", themeColor: "#f5f7fc" },
+    dark: { label: "纯黑", scheme: "dark", themeColor: "#000000" },
+  };
+  const LOOK_ORDER = ["sky", "night", "light", "dark"];
 
   const DEFAULT_SOUL_DUNGEONS = [
     {
@@ -10,31 +18,96 @@
       label: "八岐大蛇",
       default_stage: "悲鸣",
       stages: [
-        { label: "壹层", value: "壹层" },
-        { label: "贰层", value: "贰层" },
-        { label: "叁层", value: "叁层" },
-        { label: "肆层", value: "肆层" },
-        { label: "伍层", value: "伍层" },
-        { label: "陆层", value: "陆层" },
-        { label: "柒层", value: "柒层" },
-        { label: "捌层", value: "捌层" },
-        { label: "玖层", value: "玖层" },
-        { label: "拾层", value: "拾层" },
-        { label: "悲鸣", value: "悲鸣" },
-        { label: "神罚", value: "神罚" },
-      ],
+        "壹层", "贰层", "叁层", "肆层", "伍层", "陆层", "柒层", "捌层", "玖层", "拾层", "悲鸣", "神罚",
+      ].map((s) => ({ label: s, value: s })),
     },
-    { value: "业原火", label: "业原火", default_stage: "痴之阵", stages: [{ label: "贪之阵", value: "贪之阵" }, { label: "嗔之阵", value: "嗔之阵" }, { label: "痴之阵", value: "痴之阵" }] },
-    { value: "日轮之陨", label: "日轮之陨", default_stage: "参层", stages: [{ label: "壹层", value: "壹层" }, { label: "贰层", value: "贰层" }, { label: "参层", value: "参层" }] },
-    { value: "永生之海", label: "永生之海", default_stage: "肆层", stages: [{ label: "壹层", value: "壹层" }, { label: "贰层", value: "贰层" }, { label: "叁层", value: "叁层" }, { label: "肆层", value: "肆层" }] },
+    { value: "业原火", label: "业原火", default_stage: "痴之阵", stages: ["贪之阵", "嗔之阵", "痴之阵"].map((s) => ({ label: s, value: s })) },
+    { value: "日轮之陨", label: "日轮之陨", default_stage: "参层", stages: ["壹层", "贰层", "参层"].map((s) => ({ label: s, value: s })) },
+    { value: "永生之海", label: "永生之海", default_stage: "肆层", stages: ["壹层", "贰层", "叁层", "肆层"].map((s) => ({ label: s, value: s })) },
   ];
 
   const DEFAULT_AWAKENING_STAGES = [
     "壹层", "贰层", "叁层", "肆层", "伍层", "陆层", "柒层", "捌层", "玖层", "拾层",
   ].map((s) => ({ label: s, value: s }));
 
+  const ICONS = {
+    exploration: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>',
+    realm_raid: '<svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+    soul_zone: '<svg viewBox="0 0 24 24"><path d="M12 2c2.5 3.5 6 6.5 6 11a6 6 0 1 1-12 0c0-2.5 1.2-4.8 3-6.8.2 1.8 1.2 2.8 2 3.2C11.2 6.8 11.4 4.2 12 2z"/></svg>',
+    awakening_zone: '<svg viewBox="0 0 24 24"><polygon points="12 2 15 9 22 12 15 15 12 22 9 15 2 12 9 9 12 2"/></svg>',
+    wanted_quests: '<svg viewBox="0 0 24 24"><path d="M8 2h8l4 4v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><line x1="8" y1="10" x2="16" y2="10"/><line x1="8" y1="14" x2="14" y2="14"/></svg>',
+    secret_zone: '<svg viewBox="0 0 24 24"><path d="M4 20h16"/><path d="M6 20V8l6-4 6 4v12"/><path d="M10 20v-6h4v6"/></svg>',
+    shikigami_challenge: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg>',
+    equip_souls: '<svg viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
+    custom_script: '<svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
+    chevron: '<svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>',
+  };
+
+  const TASK_CATALOG = [
+    {
+      type: "exploration",
+      group: "daily",
+      label: "探索副本",
+      defaults: { difficulty: "困难", max_chapters: 2, max_stamina_consume: null, target_buffs: [], preset_team: "", bonuses: [], stop_on_realm_tickets_full: true },
+      format: (c) => `${c.difficulty || "困难"} · ${Number(c.max_chapters || 0) === 0 ? "不限轮数" : `${c.max_chapters}轮`}${c.preset_team ? ` · ${c.preset_team}` : ""}`,
+    },
+    {
+      type: "realm_raid",
+      group: "daily",
+      label: "结界突破",
+      defaults: { max_rounds: 0, max_attempts_per_target: 2, min_tickets: 1, refresh_on_target_failed: true, preset_team: "", bonuses: [] },
+      format: (c) => `${Number(c.max_rounds || 0) === 0 ? "清光突破券" : `${c.max_rounds}轮`}${c.preset_team ? ` · ${c.preset_team}` : ""}`,
+    },
+    {
+      type: "soul_zone",
+      group: "daily",
+      label: "御魂副本",
+      defaults: { dungeon: "八岐大蛇", stage: "悲鸣", max_battles: 20, max_stamina_consume: null, preset_team: "", bonuses: [], stop_on_storage_full: true },
+      format: (c) => `${c.dungeon || "八岐大蛇"}·${c.stage || "悲鸣"} · ${Number(c.max_battles || 0) === 0 ? "不限" : `${c.max_battles}场`}`,
+    },
+    {
+      type: "awakening_zone",
+      group: "daily",
+      label: "觉醒材料",
+      defaults: { dungeon: "火麒麟", stage: "拾层", max_battles: 20, max_stamina_consume: null, preset_team: "", bonuses: [] },
+      format: (c) => `${c.dungeon || "火麒麟"}·${c.stage || "拾层"} · ${Number(c.max_battles || 0) === 0 ? "不限" : `${c.max_battles}场`}`,
+    },
+    {
+      type: "wanted_quests",
+      group: "daily",
+      label: "悬赏封印",
+      defaults: { max_bounties: 4, max_battles: 0, preset_team: "", skip_demon_seal: true, allow_challenge_ticket: true },
+      format: (c) => `最多 ${c.max_bounties ?? 4} 项${c.skip_demon_seal === false ? "" : " · 跳过妖气"}`,
+    },
+    {
+      type: "secret_zone",
+      group: "other",
+      label: "秘闻副本",
+      defaults: { zone_name: "", stage: "", max_battles: 10, preset_team: "", stop_on_defeat: true },
+      format: (c) => `${c.zone_name || "每周秘闻"}${c.stage ? `·${c.stage}` : ""} · ${Number(c.max_battles || 0) === 0 ? "不限" : `${c.max_battles}次`}`,
+    },
+    {
+      type: "shikigami_challenge",
+      group: "other",
+      label: "式神挑战",
+      defaults: { chapter_name: "", shikigami_name: "", max_battles: 1, preset_team: "" },
+      format: (c) => `${c.shikigami_name || "当前式神"} · ${c.max_battles ?? 1}次`,
+    },
+    {
+      type: "equip_souls",
+      group: "other",
+      label: "装备御魂",
+      defaults: { group_name: "", team_name: "" },
+      format: (c) => (c.team_name ? `${c.group_name ? `${c.group_name}/` : ""}${c.team_name}` : "点右侧设置阵容"),
+    },
+  ];
+
+  const TASK_BY_TYPE = Object.fromEntries(TASK_CATALOG.map((t) => [t.type, t]));
+
   const state = {
     token: "",
+    look: "sky",
+    overviewTab: "all",
     snapshot: null,
     meta: {
       soul_dungeons: DEFAULT_SOUL_DUNGEONS,
@@ -42,11 +115,13 @@
       script_api_docs: "",
       log_file: "",
     },
+    presets: {},
     scripts: [],
     defaultTemplate: "",
     selectedScript: null,
     isNewScript: false,
-    editingTaskIndex: null,
+    modalTaskType: null,
+    modalEditIndex: null,
     logs: [],
     sse: null,
     reconnectTimer: null,
@@ -83,7 +158,27 @@
     void el.offsetWidth;
     el.style.animation = "";
     clearTimeout(state.toastTimer);
-    state.toastTimer = setTimeout(() => el.classList.add("hidden"), 2600);
+    state.toastTimer = setTimeout(() => el.classList.add("hidden"), 2500);
+  }
+
+  function loadPresets() {
+    try {
+      state.presets = JSON.parse(localStorage.getItem(PRESETS_KEY) || "{}") || {};
+    } catch {
+      state.presets = {};
+    }
+  }
+
+  function savePreset(taskType, config) {
+    state.presets[taskType] = Object.assign({}, config);
+    try {
+      localStorage.setItem(PRESETS_KEY, JSON.stringify(state.presets));
+    } catch {}
+  }
+
+  function getTaskPreset(taskType) {
+    const def = TASK_BY_TYPE[taskType]?.defaults || {};
+    return Object.assign({}, def, state.presets[taskType] || {});
   }
 
   function initToken() {
@@ -99,11 +194,20 @@
     state.token = localStorage.getItem(TOKEN_KEY) || "";
   }
 
-  function applyTheme(theme) {
-    document.documentElement.setAttribute("data-theme", theme);
-    localStorage.setItem(THEME_KEY, theme);
-    const label = $("#theme-label");
-    if (label) label.textContent = theme === "dark" ? "浅色主题" : "深色主题";
+  function applyLook(lookKey) {
+    const key = LOOKS[lookKey] ? lookKey : "sky";
+    const meta = LOOKS[key];
+    state.look = key;
+    document.documentElement.setAttribute("data-look", key);
+    document.documentElement.setAttribute("data-scheme", meta.scheme);
+    localStorage.setItem(LOOK_KEY, key);
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) themeMeta.setAttribute("content", meta.themeColor);
+    const label = $("#look-label");
+    if (label) label.textContent = meta.label;
+    $$(".look-option[data-look-set]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.lookSet === key);
+    });
   }
 
   async function apiFetch(path, options = {}) {
@@ -133,7 +237,7 @@
   }
 
   // ------------------------------------------------------------------
-  // 滑动导航与分段器动画定位
+  // 导航与分段器定位
   // ------------------------------------------------------------------
   function syncNavIndicator() {
     const indicator = $("#nav-indicator");
@@ -171,6 +275,17 @@
     }
   }
 
+  function switchOverviewTab(tab) {
+    state.overviewTab = tab;
+    $$(".pill-tab[data-overview-tab]").forEach((btn) => {
+      const active = btn.dataset.overviewTab === tab;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    $("#panel-all-tasks").classList.toggle("active", tab === "all");
+    $("#panel-selected-tasks").classList.toggle("active", tab === "selected");
+  }
+
   // ------------------------------------------------------------------
   // 实时状态渲染
   // ------------------------------------------------------------------
@@ -194,8 +309,8 @@
     $("#status-pill-text").textContent = stateLabel;
 
     const hero = $("#hero-card");
-    hero.className = `card hero-card state-${pillClass}`;
-    $("#hero-scene").textContent = `当前场景 · ${snap.current_scene || "—"}`;
+    hero.className = `glass-panel telemetry-bar state-${pillClass}`;
+    $("#hero-scene").textContent = `场景 · ${snap.current_scene || "—"}`;
     $("#hero-reason").textContent = `上次停止 · ${snap.last_stop_reason || "—"}`;
     $("#hero-progress").textContent = progress;
     $("#hero-task").textContent = snap.current_task_name
@@ -225,20 +340,20 @@
     const startStopIcon = startStopBtn.querySelector(".btn-icon");
     const startStopLabel = $("#btn-start-stop-label");
     if (snap.run_state === "stopping") {
-      startStopBtn.className = "danger-btn";
+      startStopBtn.className = "danger-pill";
       startStopBtn.disabled = true;
       startStopIcon.textContent = "…";
       startStopLabel.textContent = "正在停止";
     } else if (snap.is_running) {
-      startStopBtn.className = "danger-btn";
+      startStopBtn.className = "danger-pill";
       startStopBtn.disabled = false;
       startStopIcon.textContent = "■";
       startStopLabel.textContent = "停止";
     } else {
-      startStopBtn.className = "primary-btn";
+      startStopBtn.className = "primary-pill";
       startStopBtn.disabled = false;
       startStopIcon.textContent = "▶";
-      startStopLabel.textContent = "启动";
+      startStopLabel.textContent = "运行";
     }
 
     const pauseBtn = $("#btn-pause");
@@ -252,10 +367,177 @@
     const tasks = snap.tasks || [];
     $("#queue-count-pill").textContent = String(tasks.length);
     $("#btn-clear-queue").disabled = snap.is_running || tasks.length === 0;
-    $("#btn-submit-task").disabled = snap.is_running;
+
+    renderTaskGrids(tasks, snap.is_running);
     renderQueue(tasks, snap.is_running);
   }
 
+  // ------------------------------------------------------------------
+  // 三列 Liquid Glass 任务磁贴网格（点卡片勾选，点 > 改参数）
+  // ------------------------------------------------------------------
+  function buildTaskTile({ iconHtml, title, desc, selectedCount, onToggle, onConfigure }) {
+    const tile = document.createElement("div");
+    tile.className = `task-tile${selectedCount > 0 ? " selected" : ""}`;
+    tile.setAttribute("role", "button");
+    tile.setAttribute("tabindex", "0");
+
+    const disc = document.createElement("div");
+    disc.className = "tile-icon-disc";
+    disc.innerHTML = `${iconHtml}<span class="tile-check" aria-hidden="true">✓</span>`;
+
+    const body = document.createElement("div");
+    body.className = "tile-body";
+
+    const titleRow = document.createElement("div");
+    titleRow.className = "tile-title-row";
+    const titleEl = document.createElement("div");
+    titleEl.className = "tile-title";
+    titleEl.textContent = title;
+    titleRow.append(titleEl);
+    if (selectedCount > 1) {
+      const badge = document.createElement("span");
+      badge.className = "tile-count-badge mono";
+      badge.textContent = `×${selectedCount}`;
+      titleRow.append(badge);
+    }
+
+    const descEl = document.createElement("div");
+    descEl.className = "tile-desc";
+    descEl.textContent = desc;
+
+    body.append(titleRow, descEl);
+
+    const chev = document.createElement("button");
+    chev.type = "button";
+    chev.className = "tile-chevron";
+    chev.title = "调整参数";
+    chev.innerHTML = ICONS.chevron;
+    chev.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      onConfigure();
+    });
+
+    tile.addEventListener("click", onToggle);
+    tile.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        onToggle();
+      }
+    });
+
+    tile.append(disc, body, chev);
+    return tile;
+  }
+
+  function renderTaskGrids(queuedTasks, isRunning) {
+    const dailyGrid = $("#grid-daily-tasks");
+    const otherGrid = $("#grid-other-tasks");
+    const scriptGrid = $("#grid-script-tasks");
+    if (!dailyGrid || !otherGrid || !scriptGrid) return;
+
+    dailyGrid.innerHTML = "";
+    otherGrid.innerHTML = "";
+    scriptGrid.innerHTML = "";
+
+    TASK_CATALOG.forEach((item) => {
+      const matches = [];
+      queuedTasks.forEach((t, idx) => {
+        if (t.task_type === item.type) matches.push({ idx, task: t });
+      });
+      const activeCfg = matches.length ? matches[0].task.config || {} : getTaskPreset(item.type);
+      const desc = matches.length
+        ? matches[0].task.summary || item.format(activeCfg)
+        : item.format(activeCfg);
+
+      const tile = buildTaskTile({
+        iconHtml: ICONS[item.type] || ICONS.exploration,
+        title: item.label,
+        desc,
+        selectedCount: matches.length,
+        onToggle: async () => {
+          if (isRunning) {
+            showToast("运行中暂不支持修改队列");
+            return;
+          }
+          if (matches.length === 0) {
+            const preset = getTaskPreset(item.type);
+            if (item.type === "equip_souls" && !preset.team_name) {
+              openTaskConfigModal(item.type, null, preset);
+              return;
+            }
+            await addTaskToQueue(item.type, preset);
+          } else if (matches.length === 1) {
+            await deleteTask(matches[0].idx, true);
+          } else {
+            switchOverviewTab("selected");
+            showToast(`队列中有 ${matches.length} 项「${item.label}」，已切到已选列表`);
+          }
+        },
+        onConfigure: () => {
+          if (matches.length === 1) {
+            openTaskConfigModal(item.type, matches[0].idx, matches[0].task.config || {});
+          } else {
+            openTaskConfigModal(item.type, null, getTaskPreset(item.type));
+          }
+        },
+      });
+
+      (item.group === "daily" ? dailyGrid : otherGrid).append(tile);
+    });
+
+    if (!state.scripts.length) {
+      const empty = document.createElement("div");
+      empty.className = "queue-empty";
+      empty.style.gridColumn = "1 / -1";
+      empty.style.padding = "22px 16px";
+      empty.textContent = "暂无自定义 .oas 脚本，点右上角「+ 新建脚本」前往脚本工坊编写";
+      scriptGrid.append(empty);
+      return;
+    }
+
+    state.scripts.forEach((script) => {
+      const matches = [];
+      queuedTasks.forEach((t, idx) => {
+        if (t.task_type === "custom_script" && t.config?.name === script.name) {
+          matches.push({ idx, task: t });
+        }
+      });
+      const firstLine =
+        (script.code || "")
+          .split("\n")
+          .map((l) => l.trim())
+          .find((l) => l && !l.startsWith("#")) || ".oas 自定义脚本";
+
+      const tile = buildTaskTile({
+        iconHtml: ICONS.custom_script,
+        title: script.name,
+        desc: firstLine,
+        selectedCount: matches.length,
+        onToggle: async () => {
+          if (isRunning) {
+            showToast("运行中暂不支持修改队列");
+            return;
+          }
+          if (matches.length === 0) {
+            await addTaskToQueue("custom_script", { name: script.name });
+          } else if (matches.length === 1) {
+            await deleteTask(matches[0].idx, true);
+          } else {
+            switchOverviewTab("selected");
+          }
+        },
+        onConfigure: () => {
+          switchView("scripts");
+          selectScript(script.name);
+        },
+      });
+      scriptGrid.append(tile);
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // 已选执行顺序列表
+  // ------------------------------------------------------------------
   const STATUS_TEXT = {
     pending: "待执行",
     running: "运行中",
@@ -269,14 +551,14 @@
     const container = $("#queue-list");
     if (!tasks.length) {
       container.innerHTML =
-        '<div class="queue-empty">暂无任务，在左侧选择任务或自定义脚本后点击「+ 添加到执行顺序」</div>';
+        '<div class="queue-empty">暂无已选任务，切回「全部」点击任意玻璃卡片即可加入执行顺序</div>';
       return;
     }
 
     container.innerHTML = "";
     tasks.forEach((task, idx) => {
       const row = document.createElement("div");
-      row.className = `queue-item status-${task.status}${state.editingTaskIndex === idx ? " is-editing" : ""}`;
+      row.className = `queue-item status-${task.status}`;
 
       const left = document.createElement("div");
       left.className = "queue-item-left";
@@ -310,87 +592,95 @@
       actions.className = "queue-actions";
 
       const editBtn = document.createElement("button");
-      editBtn.className = "icon-btn";
+      editBtn.className = "icon-pill";
       editBtn.title = "编辑参数";
       editBtn.textContent = "✎";
       editBtn.disabled = isRunning;
-      editBtn.addEventListener("click", () => beginEditTask(idx, task));
+      editBtn.addEventListener("click", () => {
+        if (task.task_type === "custom_script") {
+          switchView("scripts");
+          selectScript(task.config?.name || "");
+        } else {
+          openTaskConfigModal(task.task_type, idx, task.config || {});
+        }
+      });
+
+      const dupBtn = document.createElement("button");
+      dupBtn.className = "icon-pill";
+      dupBtn.title = "再加一项相同配置";
+      dupBtn.textContent = "+";
+      dupBtn.disabled = isRunning;
+      dupBtn.addEventListener("click", () => addTaskToQueue(task.task_type, task.config || {}));
 
       const upBtn = document.createElement("button");
-      upBtn.className = "icon-btn";
+      upBtn.className = "icon-pill";
       upBtn.title = "上移";
       upBtn.textContent = "↑";
       upBtn.disabled = isRunning || idx === 0;
       upBtn.addEventListener("click", () => moveTask(idx, -1));
 
       const downBtn = document.createElement("button");
-      downBtn.className = "icon-btn";
+      downBtn.className = "icon-pill";
       downBtn.title = "下移";
       downBtn.textContent = "↓";
       downBtn.disabled = isRunning || idx === tasks.length - 1;
       downBtn.addEventListener("click", () => moveTask(idx, 1));
 
       const delBtn = document.createElement("button");
-      delBtn.className = "icon-btn danger";
-      delBtn.title = "删除";
+      delBtn.className = "icon-pill danger";
+      delBtn.title = "移除";
       delBtn.textContent = "×";
       delBtn.disabled = isRunning;
-      delBtn.addEventListener("click", () => deleteTask(idx));
+      delBtn.addEventListener("click", () => deleteTask(idx, false));
 
-      actions.append(editBtn, upBtn, downBtn, delBtn);
+      actions.append(editBtn, dupBtn, upBtn, downBtn, delBtn);
       row.append(left, actions);
       container.append(row);
     });
   }
 
-  // ------------------------------------------------------------------
-  // 完整 TUI 对齐任务配置表单
-  // ------------------------------------------------------------------
-  function refreshTaskTypeDropdown() {
-    const sel = $("#task-type-select");
-    const prev = sel.value;
-    const builtins = [
-      ["exploration", "探索副本"],
-      ["realm_raid", "结界突破"],
-      ["soul_zone", "御魂副本"],
-      ["awakening_zone", "觉醒材料"],
-      ["wanted_quests", "悬赏封印"],
-      ["secret_zone", "秘闻副本"],
-      ["shikigami_challenge", "式神挑战"],
-      ["equip_souls", "装备御魂"],
-    ];
-    sel.innerHTML = "";
-    builtins.forEach(([val, label]) => {
-      const opt = document.createElement("option");
-      opt.value = val;
-      opt.textContent = label;
-      sel.append(opt);
-    });
-    if (state.scripts.length) {
-      const group = document.createElement("optgroup");
-      group.label = "自定义 .oas 脚本";
-      state.scripts.forEach((s) => {
-        const opt = document.createElement("option");
-        opt.value = `${SCRIPT_PREFIX}${s.name}`;
-        opt.textContent = `📜 ${s.name}`;
-        group.append(opt);
+  async function addTaskToQueue(taskType, config) {
+    try {
+      const snap = await apiFetch("/api/queue/tasks", {
+        method: "POST",
+        body: JSON.stringify({ task_type: taskType, config }),
       });
-      sel.append(group);
+      renderState(snap);
+    } catch (err) {
+      showToast(err.message);
     }
-    const valid = Array.from(sel.options).some((o) => o.value === prev);
-    sel.value = valid ? prev : "exploration";
-    renderTaskForm(sel.value);
   }
 
+  async function moveTask(index, delta) {
+    try {
+      const snap = await apiFetch("/api/queue/move", {
+        method: "POST",
+        body: JSON.stringify({ index, delta }),
+      });
+      renderState(snap);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function deleteTask(index, silent = false) {
+    try {
+      const snap = await apiFetch(`/api/queue/tasks/${index}`, { method: "DELETE" });
+      renderState(snap);
+      if (!silent) showToast("已移除任务");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 任务参数配置弹层（完整 TUI 参数对齐）
+  // ------------------------------------------------------------------
   function bonusCheckboxesHtml(includeSoul, includeAwakening, selected = []) {
     const set = new Set(selected || []);
     const chips = [];
-    if (includeSoul) {
-      chips.push(["soul", "御魂"]);
-    }
-    if (includeAwakening) {
-      chips.push(["awakening", "觉醒"]);
-    }
+    if (includeSoul) chips.push(["soul", "御魂"]);
+    if (includeAwakening) chips.push(["awakening", "觉醒"]);
     chips.push(
       ["coin50", "金币50%"],
       ["coin100", "金币100%"],
@@ -434,21 +724,6 @@
     const box = $("#dynamic-task-fields");
     const cfg = presetConfig || {};
 
-    if (rawType.startsWith(SCRIPT_PREFIX)) {
-      const name = rawType.slice(SCRIPT_PREFIX.length);
-      const found = state.scripts.find((s) => s.name === name);
-      const code = found ? found.code : "";
-      box.innerHTML = `
-        <div class="script-preview-box">${highlightOasCode(code || "# 空脚本")}</div>
-        <button type="button" id="btn-jump-edit-script" class="secondary-btn sm">✎ 在脚本工坊编辑「${escapeHtml(name)}」</button>
-      `;
-      $("#btn-jump-edit-script")?.addEventListener("click", () => {
-        switchView("scripts");
-        selectScript(name);
-      });
-      return;
-    }
-
     if (rawType === "exploration") {
       const buffs = new Set(cfg.target_buffs || []);
       const diff = cfg.difficulty === "普通" ? "普通" : "困难";
@@ -458,21 +733,21 @@
       box.innerHTML = `
         <div class="field-row">
           <label class="field"><span>章节难度</span>
-            <select id="f-difficulty" class="select-input">
+            <select id="f-difficulty" class="glass-select">
               <option value="困难" ${diff === "困难" ? "selected" : ""}>困难</option>
               <option value="普通" ${diff === "普通" ? "selected" : ""}>普通</option>
             </select>
           </label>
           <label class="field"><span>刷取轮数（0=不限）</span>
-            <input id="f-chapters" class="text-input" type="number" min="0" value="${chapters}" />
+            <input id="f-chapters" class="glass-input" type="number" min="0" value="${chapters}" />
           </label>
         </div>
         <div class="field-row">
           <label class="field"><span>体力上限</span>
-            <input id="f-max-stamina" class="text-input" type="number" min="1" placeholder="留空不限" value="${maxStamina}" />
+            <input id="f-max-stamina" class="glass-input" type="number" min="1" placeholder="留空不限" value="${maxStamina}" />
           </label>
           <label class="field"><span>使用阵容</span>
-            <input id="f-preset-team" class="text-input" placeholder="如：分组/阵容 或 阵容名" value="${escapeHtml(cfg.preset_team || "")}" />
+            <input id="f-preset-team" class="glass-input" placeholder="如：分组/阵容 或 阵容名" value="${escapeHtml(cfg.preset_team || "")}" />
           </label>
         </div>
         <div>
@@ -495,18 +770,18 @@
       box.innerHTML = `
         <div class="field-row">
           <label class="field"><span>刷取轮数（0=清光突破券）</span>
-            <input id="f-rounds" class="text-input" type="number" min="0" value="${cfg.max_rounds ?? 0}" />
+            <input id="f-rounds" class="glass-input" type="number" min="0" value="${cfg.max_rounds ?? 0}" />
           </label>
           <label class="field"><span>同人最多尝试次数</span>
-            <input id="f-attempts" class="text-input" type="number" min="1" max="5" value="${cfg.max_attempts_per_target ?? 2}" />
+            <input id="f-attempts" class="glass-input" type="number" min="1" max="5" value="${cfg.max_attempts_per_target ?? 2}" />
           </label>
         </div>
         <div class="field-row">
           <label class="field"><span>最少留券</span>
-            <input id="f-min-tickets" class="text-input" type="number" min="0" value="${cfg.min_tickets ?? 1}" />
+            <input id="f-min-tickets" class="glass-input" type="number" min="0" value="${cfg.min_tickets ?? 1}" />
           </label>
           <label class="field"><span>使用阵容</span>
-            <input id="f-preset-team" class="text-input" placeholder="如：分组/阵容 或 阵容名" value="${escapeHtml(cfg.preset_team || "")}" />
+            <input id="f-preset-team" class="glass-input" placeholder="如：分组/阵容 或 阵容名" value="${escapeHtml(cfg.preset_team || "")}" />
           </label>
         </div>
         ${bonusCheckboxesHtml(false, false, cfg.bonuses)}
@@ -523,7 +798,7 @@
       box.innerHTML = `
         <div class="field-row">
           <label class="field"><span>御魂副本</span>
-            <select id="f-dungeon" class="select-input">
+            <select id="f-dungeon" class="glass-select">
               ${dungeons
                 .map(
                   (d) =>
@@ -533,19 +808,19 @@
             </select>
           </label>
           <label class="field"><span>目标层数</span>
-            <select id="f-stage" class="select-input"></select>
+            <select id="f-stage" class="glass-select"></select>
           </label>
         </div>
         <div class="field-row">
           <label class="field"><span>刷取场数（0=不限）</span>
-            <input id="f-battles" class="text-input" type="number" min="0" value="${cfg.max_battles ?? 20}" />
+            <input id="f-battles" class="glass-input" type="number" min="0" value="${cfg.max_battles ?? 20}" />
           </label>
           <label class="field"><span>体力上限</span>
-            <input id="f-max-stamina" class="text-input" type="number" min="1" placeholder="留空不限" value="${cfg.max_stamina_consume ?? ""}" />
+            <input id="f-max-stamina" class="glass-input" type="number" min="1" placeholder="留空不限" value="${cfg.max_stamina_consume ?? ""}" />
           </label>
         </div>
         <label class="field"><span>使用阵容</span>
-          <input id="f-preset-team" class="text-input" placeholder="留空不切，如：分组/阵容" value="${escapeHtml(cfg.preset_team || "")}" />
+          <input id="f-preset-team" class="glass-input" placeholder="留空不切，如：分组/阵容" value="${escapeHtml(cfg.preset_team || "")}" />
         </label>
         ${bonusCheckboxesHtml(true, false, cfg.bonuses)}
         <div class="chip-row">
@@ -566,14 +841,14 @@
       box.innerHTML = `
         <div class="field-row">
           <label class="field"><span>目标麒麟</span>
-            <select id="f-dungeon" class="select-input">
+            <select id="f-dungeon" class="glass-select">
               ${["火麒麟", "风麒麟", "水麒麟", "雷麒麟"]
                 .map((d) => `<option value="${d}" ${d === dungeonVal ? "selected" : ""}>${d}</option>`)
                 .join("")}
             </select>
           </label>
           <label class="field"><span>目标层数</span>
-            <select id="f-stage" class="select-input">
+            <select id="f-stage" class="glass-select">
               ${stages
                 .map(
                   (s) =>
@@ -585,14 +860,14 @@
         </div>
         <div class="field-row">
           <label class="field"><span>刷取场数（0=不限）</span>
-            <input id="f-battles" class="text-input" type="number" min="0" value="${cfg.max_battles ?? 20}" />
+            <input id="f-battles" class="glass-input" type="number" min="0" value="${cfg.max_battles ?? 20}" />
           </label>
           <label class="field"><span>体力上限</span>
-            <input id="f-max-stamina" class="text-input" type="number" min="1" placeholder="留空不限" value="${cfg.max_stamina_consume ?? ""}" />
+            <input id="f-max-stamina" class="glass-input" type="number" min="1" placeholder="留空不限" value="${cfg.max_stamina_consume ?? ""}" />
           </label>
         </div>
         <label class="field"><span>使用阵容</span>
-          <input id="f-preset-team" class="text-input" placeholder="留空不切，如：分组/阵容" value="${escapeHtml(cfg.preset_team || "")}" />
+          <input id="f-preset-team" class="glass-input" placeholder="留空不切，如：分组/阵容" value="${escapeHtml(cfg.preset_team || "")}" />
         </label>
         ${bonusCheckboxesHtml(false, true, cfg.bonuses)}
       `;
@@ -600,14 +875,14 @@
       box.innerHTML = `
         <div class="field-row">
           <label class="field"><span>最多悬赏数（1~4）</span>
-            <input id="f-bounties" class="text-input" type="number" min="1" max="10" value="${cfg.max_bounties ?? 4}" />
+            <input id="f-bounties" class="glass-input" type="number" min="1" max="10" value="${cfg.max_bounties ?? 4}" />
           </label>
           <label class="field"><span>总战斗上限（0=不限）</span>
-            <input id="f-battles" class="text-input" type="number" min="0" value="${cfg.max_battles ?? 0}" />
+            <input id="f-battles" class="glass-input" type="number" min="0" value="${cfg.max_battles ?? 0}" />
           </label>
         </div>
         <label class="field"><span>使用阵容</span>
-          <input id="f-preset-team" class="text-input" placeholder="留空沿用各副本当前阵容" value="${escapeHtml(cfg.preset_team || "")}" />
+          <input id="f-preset-team" class="glass-input" placeholder="留空沿用各副本当前阵容" value="${escapeHtml(cfg.preset_team || "")}" />
         </label>
         <div class="chip-row">
           <label class="toggle-chip">
@@ -624,18 +899,18 @@
       box.innerHTML = `
         <div class="field-row">
           <label class="field"><span>秘闻名称</span>
-            <input id="f-zone-name" class="text-input" placeholder="留空=左上每周百战/竞速" value="${escapeHtml(cfg.zone_name || "")}" />
+            <input id="f-zone-name" class="glass-input" placeholder="留空=左上每周百战/竞速" value="${escapeHtml(cfg.zone_name || "")}" />
           </label>
           <label class="field"><span>目标层数</span>
-            <input id="f-stage" class="text-input" placeholder="留空=当前高亮层(壹~拾)" value="${escapeHtml(cfg.stage || "")}" />
+            <input id="f-stage" class="glass-input" placeholder="留空=当前高亮层(壹~拾)" value="${escapeHtml(cfg.stage || "")}" />
           </label>
         </div>
         <div class="field-row">
           <label class="field"><span>战斗次数（0=不限）</span>
-            <input id="f-battles" class="text-input" type="number" min="0" value="${cfg.max_battles ?? 10}" />
+            <input id="f-battles" class="glass-input" type="number" min="0" value="${cfg.max_battles ?? 10}" />
           </label>
           <label class="field"><span>使用阵容</span>
-            <input id="f-preset-team" class="text-input" placeholder="留空不切，如：分组/阵容" value="${escapeHtml(cfg.preset_team || "")}" />
+            <input id="f-preset-team" class="glass-input" placeholder="留空不切，如：分组/阵容" value="${escapeHtml(cfg.preset_team || "")}" />
           </label>
         </div>
         <div class="chip-row">
@@ -649,18 +924,18 @@
       box.innerHTML = `
         <div class="field-row">
           <label class="field"><span>章节名称</span>
-            <input id="f-chapter-name" class="text-input" placeholder="留空=当前章节(如:第五章)" value="${escapeHtml(cfg.chapter_name || "")}" />
+            <input id="f-chapter-name" class="glass-input" placeholder="留空=当前章节(如:第五章)" value="${escapeHtml(cfg.chapter_name || "")}" />
           </label>
           <label class="field"><span>式神名称</span>
-            <input id="f-shiki-name" class="text-input" placeholder="留空=当前选中式神" value="${escapeHtml(cfg.shikigami_name || "")}" />
+            <input id="f-shiki-name" class="glass-input" placeholder="留空=当前选中式神" value="${escapeHtml(cfg.shikigami_name || "")}" />
           </label>
         </div>
         <div class="field-row">
           <label class="field"><span>挑战次数</span>
-            <input id="f-battles" class="text-input" type="number" min="0" value="${cfg.max_battles ?? 1}" />
+            <input id="f-battles" class="glass-input" type="number" min="0" value="${cfg.max_battles ?? 1}" />
           </label>
           <label class="field"><span>使用阵容</span>
-            <input id="f-preset-team" class="text-input" placeholder="留空不切，如：分组/阵容" value="${escapeHtml(cfg.preset_team || "")}" />
+            <input id="f-preset-team" class="glass-input" placeholder="留空不切，如：分组/阵容" value="${escapeHtml(cfg.preset_team || "")}" />
           </label>
         </div>
       `;
@@ -668,10 +943,10 @@
       box.innerHTML = `
         <div class="field-row">
           <label class="field"><span>分组名称</span>
-            <input id="f-group" class="text-input" placeholder="留空=当前分组(如:常用/御魂)" value="${escapeHtml(cfg.group_name || "")}" />
+            <input id="f-group" class="glass-input" placeholder="留空=当前分组(如:常用/御魂)" value="${escapeHtml(cfg.group_name || "")}" />
           </label>
           <label class="field"><span>阵容名称（必填）</span>
-            <input id="f-team" class="text-input" placeholder="如：常用输出/魂土" value="${escapeHtml(cfg.team_name || "")}" />
+            <input id="f-team" class="glass-input" placeholder="如：常用输出/魂土" value="${escapeHtml(cfg.team_name || "")}" />
           </label>
         </div>
       `;
@@ -684,15 +959,7 @@
     );
   }
 
-  function collectTaskPayload() {
-    const rawType = $("#task-type-select").value;
-    if (rawType.startsWith(SCRIPT_PREFIX)) {
-      return {
-        task_type: "custom_script",
-        config: { name: rawType.slice(SCRIPT_PREFIX.length) },
-      };
-    }
-
+  function collectTaskConfig(rawType) {
     const config = {};
     const maxStaminaRaw = $("#f-max-stamina")?.value?.trim();
     const maxStamina = maxStaminaRaw ? Number(maxStaminaRaw) : null;
@@ -749,59 +1016,38 @@
       config.group_name = ($("#f-group")?.value || "").trim();
       config.team_name = ($("#f-team")?.value || "").trim();
     }
-    return { task_type: rawType, config };
+    return config;
   }
 
-  function beginEditTask(idx, task) {
-    state.editingTaskIndex = idx;
-    const sel = $("#task-type-select");
-    const targetVal =
-      task.task_type === "custom_script"
-        ? `${SCRIPT_PREFIX}${task.config?.name || ""}`
-        : task.task_type;
-    if (Array.from(sel.options).some((o) => o.value === targetVal)) {
-      sel.value = targetVal;
+  function openTaskConfigModal(taskType, editIndex, config) {
+    const item = TASK_BY_TYPE[taskType];
+    if (!item) return;
+    state.modalTaskType = taskType;
+    state.modalEditIndex = editIndex;
+    $("#cfg-modal-icon").innerHTML = ICONS[taskType] || ICONS.exploration;
+    $("#cfg-modal-title").textContent = item.label;
+    renderTaskForm(taskType, config);
+
+    const isRunning = Boolean(state.snapshot?.is_running);
+    const saveBtn = $("#btn-cfg-save");
+    const addAnotherBtn = $("#btn-cfg-add-another");
+
+    saveBtn.disabled = isRunning;
+    addAnotherBtn.disabled = isRunning;
+
+    if (editIndex !== null) {
+      saveBtn.textContent = "保存修改";
+      addAnotherBtn.classList.remove("hidden");
+    } else {
+      saveBtn.textContent = "保存并加入";
+      addAnotherBtn.classList.add("hidden");
     }
-    renderTaskForm(sel.value, task.config || {});
-    $("#editing-badge").classList.remove("hidden");
-    $("#btn-cancel-edit").classList.remove("hidden");
-    $("#btn-submit-task").textContent = `保存第 ${idx + 1} 项修改`;
-    renderQueue(state.snapshot?.tasks || [], Boolean(state.snapshot?.is_running));
-  }
 
-  function cancelEditTask() {
-    state.editingTaskIndex = null;
-    $("#editing-badge").classList.add("hidden");
-    $("#btn-cancel-edit").classList.add("hidden");
-    $("#btn-submit-task").textContent = "+ 添加到执行顺序";
-    renderQueue(state.snapshot?.tasks || [], Boolean(state.snapshot?.is_running));
-  }
-
-  async function moveTask(index, delta) {
-    try {
-      const snap = await apiFetch("/api/queue/move", {
-        method: "POST",
-        body: JSON.stringify({ index, delta }),
-      });
-      renderState(snap);
-    } catch (err) {
-      showToast(err.message);
-    }
-  }
-
-  async function deleteTask(index) {
-    try {
-      if (state.editingTaskIndex === index) cancelEditTask();
-      const snap = await apiFetch(`/api/queue/tasks/${index}`, { method: "DELETE" });
-      renderState(snap);
-      showToast("已移除任务");
-    } catch (err) {
-      showToast(err.message);
-    }
+    openModal("modal-task-config");
   }
 
   // ------------------------------------------------------------------
-  // .oas 实时语法高亮引擎（与 TUI _highlight_oas_line 完全一致）
+  // .oas 实时语法高亮引擎（与 TUI 一致）
   // ------------------------------------------------------------------
   const DSL_TASK_NAMES = new Set([
     "explore", "realm_raid", "soul_zone", "awakening_zone",
@@ -847,9 +1093,7 @@
     OAS_TOKEN_RE.lastIndex = 0;
     let m;
     while ((m = OAS_TOKEN_RE.exec(line)) !== null) {
-      if (m.index > last) {
-        out += escapeHtml(line.slice(last, m.index));
-      }
+      if (m.index > last) out += escapeHtml(line.slice(last, m.index));
       const raw = m[0];
       const nextChar = line[m.index + raw.length] || "";
       let cls = "";
@@ -879,10 +1123,7 @@
   }
 
   function highlightOasCode(code) {
-    return String(code)
-      .split("\n")
-      .map(highlightOasLine)
-      .join("\n");
+    return String(code).split("\n").map(highlightOasLine).join("\n");
   }
 
   function syncCodeEditorVisuals() {
@@ -890,7 +1131,6 @@
     const pre = $("#code-highlight");
     const gutter = $("#code-gutter");
     const val = ta.value;
-    // 末尾补换行保证滚动高度完全对齐
     pre.innerHTML = highlightOasCode(val) + "\n";
     const lineCount = Math.max(1, val.split("\n").length);
     const nums = [];
@@ -916,7 +1156,7 @@
   }
 
   // ------------------------------------------------------------------
-  // 智能补全与语境提示（对齐 TUI /api/scripts/complete）
+  // 智能补全与实时校验
   // ------------------------------------------------------------------
   function hideCompletions() {
     state.completions.open = false;
@@ -953,7 +1193,6 @@
       popup.append(div);
     });
 
-    // 定位在当前光标行附近
     const ta = $("#script-code-input");
     const { row } = getCursorRowCol(ta);
     const lineHeight = 21.45;
@@ -976,8 +1215,7 @@
     const startCol = Math.min(state.completions.startCol, col);
     const insertText = item.insert_text || item.label || "";
     lines[row] = line.slice(0, startCol) + insertText + line.slice(col);
-    const newVal = lines.join("\n");
-    ta.value = newVal;
+    ta.value = lines.join("\n");
 
     let newPos = 0;
     for (let i = 0; i < row; i++) newPos += lines[i].length + 1;
@@ -1003,9 +1241,7 @@
           body: JSON.stringify({ code: ta.value, row, col, explicit }),
         });
         if (seq !== state.completeSeq) return;
-        if (res.hint) {
-          $("#script-context-text").textContent = res.hint;
-        }
+        if (res.hint) $("#script-context-text").textContent = res.hint;
         if (hintOnly) return;
         const items = res.items || [];
         if (!items.length) {
@@ -1068,7 +1304,9 @@
       state.scripts = data.scripts || [];
       state.defaultTemplate = data.default_template || "";
       renderScriptsList();
-      refreshTaskTypeDropdown();
+      if (state.snapshot) {
+        renderTaskGrids(state.snapshot.tasks || [], Boolean(state.snapshot.is_running));
+      }
       if (!state.selectedScript && state.scripts.length && !state.isNewScript) {
         selectScript(state.scripts[0].name);
       }
@@ -1081,15 +1319,13 @@
     const list = $("#scripts-list");
     list.innerHTML = "";
     if (!state.scripts.length) {
-      list.innerHTML = '<div class="queue-empty">暂无自定义脚本，点右上角「+ 新建」开始编写</div>';
+      list.innerHTML = '<div class="queue-empty" style="padding:20px 12px">暂无脚本</div>';
       return;
     }
     state.scripts.forEach((item) => {
       const btn = document.createElement("button");
       btn.className = `script-row${state.selectedScript === item.name && !state.isNewScript ? " active" : ""}`;
-      const nameSpan = document.createElement("span");
-      nameSpan.textContent = item.name;
-      btn.append(nameSpan);
+      btn.textContent = item.name;
       btn.addEventListener("click", () => selectScript(item.name));
       list.append(btn);
     });
@@ -1109,6 +1345,20 @@
     renderScriptsList();
     scheduleLiveValidate(true);
     requestCompletions(false, true);
+  }
+
+  function startNewScript() {
+    state.isNewScript = true;
+    state.selectedScript = null;
+    $("#script-name-input").value = "";
+    $("#script-code-input").value = state.defaultTemplate || "";
+    $("#btn-delete-script").disabled = true;
+    hideCompletions();
+    state.vim?.resetBuffer();
+    syncCodeEditorVisuals();
+    renderScriptsList();
+    scheduleLiveValidate(true);
+    $("#script-name-input").focus();
   }
 
   async function saveCurrentScript() {
@@ -1155,9 +1405,7 @@
   }
 
   function openDocsDrawer() {
-    $("#docs-content").innerHTML = renderSimpleMarkdown(
-      state.meta.script_api_docs || "暂无文档"
-    );
+    $("#docs-content").innerHTML = renderSimpleMarkdown(state.meta.script_api_docs || "暂无文档");
     $("#drawer-docs").classList.remove("hidden");
   }
 
@@ -1166,7 +1414,7 @@
   }
 
   // ------------------------------------------------------------------
-  // 日志流（含 DEBUG/INFO/WARN/ERROR + 关键字过滤）
+  // 日志流
   // ------------------------------------------------------------------
   async function loadLogs() {
     const minLevel = Number($("#log-level-select").value || 20);
@@ -1193,9 +1441,7 @@
       div.textContent = text;
       box.append(div);
     });
-    if ($("#chk-log-autoscroll").checked) {
-      box.scrollTop = box.scrollHeight;
-    }
+    if ($("#chk-log-autoscroll").checked) box.scrollTop = box.scrollHeight;
   }
 
   function appendLogLine(entry) {
@@ -1212,13 +1458,11 @@
     div.textContent = text;
     box.append(div);
     while (box.children.length > 400) box.removeChild(box.firstChild);
-    if ($("#chk-log-autoscroll").checked) {
-      box.scrollTop = box.scrollHeight;
-    }
+    if ($("#chk-log-autoscroll").checked) box.scrollTop = box.scrollHeight;
   }
 
   // ------------------------------------------------------------------
-  // 手机远程遥控配对弹窗（Cloudflare 公网隧道 + 局域网）
+  // 手机远程遥控配对弹窗
   // ------------------------------------------------------------------
   let tunnelPollTimer = null;
 
@@ -1249,46 +1493,39 @@
     const tRunning = Boolean(tunnel.running);
     const tStarting = tStatus === "starting";
 
-    if (tStarting) {
-      scheduleTunnelPoll();
-    } else {
-      stopTunnelPoll();
-    }
+    if (tStarting) scheduleTunnelPoll();
+    else stopTunnelPoll();
 
     let tunnelBadgeText = "未开启";
     let tunnelBadgeClass = "";
     let tunnelSub = "";
-    let tunnelBtnHtml = `<button id="btn-tunnel-start" class="primary-btn sm">开启公网隧道</button>`;
+    let tunnelBtnHtml = `<button id="btn-tunnel-start" class="primary-pill sm">开启公网隧道</button>`;
 
     if (tRunning) {
       tunnelBadgeText = "已就绪";
       tunnelBadgeClass = "ok";
-      tunnelBtnHtml = `<button id="btn-tunnel-stop" class="ghost-btn sm danger">关闭公网隧道</button>`;
+      tunnelBtnHtml = `<button id="btn-tunnel-stop" class="glass-btn sm danger">关闭公网隧道</button>`;
     } else if (tStarting) {
       tunnelBadgeText = "连接中...";
       tunnelBadgeClass = "warn";
       tunnelSub = "正在建立公网隧道...";
-      tunnelBtnHtml = `<button id="btn-tunnel-stop" class="ghost-btn sm danger">取消</button>`;
+      tunnelBtnHtml = `<button id="btn-tunnel-stop" class="glass-btn sm danger">取消</button>`;
     } else if (tStatus === "error") {
       tunnelBadgeText = "连接失败";
       tunnelBadgeClass = "err";
       tunnelSub = tunnel.error || "连接失败，请检查网络或 cloudflared。";
-      tunnelBtnHtml = `<button id="btn-tunnel-start" class="primary-btn sm">重试开启</button>`;
+      tunnelBtnHtml = `<button id="btn-tunnel-start" class="primary-pill sm">重试开启</button>`;
     } else if (tunnel.installed === false) {
       tunnelBadgeText = "未安装";
       tunnelBadgeClass = "warn";
       tunnelSub = "未检测到 cloudflared，请先安装后重试。";
-      tunnelBtnHtml = `<button id="btn-tunnel-start" class="secondary-btn sm">重新检测</button>`;
+      tunnelBtnHtml = `<button id="btn-tunnel-start" class="glass-btn sm">重新检测</button>`;
     }
 
     const endpoints =
       info.remote_endpoints && info.remote_endpoints.length
         ? info.remote_endpoints
-        : (info.remote_urls || []).map((url) => ({
-            kind: "lan",
-            label: "局域网",
-            url,
-          }));
+        : (info.remote_urls || []).map((url) => ({ kind: "lan", label: "局域网", url }));
 
     const listHtml = endpoints.length
       ? endpoints
@@ -1299,7 +1536,7 @@
               <span class="pairing-badge kind-${escapeHtml(ep.kind || "other")}">${escapeHtml(ep.label || "网络")}</span>
               <span class="pairing-url mono">${escapeHtml(ep.url)}</span>
             </div>
-            <button class="secondary-btn sm" data-copy-text="${escapeHtml(ep.url)}">复制</button>
+            <button class="glass-btn sm" data-copy-text="${escapeHtml(ep.url)}">复制</button>
           </div>
         `
           )
@@ -1324,15 +1561,14 @@
       ${listHtml}
       <div class="pairing-token-row">
         <span class="muted">固定令牌：<code class="mono">${escapeHtml(info.token)}</code></span>
-        <button id="btn-reset-token" class="ghost-btn sm danger">重置令牌</button>
+        <button id="btn-reset-token" class="glass-btn sm danger">重置令牌</button>
       </div>
     `;
 
     body.querySelectorAll("[data-copy-text]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        const text = btn.getAttribute("data-copy-text") || "";
         try {
-          await navigator.clipboard.writeText(text);
+          await navigator.clipboard.writeText(btn.getAttribute("data-copy-text") || "");
           showToast("配对链接已复制");
         } catch {
           showToast("请长按链接手动复制");
@@ -1380,7 +1616,7 @@
           connectSSE();
         }
         renderRemoteModalContent(nextInfo);
-        showToast("配对令牌已重置，旧链接已失效");
+        showToast("配对令牌已重置");
       } catch (err) {
         if (btn) btn.disabled = false;
         showToast(err.message);
@@ -1409,10 +1645,7 @@
       state.sse = null;
     }
     const badge = $("#conn-badge");
-    const url = state.token
-      ? `/api/events?token=${encodeURIComponent(state.token)}`
-      : "/api/events";
-
+    const url = state.token ? `/api/events?token=${encodeURIComponent(state.token)}` : "/api/events";
     const es = new EventSource(url);
     state.sse = es;
 
@@ -1422,15 +1655,11 @@
     };
 
     es.addEventListener("state", (ev) => {
-      try {
-        renderState(JSON.parse(ev.data));
-      } catch {}
+      try { renderState(JSON.parse(ev.data)); } catch {}
     });
 
     es.addEventListener("log", (ev) => {
-      try {
-        appendLogLine(JSON.parse(ev.data));
-      } catch {}
+      try { appendLogLine(JSON.parse(ev.data)); } catch {}
     });
 
     es.onerror = () => {
@@ -1451,16 +1680,43 @@
   }
 
   // ------------------------------------------------------------------
-  // 事件绑定与快捷键
+  // 事件绑定
   // ------------------------------------------------------------------
   function bindEvents() {
     $$(".nav-item[data-view], .mobile-tab[data-view]").forEach((btn) => {
       btn.addEventListener("click", () => switchView(btn.dataset.view));
     });
 
-    $("#btn-theme-toggle")?.addEventListener("click", () => {
-      const cur = document.documentElement.getAttribute("data-theme") || "dark";
-      applyTheme(cur === "dark" ? "light" : "dark");
+    $$(".pill-tab[data-overview-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => switchOverviewTab(btn.dataset.overviewTab));
+    });
+
+    // 外观选择浮层
+    const lookBtn = $("#btn-look-picker");
+    const lookPop = $("#look-popover");
+    lookBtn?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const open = lookPop.classList.toggle("hidden");
+      lookBtn.setAttribute("aria-expanded", open ? "false" : "true");
+    });
+    $$(".look-option[data-look-set]").forEach((opt) => {
+      opt.addEventListener("click", () => {
+        applyLook(opt.dataset.lookSet);
+        lookPop.classList.add("hidden");
+        lookBtn?.setAttribute("aria-expanded", "false");
+      });
+    });
+    document.addEventListener("click", () => {
+      if (lookPop && !lookPop.classList.contains("hidden")) {
+        lookPop.classList.add("hidden");
+        lookBtn?.setAttribute("aria-expanded", "false");
+      }
+    });
+    $("#btn-mobile-look")?.addEventListener("click", () => {
+      const nextIdx = (LOOK_ORDER.indexOf(state.look) + 1) % LOOK_ORDER.length;
+      const nextKey = LOOK_ORDER[nextIdx];
+      applyLook(nextKey);
+      showToast(`外观：${LOOKS[nextKey].label}`);
     });
 
     $("#btn-open-remote")?.addEventListener("click", openRemoteModal);
@@ -1468,6 +1724,13 @@
 
     $$("[data-close-modal]").forEach((btn) => {
       btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
+    });
+    $$(".modal-backdrop").forEach((backdrop) => {
+      backdrop.addEventListener("click", (ev) => {
+        if (ev.target === backdrop && backdrop.id !== "modal-auth") {
+          closeModal(backdrop.id);
+        }
+      });
     });
 
     $("#btn-open-docs").addEventListener("click", openDocsDrawer);
@@ -1478,11 +1741,10 @@
 
     $$(".seg-btn[data-profile]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        const profile = btn.dataset.profile;
         try {
           const snap = await apiFetch("/api/schedule", {
             method: "PUT",
-            body: JSON.stringify({ profile }),
+            body: JSON.stringify({ profile: btn.dataset.profile }),
           });
           renderState(snap);
           showToast(`已切换至「${snap.schedule_profile_label}」模式`);
@@ -1530,39 +1792,8 @@
       }
     });
 
-    $("#task-type-select").addEventListener("change", (ev) => {
-      renderTaskForm(ev.target.value);
-    });
-
-    $("#btn-cancel-edit").addEventListener("click", cancelEditTask);
-
-    $("#btn-submit-task").addEventListener("click", async () => {
-      try {
-        const payload = collectTaskPayload();
-        let snap;
-        if (state.editingTaskIndex !== null) {
-          snap = await apiFetch(`/api/queue/tasks/${state.editingTaskIndex}`, {
-            method: "PUT",
-            body: JSON.stringify(payload),
-          });
-          cancelEditTask();
-          showToast("已更新队列任务");
-        } else {
-          snap = await apiFetch("/api/queue/tasks", {
-            method: "POST",
-            body: JSON.stringify(payload),
-          });
-          showToast("已添加到执行顺序");
-        }
-        renderState(snap);
-      } catch (err) {
-        showToast(err.message);
-      }
-    });
-
     $("#btn-clear-queue").addEventListener("click", async () => {
       try {
-        cancelEditTask();
         const snap = await apiFetch("/api/queue", { method: "DELETE" });
         renderState(snap);
         showToast("已清空队列");
@@ -1571,20 +1802,64 @@
       }
     });
 
-    // 脚本编辑器事件
-    $("#btn-new-script").addEventListener("click", () => {
-      state.isNewScript = true;
-      state.selectedScript = null;
-      $("#script-name-input").value = "";
-      $("#script-code-input").value = state.defaultTemplate || "";
-      $("#btn-delete-script").disabled = true;
-      hideCompletions();
-      state.vim?.resetBuffer();
-      syncCodeEditorVisuals();
-      renderScriptsList();
-      scheduleLiveValidate(true);
-      $("#script-name-input").focus();
+    $("#btn-quick-new-script")?.addEventListener("click", () => {
+      switchView("scripts");
+      startNewScript();
     });
+
+    // 任务参数弹层保存 / 再加一项
+    $("#btn-cfg-save").addEventListener("click", async () => {
+      const taskType = state.modalTaskType;
+      if (!taskType) return;
+      const config = collectTaskConfig(taskType);
+      if (taskType === "equip_souls" && !config.team_name) {
+        showToast("请填写阵容名称");
+        $("#f-team")?.focus();
+        return;
+      }
+      savePreset(taskType, config);
+      try {
+        let snap;
+        if (state.modalEditIndex !== null) {
+          snap = await apiFetch(`/api/queue/tasks/${state.modalEditIndex}`, {
+            method: "PUT",
+            body: JSON.stringify({ task_type: taskType, config }),
+          });
+          showToast("已更新任务参数");
+        } else {
+          snap = await apiFetch("/api/queue/tasks", {
+            method: "POST",
+            body: JSON.stringify({ task_type: taskType, config }),
+          });
+          showToast("已加入执行顺序");
+        }
+        renderState(snap);
+        closeModal("modal-task-config");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    $("#btn-cfg-add-another").addEventListener("click", async () => {
+      const taskType = state.modalTaskType;
+      if (!taskType) return;
+      const config = collectTaskConfig(taskType);
+      savePreset(taskType, config);
+      try {
+        const snap = await apiFetch("/api/queue/tasks", {
+          method: "POST",
+          body: JSON.stringify({ task_type: taskType, config }),
+        });
+        renderState(snap);
+        closeModal("modal-task-config");
+        showToast("已再加一项到执行顺序");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    // 脚本工坊与 Vim 模式
+    $("#btn-new-script").addEventListener("click", startNewScript);
 
     const ta = $("#script-code-input");
     const syncVimUi = ({ enabled, mode, pending, visualLinewise }) => {
@@ -1600,29 +1875,14 @@
         if (shell) shell.className = "code-editor-shell";
         return;
       }
-      const label =
-        mode === "VISUAL"
-          ? visualLinewise
-            ? "V-LINE"
-            : "VISUAL"
-          : mode;
+      const label = mode === "VISUAL" ? (visualLinewise ? "V-LINE" : "VISUAL") : mode;
       if (badge) {
         badge.textContent = pending ? `${label} (${pending})` : label;
-        const cls =
-          mode === "INSERT"
-            ? "mode-insert"
-            : mode === "VISUAL"
-            ? "mode-visual"
-            : "mode-normal";
+        const cls = mode === "INSERT" ? "mode-insert" : mode === "VISUAL" ? "mode-visual" : "mode-normal";
         badge.className = `vim-badge ${cls} mono`;
       }
       if (shell) {
-        const sCls =
-          mode === "INSERT"
-            ? "vim-insert"
-            : mode === "VISUAL"
-            ? "vim-visual"
-            : "vim-normal";
+        const sCls = mode === "INSERT" ? "vim-insert" : mode === "VISUAL" ? "vim-visual" : "vim-normal";
         shell.className = `code-editor-shell ${sCls}`;
       }
     };
@@ -1635,9 +1895,7 @@
           syncCodeEditorVisuals();
           scheduleLiveValidate(false);
         },
-        onCursorMove: () => {
-          requestCompletions(false, true);
-        },
+        onCursorMove: () => requestCompletions(false, true),
         onValidate: (immediate) => scheduleLiveValidate(Boolean(immediate)),
         onHideCompletions: hideCompletions,
       });
@@ -1672,9 +1930,7 @@
         requestCompletions(false, true);
       }
     });
-    ta.addEventListener("blur", () => {
-      setTimeout(hideCompletions, 120);
-    });
+    ta.addEventListener("blur", () => setTimeout(hideCompletions, 120));
 
     ta.addEventListener("keydown", (ev) => {
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s") {
@@ -1715,10 +1971,7 @@
           return;
         }
       }
-      if (state.vim && state.vim.handleKeyDown(ev)) {
-        return;
-      }
-      // Tab 插入 4 空格
+      if (state.vim && state.vim.handleKeyDown(ev)) return;
       if (ev.key === "Tab") {
         ev.preventDefault();
         const start = ta.selectionStart;
@@ -1728,7 +1981,6 @@
         syncCodeEditorVisuals();
         return;
       }
-      // Enter 智能缩进（冒号后自动 +4 空格，与 TUI 一致）
       if (ev.key === "Enter") {
         ev.preventDefault();
         const start = ta.selectionStart;
@@ -1765,9 +2017,8 @@
     $("#log-level-select").addEventListener("change", loadLogs);
     $("#log-search-input").addEventListener("input", renderFilteredLogs);
     $("#btn-copy-logs").addEventListener("click", async () => {
-      const text = $("#logs-container").innerText || "";
       try {
-        await navigator.clipboard.writeText(text);
+        await navigator.clipboard.writeText($("#logs-container").innerText || "");
         showToast("已复制当前日志");
       } catch {
         showToast("复制失败");
@@ -1801,7 +2052,7 @@
       }
     });
 
-    // 全局快捷键（1/2/3 切视图，F1 帮助文档，F2 切换 Vim，Esc 关抽屉/弹窗）
+    // 全局快捷键
     document.addEventListener("keydown", (ev) => {
       const tag = (ev.target?.tagName || "").toLowerCase();
       const inInput = tag === "input" || tag === "textarea" || tag === "select";
@@ -1822,6 +2073,7 @@
       if (ev.key === "Escape") {
         if (!$("#drawer-docs").classList.contains("hidden")) closeDocsDrawer();
         closeModal("modal-remote");
+        closeModal("modal-task-config");
         return;
       }
       if (!inInput) {
@@ -1836,10 +2088,11 @@
 
   async function bootstrap() {
     initToken();
-    applyTheme(localStorage.getItem(THEME_KEY) || "dark");
+    loadPresets();
+    applyLook(localStorage.getItem(LOOK_KEY) || "sky");
     bindEvents();
     syncNavIndicator();
-    renderTaskForm("exploration");
+    renderTaskGrids([], false);
     syncCodeEditorVisuals();
 
     try {
@@ -1850,13 +2103,10 @@
       ]);
       if (meta) {
         state.meta = Object.assign(state.meta, meta);
-        if (meta.log_file) {
-          $("#log-file-hint").textContent = meta.log_file;
-        }
+        if (meta.log_file) $("#log-file-hint").textContent = meta.log_file;
       }
       state.scripts = scriptsData.scripts || [];
       state.defaultTemplate = scriptsData.default_template || "";
-      refreshTaskTypeDropdown();
       renderState(snap);
       connectSSE();
     } catch {

@@ -1,214 +1,244 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-look="sky" data-scheme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#0b0d14" />
+  <meta name="theme-color" content="#b0cef3" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>阴阳师控制台</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/styles.css?v=3" />
+  <link rel="stylesheet" href="/styles.css?v=4" />
 </head>
 <body>
-  <div class="ambient-glow" aria-hidden="true"></div>
+  <!-- 弥散天空渐变底与柔光层 -->
+  <div class="sky-backdrop" aria-hidden="true">
+    <div class="sky-glow glow-1"></div>
+    <div class="sky-glow glow-2"></div>
+    <div class="sky-glow glow-3"></div>
+    <div class="sky-glow glow-4"></div>
+    <div class="sky-grain"></div>
+  </div>
 
   <div class="app-shell">
-    <!-- 左侧导航栏 -->
+    <!-- 左侧透明玻璃导航栏 -->
     <aside class="sidebar">
       <div class="brand">
         <div class="brand-badge" aria-hidden="true">◈</div>
         <div class="brand-title">阴阳师</div>
       </div>
 
+      <div class="nav-section-label">工作台</div>
       <nav class="nav-list" aria-label="主导航">
         <div class="nav-indicator" id="nav-indicator" aria-hidden="true"></div>
         <button class="nav-item active" data-view="overview">
-          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.75"/><rect x="14" y="3" width="7" height="7" rx="1.75"/><rect x="3" y="14" width="7" height="7" rx="1.75"/><rect x="14" y="14" width="7" height="7" rx="1.75"/></svg>
+          <span class="nav-icon-wrap">
+            <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
+          </span>
           <span>概览与编排</span>
           <kbd class="nav-kbd">1</kbd>
         </button>
         <button class="nav-item" data-view="scripts">
-          <svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          <span class="nav-icon-wrap">
+            <svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          </span>
           <span>脚本工坊</span>
           <kbd class="nav-kbd">2</kbd>
         </button>
         <button class="nav-item" data-view="logs">
-          <svg viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="16" y2="12"/><line x1="4" y1="17" x2="12" y2="17"/></svg>
+          <span class="nav-icon-wrap">
+            <svg viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="16" y2="12"/><line x1="4" y1="17" x2="12" y2="17"/></svg>
+          </span>
           <span>运行日志</span>
           <kbd class="nav-kbd">3</kbd>
         </button>
       </nav>
 
       <div class="sidebar-footer">
-        <button id="btn-open-remote" class="ghost-btn full-width">
+        <div class="look-picker-wrap">
+          <button id="btn-look-picker" class="glass-btn full-width" aria-haspopup="true" aria-expanded="false">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+            <span id="look-label">晴空渐变</span>
+          </button>
+          <div id="look-popover" class="look-popover hidden" role="menu" aria-label="选择外观">
+            <button class="look-option" data-look-set="sky" role="menuitem">
+              <span class="look-swatch swatch-sky"></span>
+              <span>晴空渐变</span>
+            </button>
+            <button class="look-option" data-look-set="night" role="menuitem">
+              <span class="look-swatch swatch-night"></span>
+              <span>夜色渐变</span>
+            </button>
+            <button class="look-option" data-look-set="light" role="menuitem">
+              <span class="look-swatch swatch-light"></span>
+              <span>纯白</span>
+            </button>
+            <button class="look-option" data-look-set="dark" role="menuitem">
+              <span class="look-swatch swatch-dark"></span>
+              <span>纯黑</span>
+            </button>
+          </div>
+        </div>
+        <button id="btn-open-remote" class="glass-btn full-width">
           <svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
           <span>手机远程遥控</span>
-        </button>
-        <button id="btn-theme-toggle" class="ghost-btn full-width">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-          <span id="theme-label">浅色主题</span>
         </button>
       </div>
     </aside>
 
     <!-- 主内容区 -->
     <main class="main-area">
-      <!-- 顶部控制条 -->
-      <header class="topbar">
-        <div class="topbar-left">
-          <span id="status-pill" class="status-pill idle">
-            <span class="dot"></span>
-            <span id="status-pill-text">待机</span>
-          </span>
-          <span id="conn-badge" class="conn-badge">已连接</span>
-        </div>
-
-        <div class="topbar-right">
-          <div class="rhythm-segment" id="rhythm-segment" role="radiogroup" aria-label="托管模式">
-            <div class="seg-thumb" id="seg-thumb" aria-hidden="true"></div>
-            <button class="seg-btn" data-profile="light">保守</button>
-            <button class="seg-btn active" data-profile="auto">标准</button>
-            <button class="seg-btn" data-profile="event">高强</button>
-          </div>
-          <div class="control-group">
-            <button id="btn-start-stop" class="primary-btn">
-              <span class="btn-icon" aria-hidden="true">▶</span>
-              <span id="btn-start-stop-label">启动</span>
-            </button>
-            <button id="btn-pause" class="secondary-btn" disabled>暂停</button>
-          </div>
-        </div>
-      </header>
-
-      <!-- 视图 1：概览与编排（与 TUI 双栏心智一致） -->
+      <!-- 视图 1：概览与编排（Liquid Glass 磁贴网格 + 全部/已选胶囊） -->
       <section id="view-overview" class="view active">
-        <!-- 实时状态总览卡 -->
-        <div id="hero-card" class="card hero-card">
+        <header class="page-head">
+          <div class="page-head-left">
+            <h1 class="page-display">托管任务</h1>
+            <div class="status-cluster">
+              <span id="status-pill" class="status-pill idle">
+                <span class="dot"></span>
+                <span id="status-pill-text">待机</span>
+              </span>
+              <span id="conn-badge" class="conn-badge">已连接</span>
+            </div>
+          </div>
+
+          <div class="page-head-right">
+            <div class="mode-segment" id="rhythm-segment" role="radiogroup" aria-label="托管模式">
+              <div class="seg-thumb" id="seg-thumb" aria-hidden="true"></div>
+              <button class="seg-btn" data-profile="light">保守</button>
+              <button class="seg-btn active" data-profile="auto">标准</button>
+              <button class="seg-btn" data-profile="event">高强</button>
+            </div>
+            <div class="control-group">
+              <button id="btn-pause" class="glass-btn" disabled>暂停</button>
+              <button id="btn-start-stop" class="primary-pill">
+                <span class="btn-icon" aria-hidden="true">▶</span>
+                <span id="btn-start-stop-label">运行</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <!-- 实时状态与指标玻璃条 -->
+        <div id="hero-card" class="glass-panel telemetry-bar">
           <div class="hero-progress-rail" aria-hidden="true">
             <div class="hero-progress-bar"></div>
           </div>
-
-          <div class="hero-main">
-            <div class="hero-copy">
-              <div class="eyebrow-row">
-                <span class="eyebrow" id="hero-scene">当前场景 · —</span>
-                <span class="eyebrow-sep">·</span>
-                <span class="eyebrow" id="hero-reason">上次停止 · —</span>
+          <div class="telemetry-main">
+            <div class="telemetry-status">
+              <div class="telemetry-title" id="hero-progress">等待启动</div>
+              <div class="telemetry-sub">
+                <span id="hero-task">当前任务：—</span>
+                <span class="meta-sep">·</span>
+                <span id="hero-scene">场景 · —</span>
+                <span class="meta-sep">·</span>
+                <span id="hero-reason">上次停止 · —</span>
               </div>
-              <div class="hero-title" id="hero-progress">等待启动</div>
-              <div class="hero-meta" id="hero-task">任务：—</div>
             </div>
-            <div class="hero-elapsed">
-              <div class="eyebrow">运行耗时</div>
-              <div class="mono-lg" id="metric-elapsed">00:00:00</div>
-            </div>
-          </div>
-
-          <div class="metrics-grid">
-            <div class="metric-box">
-              <div class="metric-label">战绩</div>
-              <div class="metric-value mono" id="metric-battles">0</div>
-            </div>
-            <div class="metric-box">
-              <div class="metric-label">体力</div>
-              <div class="metric-value mono" id="metric-stamina">—</div>
-            </div>
-            <div class="metric-box">
-              <div class="metric-label">耗体预估</div>
-              <div class="metric-value mono" id="metric-eta">—</div>
-            </div>
-            <div class="metric-box">
-              <div class="metric-label">突破券</div>
-              <div class="metric-value mono" id="metric-tickets">—</div>
+            <div class="telemetry-metrics">
+              <div class="metric-chip">
+                <span class="metric-label">耗时</span>
+                <span class="metric-value mono" id="metric-elapsed">00:00:00</span>
+              </div>
+              <div class="metric-chip">
+                <span class="metric-label">战绩</span>
+                <span class="metric-value mono" id="metric-battles">0</span>
+              </div>
+              <div class="metric-chip">
+                <span class="metric-label">体力</span>
+                <span class="metric-value mono" id="metric-stamina">—</span>
+              </div>
+              <div class="metric-chip">
+                <span class="metric-label">预估</span>
+                <span class="metric-value mono" id="metric-eta">—</span>
+              </div>
+              <div class="metric-chip">
+                <span class="metric-label">突破券</span>
+                <span class="metric-value mono" id="metric-tickets">—</span>
+              </div>
             </div>
           </div>
         </div>
 
-        <!-- 主体双栏：左配置 + 右执行顺序 -->
-        <div class="workspace-grid">
-          <!-- 左栏：任务配置 -->
-          <div class="card config-card">
-            <div class="card-header compact">
-              <div class="header-title-group">
-                <h2>任务配置</h2>
-                <span id="editing-badge" class="editing-badge hidden">正在编辑队列项</span>
-              </div>
-              <button id="btn-cancel-edit" class="ghost-btn sm hidden">取消编辑</button>
-            </div>
-
-            <div class="config-selector-row">
-              <select id="task-type-select" class="select-input full-width" aria-label="选择任务类型">
-                <option value="exploration">探索副本</option>
-                <option value="realm_raid">结界突破</option>
-                <option value="soul_zone">御魂副本</option>
-                <option value="awakening_zone">觉醒材料</option>
-                <option value="wanted_quests">悬赏封印</option>
-                <option value="secret_zone">秘闻副本</option>
-                <option value="shikigami_challenge">式神挑战</option>
-                <option value="equip_souls">装备御魂</option>
-              </select>
-            </div>
-
-            <div id="dynamic-task-fields" class="form-stack config-fields-scroll"></div>
-
-            <div class="config-footer">
-              <button id="btn-submit-task" class="primary-btn full-width">+ 添加到执行顺序</button>
+        <!-- 全部 / 已选 胶囊栏 -->
+        <div class="filter-bar">
+          <div class="filter-left">
+            <div class="pill-tabs" role="tablist" aria-label="任务视图">
+              <button class="pill-tab active" data-overview-tab="all" role="tab" aria-selected="true">全部</button>
+              <button class="pill-tab" data-overview-tab="selected" role="tab" aria-selected="false">
+                <span>已选</span>
+                <span id="queue-count-pill" class="tab-count mono">0</span>
+              </button>
             </div>
           </div>
-
-          <!-- 右栏：执行顺序队列 -->
-          <div class="card queue-card">
-            <div class="card-header compact">
-              <div class="header-title-group">
-                <h2>执行顺序</h2>
-                <span id="queue-count-pill" class="count-pill mono">0</span>
-              </div>
-              <div class="header-actions">
-                <label class="switch-inline" title="全部任务完成后自动返回庭院">
-                  <input type="checkbox" id="chk-return-courtyard" checked />
-                  <span class="switch-track"><span class="switch-knob"></span></span>
-                  <span>完后回庭院</span>
-                </label>
-                <button id="btn-clear-queue" class="ghost-btn danger sm">清空</button>
-              </div>
-            </div>
-
-            <div id="queue-list" class="queue-list"></div>
+          <div class="filter-right">
+            <label class="switch-inline" title="全部任务完成后自动返回庭院">
+              <input type="checkbox" id="chk-return-courtyard" checked />
+              <span class="switch-track"><span class="switch-knob"></span></span>
+              <span>完后回庭院</span>
+            </label>
+            <button id="btn-clear-queue" class="glass-btn sm danger" disabled>清空</button>
           </div>
+        </div>
+
+        <!-- 子面板 A：全部任务磁贴网格 -->
+        <div id="panel-all-tasks" class="overview-panel active">
+          <div class="tile-section">
+            <div class="section-heading">日常副本</div>
+            <div id="grid-daily-tasks" class="task-grid"></div>
+          </div>
+
+          <div class="tile-section">
+            <div class="section-heading">挑战与配置</div>
+            <div id="grid-other-tasks" class="task-grid"></div>
+          </div>
+
+          <div class="tile-section">
+            <div class="section-heading-row">
+              <span class="section-heading">自定义 .oas 脚本</span>
+              <button id="btn-quick-new-script" class="subtle-link-btn">+ 新建脚本</button>
+            </div>
+            <div id="grid-script-tasks" class="task-grid"></div>
+          </div>
+        </div>
+
+        <!-- 子面板 B：已选执行顺序 -->
+        <div id="panel-selected-tasks" class="overview-panel">
+          <div id="queue-list" class="queue-list"></div>
         </div>
       </section>
 
-      <!-- 视图 2：.oas 脚本工坊（与 TUI 同级高亮、补全、实时校验与文档） -->
+      <!-- 视图 2：.oas 脚本工坊（Liquid Glass + Vim + 高亮 + 智能补全） -->
       <section id="view-scripts" class="view">
+        <header class="page-head compact-head">
+          <div class="page-head-left">
+            <h1 class="page-display">脚本工坊</h1>
+          </div>
+          <div class="page-head-right">
+            <button id="btn-new-script" class="glass-btn sm">+ 新建</button>
+            <button id="btn-toggle-vim" class="glass-btn sm" title="快捷键 F2">Vim: ON</button>
+            <button id="btn-open-docs" class="glass-btn sm" title="快捷键 F1">帮助文档</button>
+            <button id="btn-save-script" class="primary-pill sm" title="快捷键 Ctrl/Cmd + S">保存</button>
+            <button id="btn-delete-script" class="glass-btn sm danger">删除</button>
+          </div>
+        </header>
+
         <div class="scripts-layout">
-          <div class="card scripts-sidebar">
-            <div class="card-header compact">
-              <h2>.oas 脚本</h2>
-              <button id="btn-new-script" class="secondary-btn sm">+ 新建</button>
-            </div>
+          <div class="glass-panel scripts-sidebar">
+            <div class="section-heading">.oas 列表</div>
             <div id="scripts-list" class="scripts-list"></div>
           </div>
 
-          <div class="card scripts-editor-card">
-            <div class="card-header compact editor-toolbar">
-              <input id="script-name-input" class="text-input editor-name-input" placeholder="脚本名称（如 daily_farm）" />
-              <div class="header-actions">
-                <button id="btn-toggle-vim" class="ghost-btn sm" title="快捷键 F2">Vim: ON</button>
-                <button id="btn-open-docs" class="ghost-btn sm" title="快捷键 F1">帮助文档</button>
-                <button id="btn-save-script" class="primary-btn sm" title="快捷键 Ctrl/Cmd + S">保存</button>
-                <button id="btn-delete-script" class="ghost-btn danger sm">删除</button>
+          <div class="glass-panel scripts-editor-card">
+            <div class="editor-top-row">
+              <input id="script-name-input" class="glass-input editor-name-input" placeholder="脚本名称（如 daily_farm）" />
+              <div id="script-context-bar" class="context-bar">
+                <span class="context-icon" aria-hidden="true">⌘</span>
+                <span id="script-context-text">Ctrl+Space 补全 · F1 文档 · F2 切换 Vim</span>
               </div>
             </div>
 
-            <!-- 实时语境提示条（与 TUI 顶部提示一致） -->
-            <div id="script-context-bar" class="context-bar">
-              <span class="context-icon" aria-hidden="true">⌘</span>
-              <span id="script-context-text">提示：输入自动补全 · Ctrl+Space 手动触发 · Tab/Enter 采纳 · F1 帮助文档</span>
-            </div>
-
-            <!-- 语法高亮 + 行号 + 智能补全悬浮窗编辑器 -->
             <div class="code-editor-shell" id="code-editor-shell">
               <div class="code-gutter mono" id="code-gutter" aria-hidden="true">1</div>
               <div class="code-stage">
@@ -226,7 +256,6 @@
               </div>
             </div>
 
-            <!-- 实时语法校验状态栏 -->
             <div id="script-hint-bar" class="hint-bar">
               <span id="vim-mode-badge" class="vim-badge mode-normal mono">NORMAL</span>
               <span class="hint-dot"></span>
@@ -238,28 +267,29 @@
 
       <!-- 视图 3：运行日志 -->
       <section id="view-logs" class="view">
-        <div class="card logs-card">
-          <div class="card-header compact">
-            <div class="header-title-group">
-              <h2>运行日志</h2>
-              <span id="log-file-hint" class="muted sm-text"></span>
-            </div>
-            <div class="header-actions logs-toolbar-actions">
-              <input id="log-search-input" class="text-input sm-input" placeholder="筛选关键字..." />
-              <select id="log-level-select" class="select-input">
-                <option value="10">DEBUG 全部</option>
-                <option value="20" selected>INFO 及以上</option>
-                <option value="30">WARNING 及以上</option>
-                <option value="40">仅 ERROR</option>
-              </select>
-              <label class="toggle-chip">
-                <input type="checkbox" id="chk-log-autoscroll" checked />
-                <span>自动滚动</span>
-              </label>
-              <button id="btn-copy-logs" class="ghost-btn sm">复制</button>
-              <button id="btn-clear-logs" class="ghost-btn danger sm">清空</button>
-            </div>
+        <header class="page-head compact-head">
+          <div class="page-head-left">
+            <h1 class="page-display">运行日志</h1>
+            <span id="log-file-hint" class="muted sm-text"></span>
           </div>
+          <div class="page-head-right logs-toolbar-actions">
+            <input id="log-search-input" class="glass-input sm-input" placeholder="筛选关键字..." />
+            <select id="log-level-select" class="glass-select sm-select">
+              <option value="10">DEBUG 全部</option>
+              <option value="20" selected>INFO 及以上</option>
+              <option value="30">WARNING 及以上</option>
+              <option value="40">仅 ERROR</option>
+            </select>
+            <label class="toggle-chip">
+              <input type="checkbox" id="chk-log-autoscroll" checked />
+              <span>自动滚动</span>
+            </label>
+            <button id="btn-copy-logs" class="glass-btn sm">复制</button>
+            <button id="btn-clear-logs" class="glass-btn sm danger">清空</button>
+          </div>
+        </header>
+
+        <div class="glass-panel logs-card">
           <div id="logs-container" class="logs-container mono"></div>
         </div>
       </section>
@@ -267,19 +297,38 @@
 
     <!-- 手机端底部单手导航 -->
     <nav class="mobile-tabbar" aria-label="移动端导航">
-      <button class="mobile-tab active" data-view="overview">概览</button>
+      <button class="mobile-tab active" data-view="overview">任务</button>
       <button class="mobile-tab" data-view="scripts">脚本</button>
       <button class="mobile-tab" data-view="logs">日志</button>
+      <button class="mobile-tab" id="btn-mobile-look">外观</button>
       <button class="mobile-tab" id="btn-mobile-remote">遥控</button>
     </nav>
+  </div>
+
+  <!-- 任务参数配置弹层 -->
+  <div id="modal-task-config" class="modal-backdrop hidden">
+    <div class="modal-card modal-config">
+      <div class="modal-head">
+        <div class="modal-title-group">
+          <span id="cfg-modal-icon" class="modal-icon-disc" aria-hidden="true"></span>
+          <h3 id="cfg-modal-title">任务配置</h3>
+        </div>
+        <button class="glass-btn sm" data-close-modal="modal-task-config">关闭</button>
+      </div>
+      <div id="dynamic-task-fields" class="form-stack config-fields-scroll"></div>
+      <div class="modal-actions config-modal-actions">
+        <button id="btn-cfg-add-another" class="glass-btn hidden">再加一项</button>
+        <button id="btn-cfg-save" class="primary-pill">保存并加入</button>
+      </div>
+    </div>
   </div>
 
   <!-- DSL 帮助文档侧边抽屉（F1） -->
   <div id="drawer-docs" class="drawer-backdrop hidden">
     <aside class="drawer-panel">
-      <div class="card-header compact">
+      <div class="modal-head">
         <h3>.oas 脚本参考文档</h3>
-        <button class="ghost-btn sm" id="btn-close-docs">关闭 (Esc)</button>
+        <button class="glass-btn sm" id="btn-close-docs">关闭 (Esc)</button>
       </div>
       <div id="docs-content" class="docs-content"></div>
     </aside>
@@ -288,9 +337,9 @@
   <!-- 手机远程配对弹窗 -->
   <div id="modal-remote" class="modal-backdrop hidden">
     <div class="modal-card">
-      <div class="card-header compact">
+      <div class="modal-head">
         <h3>手机远程遥控配对</h3>
-        <button class="ghost-btn sm" data-close-modal="modal-remote">关闭</button>
+        <button class="glass-btn sm" data-close-modal="modal-remote">关闭</button>
       </div>
       <div id="remote-pairing-body" class="form-stack">
         <p class="muted">正在读取本机网络地址...</p>
@@ -301,14 +350,14 @@
   <!-- 远程访问令牌输入弹窗 -->
   <div id="modal-auth" class="modal-backdrop hidden">
     <div class="modal-card">
-      <div class="card-header compact">
+      <div class="modal-head">
         <h3>远程配对验证</h3>
       </div>
       <div class="form-stack">
         <p class="muted">请输入电脑端显示的远程访问令牌，或直接打开带令牌的配对链接。</p>
-        <input id="auth-token-input" class="text-input" placeholder="粘贴访问令牌..." />
+        <input id="auth-token-input" class="glass-input" placeholder="粘贴访问令牌..." />
         <div class="modal-actions">
-          <button id="btn-submit-token" class="primary-btn">连接</button>
+          <button id="btn-submit-token" class="primary-pill">连接</button>
         </div>
       </div>
     </div>
@@ -319,7 +368,7 @@
     <span id="toast-text"></span>
   </div>
 
-  <script src="/vim.js?v=3"></script>
-  <script src="/app.js?v=3"></script>
+  <script src="/vim.js?v=4"></script>
+  <script src="/app.js?v=4"></script>
 </body>
 </html>
