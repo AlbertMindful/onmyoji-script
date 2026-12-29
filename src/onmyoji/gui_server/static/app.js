@@ -3403,12 +3403,13 @@
       startNewScript();
     });
 
-    // 自然语言任务编辑（点击解析后一次性检查 + Vim 风格居中悬浮询问窗）
+    // 自然语言任务编辑（点击保存一键检查并保存 + Vim 风格横条悬浮询问窗）
     const nlState = {
       answers: {},
       dismissed: new Set(),
       result: null,
       analyzed: false,
+      pendingAction: null, // null | "save" | "queue"
       nameTouched: false,
       seq: 0,
       prevView: "overview",
@@ -3424,7 +3425,6 @@
     const nlStatusDot = $("#nl-status-dot");
     const nlFloatCounter = $("#nl-float-counter");
     const btnNlBack = $("#btn-nl-back");
-    const btnNlAnalyze = $("#btn-nl-analyze");
     const btnNlSaveOnly = $("#btn-nl-save-only");
     const btnNlSaveQueue = $("#btn-nl-save-queue");
 
@@ -3455,32 +3455,36 @@
       return null;
     };
 
-    const acceptActiveNlSuggestion = () => {
-      const q = getActiveNlQuestion(nlState.result);
-      const sug = getSingleSuggestion(q);
-      if (!q || !sug) return false;
-      nlState.answers[q.id] = sug.value;
-      nlState.dismissed.delete(q.id);
-      runNlAnalyze({ openFloat: true });
-      return true;
-    };
-
-    const dismissActiveNlQuestion = () => {
-      const q = getActiveNlQuestion(nlState.result);
-      if (!q) return false;
-      nlState.dismissed.add(q.id);
-      renderNlFloat(nlState.result, true);
-      return true;
-    };
-
-    const submitNlSupplement = (extraText) => {
-      const trimmed = (extraText || "").trim();
-      if (!trimmed || !nlInput) return;
-      const base = nlInput.value.trim();
-      const sep = !base ? "" : /[，,。；;\n]$/.test(base) ? "" : "，";
-      nlInput.value = `${base}${sep}${trimmed}`;
-      nlState.dismissed.clear();
-      runNlAnalyze({ openFloat: true });
+    const persistNlPlan = async (res, addToQueue) => {
+      if (!res?.ready || !res?.code) return;
+      let name = (nlNameInput?.value || "").trim() || res.suggested_name || "自然语言任务";
+      if (!nlState.nameTouched) {
+        const existing = new Set(state.scripts.map((s) => s.name));
+        if (existing.has(name)) {
+          let n = 2;
+          while (existing.has(`${name}_${n}`)) n += 1;
+          name = `${name}_${n}`;
+        }
+      }
+      try {
+        await apiFetch(`/api/scripts/${encodeURIComponent(name)}`, {
+          method: "PUT",
+          body: JSON.stringify({ code: res.code }),
+        });
+        await loadScripts();
+        nlState.pendingAction = null;
+        if (addToQueue && !state.snapshot?.is_running) {
+          await addTaskToQueue("custom_script", { name });
+          closeNlView();
+          showToast(`已保存「${name}」并加入队列`);
+        } else {
+          closeNlView();
+          showToast(`已保存「${name}」`);
+        }
+      } catch (err) {
+        nlState.pendingAction = null;
+        showToast(err.message);
+      }
     };
 
     const renderNlFloat = (res, shouldOpen = false) => {
@@ -3510,23 +3514,24 @@
       const sug = getSingleSuggestion(q);
       const totalSteps = Math.max(allQuestions.length, pending.length);
       const currentStep = Math.min(totalSteps, totalSteps - pending.length + 1);
+      const stepSuffix = totalSteps > 1 ? ` (${currentStep}/${totalSteps})` : "";
 
       nlVimFloat.innerHTML = `
-        ${totalSteps > 1 ? `<div class="nl-float-step mono">${currentStep} / ${totalSteps}</div>` : ""}
-        <div class="nl-float-center">
-          <div class="nl-float-title">${escapeHtml(q.title || "请确认")}</div>
-          <div class="nl-float-suggestion">${escapeHtml(sug?.label || "")}</div>
-        </div>
-        <div class="nl-float-primary-actions">
-          <button type="button" class="nl-float-btn primary" data-nl-act="accept" title="Enter">采用</button>
-          <button type="button" class="nl-float-btn" data-nl-act="dismiss" title="Esc">跳过</button>
-        </div>
-        <div class="nl-float-sub-row">
-          <button type="button" class="nl-float-custom-link" data-nl-act="toggle-custom">补充说明</button>
-          <div class="nl-float-custom-box hidden" data-nl-custom-box>
-            <input type="text" class="nl-float-custom-input" data-nl-custom-input placeholder="补充说明，按 Enter 确认" />
-            <button type="button" class="nl-float-custom-submit" data-nl-act="submit-custom">确认</button>
+        <div class="nl-float-bar-main">
+          <span class="nl-float-prefix mono">?</span>
+          <div class="nl-float-body">
+            <div class="nl-float-title">${escapeHtml(q.title || "请确认")}${stepSuffix}</div>
+            <div class="nl-float-suggestion">${escapeHtml(sug?.label || "")}</div>
           </div>
+          <div class="nl-float-actions">
+            <button type="button" class="nl-float-btn primary" data-nl-act="accept" title="Enter">采用</button>
+            <button type="button" class="nl-float-btn" data-nl-act="dismiss" title="Esc">跳过</button>
+            <button type="button" class="nl-float-custom-link" data-nl-act="toggle-custom">补充</button>
+          </div>
+        </div>
+        <div class="nl-float-custom-box hidden" data-nl-custom-box>
+          <input type="text" class="nl-float-custom-input" data-nl-custom-input placeholder="输入补充说明，按 Enter 确认" />
+          <button type="button" class="nl-float-custom-submit" data-nl-act="submit-custom">确认</button>
         </div>
       `;
 
@@ -3534,7 +3539,6 @@
 
       const customBox = nlVimFloat.querySelector("[data-nl-custom-box]");
       const customInput = nlVimFloat.querySelector("[data-nl-custom-input]");
-      const customToggle = nlVimFloat.querySelector('[data-nl-act="toggle-custom"]');
 
       nlVimFloat.querySelector('[data-nl-act="accept"]')?.addEventListener("click", () => {
         acceptActiveNlSuggestion();
@@ -3542,10 +3546,11 @@
       nlVimFloat.querySelector('[data-nl-act="dismiss"]')?.addEventListener("click", () => {
         dismissActiveNlQuestion();
       });
-      customToggle?.addEventListener("click", () => {
-        customBox?.classList.remove("hidden");
-        customToggle.classList.add("hidden");
-        customInput?.focus();
+      nlVimFloat.querySelector('[data-nl-act="toggle-custom"]')?.addEventListener("click", () => {
+        customBox?.classList.toggle("hidden");
+        if (customBox && !customBox.classList.contains("hidden")) {
+          customInput?.focus();
+        }
       });
       nlVimFloat.querySelector('[data-nl-act="submit-custom"]')?.addEventListener("click", () => {
         submitNlSupplement(customInput?.value || "");
@@ -3559,13 +3564,18 @@
           ev.preventDefault();
           ev.stopPropagation();
           customBox?.classList.add("hidden");
-          customToggle?.classList.remove("hidden");
         }
       });
     };
 
     const renderNlResult = (res, openFloat = false) => {
       nlState.result = res;
+      const isRunning = Boolean(state.snapshot?.is_running);
+      if (btnNlSaveQueue) {
+        btnNlSaveQueue.disabled = isRunning;
+        btnNlSaveQueue.title = isRunning ? "运行中暂不可加入队列" : "";
+      }
+
       if (!nlInput?.value.trim() || !nlState.analyzed) {
         nlSummaryStrip?.classList.add("hidden");
         nlFloatOverlay?.classList.add("hidden");
@@ -3573,11 +3583,9 @@
         if (nlStatusDot) nlStatusDot.className = "nl-status-dot";
         if (nlStatusText) {
           nlStatusText.textContent = nlInput?.value.trim()
-            ? "内容已修改，点击右上角「解析」检查"
-            : "输入任务内容后，点击右上角「解析」";
+            ? "点击右上角「保存」检查并保存"
+            : "输入任务内容后，点击右上角「保存」";
         }
-        if (btnNlSaveOnly) btnNlSaveOnly.disabled = true;
-        if (btnNlSaveQueue) btnNlSaveQueue.disabled = true;
         return;
       }
 
@@ -3611,34 +3619,27 @@
           nlStatusText.textContent = "尚有必需项未确认，点击右侧按钮继续";
         } else {
           if (nlStatusDot) nlStatusDot.className = "nl-status-dot ready";
-          nlStatusText.textContent = "解析完成，可点击右上角「保存」或「保存并加入队列」";
+          nlStatusText.textContent = "检查通过";
         }
       }
 
       if (!nlState.nameTouched && nlNameInput && res?.suggested_name) {
         nlNameInput.value = res.suggested_name;
       }
-
-      const canSave = Boolean(res?.ready && res?.code);
-      const isRunning = Boolean(state.snapshot?.is_running);
-      if (btnNlSaveOnly) btnNlSaveOnly.disabled = !canSave;
-      if (btnNlSaveQueue) {
-        btnNlSaveQueue.disabled = !canSave || isRunning;
-        btnNlSaveQueue.title = isRunning ? "运行中暂不可加入队列" : "";
-      }
     };
 
-    const runNlAnalyze = async ({ openFloat = true } = {}) => {
+    const runNlCheckAndMaybeSave = async ({ openFloat = true } = {}) => {
       const text = (nlInput?.value || "").trim();
       if (!text) {
         nlState.analyzed = false;
+        nlState.pendingAction = null;
         renderNlResult(null, false);
         showToast("请先输入任务指令");
         nlInput?.focus();
         return;
       }
       const seq = ++nlState.seq;
-      if (nlStatusText) nlStatusText.textContent = "解析中...";
+      if (nlStatusText) nlStatusText.textContent = "检查中...";
       try {
         const res = await apiFetch("/api/scripts/translate", {
           method: "POST",
@@ -3650,13 +3651,26 @@
         });
         if (seq !== nlState.seq) return;
         nlState.analyzed = true;
-        if (!res?.ok && res?.validation_error) {
-          showToast(res.validation_error);
+        if (!res?.ok) {
+          nlState.pendingAction = null;
+          if (res?.validation_error) showToast(res.validation_error);
+          renderNlResult(res, false);
+          return;
         }
-        renderNlResult(res, Boolean(openFloat && res?.ok));
+        const pending = getPendingNlQuestions(res);
+        if (pending.length) {
+          renderNlResult(res, openFloat);
+          return;
+        }
+        renderNlResult(res, false);
+        if (res.ready && nlState.pendingAction) {
+          await persistNlPlan(res, nlState.pendingAction === "queue");
+        }
       } catch (err) {
         if (seq !== nlState.seq) return;
         nlState.analyzed = true;
+        nlState.pendingAction = null;
+        showToast(err.message);
         renderNlResult(
           {
             ok: false,
@@ -3670,6 +3684,50 @@
       }
     };
 
+    const acceptActiveNlSuggestion = () => {
+      const q = getActiveNlQuestion(nlState.result);
+      const sug = getSingleSuggestion(q);
+      if (!q || !sug) return false;
+      nlState.answers[q.id] = sug.value;
+      nlState.dismissed.delete(q.id);
+      runNlCheckAndMaybeSave({ openFloat: true });
+      return true;
+    };
+
+    const dismissActiveNlQuestion = () => {
+      const q = getActiveNlQuestion(nlState.result);
+      if (!q) return false;
+      nlState.dismissed.add(q.id);
+      const remaining = getPendingNlQuestions(nlState.result);
+      if (remaining.length) {
+        renderNlFloat(nlState.result, true);
+      } else {
+        renderNlFloat(nlState.result, false);
+        if (nlState.result?.ready && nlState.pendingAction) {
+          persistNlPlan(nlState.result, nlState.pendingAction === "queue");
+        } else {
+          nlState.pendingAction = null;
+        }
+      }
+      return true;
+    };
+
+    const submitNlSupplement = (extraText) => {
+      const trimmed = (extraText || "").trim();
+      if (!trimmed || !nlInput) return;
+      const base = nlInput.value.trim();
+      const sep = !base ? "" : /[，,。；;\n]$/.test(base) ? "" : "，";
+      nlInput.value = `${base}${sep}${trimmed}`;
+      nlState.dismissed.clear();
+      runNlCheckAndMaybeSave({ openFloat: true });
+    };
+
+    const triggerNlSave = (addToQueue) => {
+      nlState.pendingAction = addToQueue ? "queue" : "save";
+      nlState.dismissed.clear();
+      runNlCheckAndMaybeSave({ openFloat: true });
+    };
+
     const openNlView = () => {
       const activeView = document.querySelector(".view.active");
       const activeId = activeView?.id?.replace(/^view-/, "") || "overview";
@@ -3678,6 +3736,7 @@
       nlState.dismissed = new Set();
       nlState.result = null;
       nlState.analyzed = false;
+      nlState.pendingAction = null;
       nlState.nameTouched = false;
       if (nlInput) nlInput.value = "";
       if (nlNameInput) nlNameInput.value = "";
@@ -3687,47 +3746,15 @@
     };
 
     const closeNlView = () => {
+      nlState.pendingAction = null;
       nlFloatOverlay?.classList.add("hidden");
       switchView(nlState.prevView || "overview");
     };
 
-    const saveNlPlan = async (addToQueue) => {
-      const res = nlState.result;
-      if (!nlState.analyzed || !res?.ready || !res?.code) return;
-      let name = (nlNameInput?.value || "").trim() || res.suggested_name || "自然语言任务";
-      if (!nlState.nameTouched) {
-        const existing = new Set(state.scripts.map((s) => s.name));
-        if (existing.has(name)) {
-          let n = 2;
-          while (existing.has(`${name}_${n}`)) n += 1;
-          name = `${name}_${n}`;
-        }
-      }
-      try {
-        await apiFetch(`/api/scripts/${encodeURIComponent(name)}`, {
-          method: "PUT",
-          body: JSON.stringify({ code: res.code }),
-        });
-        await loadScripts();
-        if (addToQueue && !state.snapshot?.is_running) {
-          await addTaskToQueue("custom_script", { name });
-          closeNlView();
-          showToast(`已保存「${name}」并加入队列`);
-        } else {
-          closeNlView();
-          showToast(`已保存「${name}」`);
-        }
-      } catch (err) {
-        showToast(err.message);
-      }
-    };
-
     $("#btn-open-nl-scripts")?.addEventListener("click", openNlView);
     btnNlBack?.addEventListener("click", closeNlView);
-    btnNlAnalyze?.addEventListener("click", () => {
-      nlState.dismissed.clear();
-      runNlAnalyze({ openFloat: true });
-    });
+    btnNlSaveOnly?.addEventListener("click", () => triggerNlSave(false));
+    btnNlSaveQueue?.addEventListener("click", () => triggerNlSave(true));
     nlFloatCounter?.addEventListener("click", () => {
       nlState.dismissed.clear();
       renderNlFloat(nlState.result, true);
@@ -3736,13 +3763,13 @@
       nlState.answers = {};
       nlState.dismissed.clear();
       nlState.analyzed = false;
+      nlState.pendingAction = null;
       renderNlResult(null, false);
     });
     nlInput?.addEventListener("keydown", (ev) => {
-      if ((ev.metaKey || ev.ctrlKey) && ev.key === "Enter") {
+      if ((ev.metaKey || ev.ctrlKey) && (ev.key.toLowerCase() === "s" || ev.key === "Enter")) {
         ev.preventDefault();
-        nlState.dismissed.clear();
-        runNlAnalyze({ openFloat: true });
+        triggerNlSave(false);
         return;
       }
       if (ev.key === "Escape" && !isNlFloatOpen()) {
@@ -3775,13 +3802,12 @@
         nlState.answers = {};
         nlState.dismissed.clear();
         nlState.analyzed = false;
+        nlState.pendingAction = null;
         nlState.nameTouched = false;
         renderNlResult(null, false);
         nlInput.focus();
       });
     });
-    btnNlSaveOnly?.addEventListener("click", () => saveNlPlan(false));
-    btnNlSaveQueue?.addEventListener("click", () => saveNlPlan(true));
 
     // 任务参数弹层保存 / 再加一项
     $("#btn-cfg-save").addEventListener("click", async () => {

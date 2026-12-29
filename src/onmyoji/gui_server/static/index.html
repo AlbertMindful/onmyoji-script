@@ -10,7 +10,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.png?v=2" type="image/png" />
   <link rel="apple-touch-icon" href="/icon.png?v=2" />
-  <link rel="stylesheet" href="/styles.css?v=29" />
+  <link rel="stylesheet" href="/styles.css?v=30" />
 </head>
 <body>
   <!-- 弥散天空渐变底与柔光层 -->
@@ -339,9 +339,8 @@
           </div>
           <div class="page-head-right">
             <button id="btn-nl-back" class="glass-btn sm">返回</button>
-            <button id="btn-nl-analyze" class="primary-pill sm" title="快捷键 Ctrl/Cmd + Enter">解析</button>
-            <button id="btn-nl-save-only" class="glass-btn sm" disabled>保存</button>
-            <button id="btn-nl-save-queue" class="glass-btn sm" disabled>保存并加入队列</button>
+            <button id="btn-nl-save-only" class="primary-pill sm" title="快捷键 Ctrl/Cmd + S">保存</button>
+            <button id="btn-nl-save-queue" class="glass-btn sm">保存并加入队列</button>
           </div>
         </header>
 
@@ -373,7 +372,7 @@
           <div id="nl-status-bar" class="editor-statusline">
             <div class="statusline-left">
               <span id="nl-status-dot" class="nl-status-dot" aria-hidden="true"></span>
-              <span id="nl-status-text" class="statusline-msg">输入任务内容后，点击右上角「解析」</span>
+              <span id="nl-status-text" class="statusline-msg">输入任务内容后，点击右上角「保存」</span>
             </div>
             <div class="statusline-right">
               <button id="nl-float-counter" type="button" class="statusline-diag mono hidden"></button>
@@ -468,6 +467,6 @@
   </div>
 
   <script src="/vim.js?v=15"></script>
-  <script src="/app.js?v=31"></script>
+  <script src="/app.js?v=32"></script>
 </body>
 </html>
