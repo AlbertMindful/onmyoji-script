@@ -1049,11 +1049,15 @@ def _navigate_with_control(
     retries: int = 4,
     retry_delay: float = 1.0,
     scene_wait_timeout: float = 25.0,
+    unknown_recover_after: float = 2.5,
+    unknown_recover_interval: float = 2.5,
 ) -> None:
-    """带暂停/停止检查与弱网重试的场景导航。"""
+    """带暂停/停止检查、未知画面主动脱困与弱网重试的场景导航。"""
     for attempt in range(max(1, retries)):
         controller.checkpoint()
-        deadline = time.monotonic() + max(0.0, scene_wait_timeout)
+        now = time.monotonic()
+        deadline = now + max(0.0, scene_wait_timeout)
+        next_recover_at = now + max(0.0, unknown_recover_after)
         scene, _ = bot.detect_current_scene()
         if scene == Scene.BATTLE_DEFEAT and hasattr(bot, "dismiss_battle_defeat"):
             scene = bot.dismiss_battle_defeat()
@@ -1062,6 +1066,16 @@ def _navigate_with_control(
             scene, _ = bot.detect_current_scene()
             if scene == Scene.BATTLE_DEFEAT and hasattr(bot, "dismiss_battle_defeat"):
                 scene = bot.dismiss_battle_defeat()
+            if (
+                scene == Scene.UNKNOWN
+                and hasattr(bot, "recover_from_unknown_scene")
+                and time.monotonic() >= next_recover_at
+            ):
+                logger.info("导航等待中持续处于未知/动画界面，尝试主动跳过或关闭弹窗...")
+                scene = bot.recover_from_unknown_scene(max_steps=1, step_delay=0.0)
+                if scene == Scene.BATTLE_DEFEAT and hasattr(bot, "dismiss_battle_defeat"):
+                    scene = bot.dismiss_battle_defeat()
+                next_recover_at = time.monotonic() + max(0.5, unknown_recover_interval)
         if scene == target:
             return
         try:
@@ -1433,17 +1447,17 @@ class QueueExecutor:
                 )
 
         def _wait_game_boot_and_skip_intro(active_bot: Any) -> Scene:
-            """等待游戏加载至登录页/庭院；播放开场动画期间轻点屏幕跳过，偶尔拟人不耐烦连点。"""
+            """等待游戏加载至登录页/庭院；优先识别并关闭弹窗/跳过按钮，否则点击安全空白区跳过开场动画。"""
             boot_start = time.monotonic()
             boot_deadline = boot_start + self._game_boot_timeout
-            boot_scene, _ = active_bot.detect_current_scene()
+            boot_scene, boot_screen = active_bot.detect_current_scene()
             if boot_scene != Scene.UNKNOWN:
                 return boot_scene
 
             next_tap_at = boot_start + self._human_guard.sample_intro_skip_initial_delay()
             while boot_scene == Scene.UNKNOWN and time.monotonic() < boot_deadline:
                 self.controller.sleep(1.0)
-                boot_scene, _ = active_bot.detect_current_scene()
+                boot_scene, boot_screen = active_bot.detect_current_scene()
                 if boot_scene != Scene.UNKNOWN:
                     break
                 now = time.monotonic()
@@ -1453,18 +1467,31 @@ class QueueExecutor:
                 if ctrl is None or not hasattr(ctrl, "click"):
                     next_tap_at = now + self._human_guard.sample_intro_skip_retry_interval()
                     continue
-                skip_center, skip_area = pick_intro_skip_click_zone(self._human_guard._rng)
-                snapshot.progress_text = "正在跳过游戏启动动画..."
-                self._emit_snapshot(snapshot)
-                if (
-                    self._human_guard.should_trigger_intro_skip_rage_click()
-                    and hasattr(ctrl, "rage_click")
-                ):
-                    logger.info("进游戏动画等待中，触发拟人不耐烦连点跳过")
-                    ctrl.rage_click(skip_center, skip_area)
+                find_exit = getattr(active_bot, "_find_unknown_exit_button", None)
+                matched_exit = (
+                    find_exit(boot_screen)
+                    if callable(find_exit) and boot_screen is not None
+                    else None
+                )
+                if matched_exit is not None:
+                    elem, center, area = matched_exit
+                    snapshot.progress_text = "正在关闭开屏弹窗或跳过动画..."
+                    self._emit_snapshot(snapshot)
+                    logger.info("进游戏等待中检测到弹窗/跳过按钮 %s，点击关闭", elem.name)
+                    ctrl.click(center, area)
                 else:
-                    logger.info("进游戏动画等待中，点击屏幕跳过")
-                    ctrl.click(skip_center, skip_area)
+                    skip_center, skip_area = pick_intro_skip_click_zone(self._human_guard._rng)
+                    snapshot.progress_text = "正在跳过游戏启动动画..."
+                    self._emit_snapshot(snapshot)
+                    if (
+                        self._human_guard.should_trigger_intro_skip_rage_click()
+                        and hasattr(ctrl, "rage_click")
+                    ):
+                        logger.info("进游戏动画等待中，触发拟人不耐烦连点跳过")
+                        ctrl.rage_click(skip_center, skip_area)
+                    else:
+                        logger.info("进游戏动画等待中，点击屏幕跳过")
+                        ctrl.click(skip_center, skip_area)
                 next_tap_at = time.monotonic() + self._human_guard.sample_intro_skip_retry_interval()
             return boot_scene
 
@@ -1675,6 +1702,24 @@ class QueueExecutor:
                     self._emit_snapshot(snapshot)
                     boot_scene = _wait_game_boot_and_skip_intro(bot)
                     if boot_scene == Scene.TITLE_SCREEN:
+                        snapshot.progress_text = "检测到登录界面，正在自动进入庭院..."
+                        self._emit_snapshot(snapshot)
+                        _navigate_with_control(
+                            bot, Scene.COURTYARD, self.controller
+                        )
+                else:
+                    init_scene, _ = bot.detect_current_scene()
+                    if init_scene == Scene.UNKNOWN:
+                        snapshot.progress_text = "游戏正在加载或播放动画，正在自动跳过并进入游戏..."
+                        self._emit_snapshot(snapshot)
+                        boot_scene = _wait_game_boot_and_skip_intro(bot)
+                        if boot_scene == Scene.TITLE_SCREEN:
+                            snapshot.progress_text = "检测到登录界面，正在自动进入庭院..."
+                            self._emit_snapshot(snapshot)
+                            _navigate_with_control(
+                                bot, Scene.COURTYARD, self.controller
+                            )
+                    elif init_scene == Scene.TITLE_SCREEN:
                         snapshot.progress_text = "检测到登录界面，正在自动进入庭院..."
                         self._emit_snapshot(snapshot)
                         _navigate_with_control(

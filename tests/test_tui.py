@@ -174,11 +174,14 @@ def test_tui_default_hides_logs_supports_simple_advanced_queue_and_run_pause() -
                 self.stats.stop_reason = StopReason.MAX_CHAPTERS_REACHED
                 return self.stats
 
+        from onmyoji.humanizer import HumanBehaviorGuard, HumanizerConfig
+
         app = OnmyojiTUI(
             bot_factory=lambda: _FakeBot(Scene.COURTYARD),  # type: ignore[arg-type]
             explore_runner_factory=BlockingExplore,
             log_file=None,
             queue_file=None,
+            human_guard=HumanBehaviorGuard(HumanizerConfig(enabled=False)),
         )
 
         async with app.run_test(size=(120, 40)) as pilot:
@@ -1100,3 +1103,117 @@ def test_tui_remote_control_modal_shortcut_preserves_layout(tmp_path) -> None:
             assert not isinstance(app.screen, RemoteControlModal)
 
     asyncio.run(_run())
+
+
+def test_queue_executor_skips_intro_when_game_already_running_on_unknown_animation() -> None:
+    """手动点开游戏正在放开场动画时（game_launched=False 且处于 UNKNOWN），应主动点击跳过并进入庭院。"""
+    from onmyoji.humanizer import HumanBehaviorGuard, HumanizerConfig
+    from onmyoji.types.types import Point, Size
+
+    class _FakeCtrl:
+        def __init__(self, on_click) -> None:
+            self.device = object()
+            self.clicks: list[Point] = []
+            self._on_click = on_click
+
+        def click(self, pt: Point, size: Size) -> Point:
+            self.clicks.append(pt)
+            self._on_click(pt)
+            return pt
+
+    class _IntroBot:
+        def __init__(self) -> None:
+            self.current_scene = Scene.UNKNOWN
+            self.navigated: list[Scene] = []
+            self.controller = _FakeCtrl(self._handle_click)
+
+        def _handle_click(self, _pt: Point) -> None:
+            if self.current_scene == Scene.UNKNOWN:
+                self.current_scene = Scene.TITLE_SCREEN
+
+        def detect_current_scene(self) -> tuple[Scene, np.ndarray]:
+            return self.current_scene, np.zeros((900, 1600, 3), dtype=np.uint8)
+
+        def navigate_to(self, target: Scene) -> None:
+            self.navigated.append(target)
+            self.current_scene = target
+
+    bot = _IntroBot()
+    controller = ExecutionController()
+
+    class StubExplore:
+        def __init__(self, b, cfg, sleep_fn=None) -> None:
+            self.cfg = cfg
+
+        def run(self) -> ExplorationStats:
+            return ExplorationStats(
+                chapters_completed=1,
+                battles_completed=1,
+                stamina_consumed=3,
+                stopped_scene=Scene.EXPLORATION_MAP,
+                stop_reason=StopReason.MAX_CHAPTERS_REACHED,
+            )
+
+    guard = HumanBehaviorGuard(HumanizerConfig(enabled=False))
+    guard.sample_intro_skip_initial_delay = lambda: 0.0  # type: ignore[method-assign]
+    guard.sample_intro_skip_retry_interval = lambda: 0.0  # type: ignore[method-assign]
+    guard.should_trigger_intro_skip_rage_click = lambda: False  # type: ignore[method-assign]
+    tasks = [
+        QueuedTask(
+            task_type=TaskType.EXPLORATION,
+            config=build_default_exploration_config(difficulty="困难", max_chapters=1),
+        )
+    ]
+
+    executor = QueueExecutor(
+        lambda: bot,  # type: ignore[arg-type]
+        controller,
+        explore_runner_factory=StubExplore,
+        human_guard=guard,
+        ensure_game_running_fn=lambda dev, sleep_fn=None: (False, "com.netease.onmyoji"),
+        game_boot_timeout=5.0,
+    )
+    snap = executor.run_queue(tasks)
+
+    assert len(bot.controller.clicks) >= 1
+    assert Scene.COURTYARD in bot.navigated
+    assert Scene.EXPLORATION_MAP in bot.navigated
+    assert tasks[0].status is TaskStatus.COMPLETED
+    assert snap.completed_tasks == 1
+
+
+def test_navigate_with_control_actively_recovers_during_prolonged_unknown() -> None:
+    """导航等待期间若长时间处于 UNKNOWN（如动画/弹窗遮挡），应主动调用 recover_from_unknown_scene 脱困。"""
+    from onmyoji.tui.runner import _navigate_with_control
+
+    class _RecoverBot:
+        def __init__(self) -> None:
+            self.current_scene = Scene.UNKNOWN
+            self.recover_calls = 0
+            self.navigated: list[Scene] = []
+
+        def detect_current_scene(self) -> tuple[Scene, np.ndarray]:
+            return self.current_scene, np.zeros((900, 1600, 3), dtype=np.uint8)
+
+        def recover_from_unknown_scene(self, *, max_steps: int = 4, step_delay: float = 0.5) -> Scene:
+            self.recover_calls += 1
+            self.current_scene = Scene.COURTYARD
+            return self.current_scene
+
+        def navigate_to(self, target: Scene) -> None:
+            self.navigated.append(target)
+            self.current_scene = target
+
+    bot = _RecoverBot()
+    controller = ExecutionController()
+    _navigate_with_control(
+        bot,
+        Scene.EXPLORATION_MAP,
+        controller,
+        scene_wait_timeout=3.0,
+        unknown_recover_after=0.0,
+        unknown_recover_interval=0.5,
+    )
+    assert bot.recover_calls == 1
+    assert bot.navigated == [Scene.EXPLORATION_MAP]
+

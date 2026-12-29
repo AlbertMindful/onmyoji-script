@@ -63,6 +63,7 @@ from onmyoji.dsl import (
     validate_script,
 )
 from onmyoji.dsl_frontend import is_high_level_dsl
+from onmyoji.humanizer import HumanBehaviorGuard
 from onmyoji.logger import DEFAULT_LOG_FILE, ROOT_LOGGER_NAME, get_logger, setup_logging
 from onmyoji.scheduler import (
     AutoScheduleManager,
@@ -3176,6 +3177,7 @@ class OnmyojiTUI(App[None]):
         scripts_file: Optional[Path] = DEFAULT_SCRIPTS_FILE,
         queue_file: Optional[Path] = DEFAULT_QUEUE_FILE,
         schedule_state_file: Optional[Path] = DEFAULT_SCHEDULE_STATE_FILE,
+        human_guard: Optional[HumanBehaviorGuard] = None,
     ) -> None:
         super().__init__()
         self._bot_factory = bot_factory
@@ -3189,6 +3191,7 @@ class OnmyojiTUI(App[None]):
         self._equip_souls_factory = equip_souls_runner_factory
         self._log_file = log_file
         self._schedule_state_file = schedule_state_file
+        self._human_guard = human_guard
         self._script_store = ScriptStore(scripts_file)
         self._queue_store = QueueStore(queue_file)
 
@@ -4610,6 +4613,8 @@ class OnmyojiTUI(App[None]):
             kwargs["wanted_quests_runner_factory"] = self._wanted_quests_factory
         if self._equip_souls_factory is not None:
             kwargs["equip_souls_runner_factory"] = self._equip_souls_factory
+        if self._human_guard is not None:
+            kwargs["human_guard"] = self._human_guard
         if self._log_file is not None:
             kwargs["debug_recorder"] = DebugFlightRecorder(
                 base_dir=Path(self._log_file).parent / "incidents"

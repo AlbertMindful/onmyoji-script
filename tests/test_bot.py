@@ -689,3 +689,32 @@ def test_unknown_blank_dismiss_zones_avoid_courtyard_avatar_and_bottom_nav():
         assert center.y + half_h <= 740, f"Blank dismiss zone {center} overlaps bottom nav!"
 
 
+def test_title_screen_to_courtyard_dismisses_popup_during_unknown_loading(bot_env, monkeypatch):
+    """验证登录页点击进入庭院后若遇开屏公告/未知加载弹窗，超过阈值会自动点击关闭并成功进入庭院。"""
+    install_fast_clock(monkeypatch, step=0.5)
+
+    btn_start = bot_env.patches[SceneElement.BTN_START]
+    title_screen = paste(bot_env.blank_screen, btn_start, 20, 20)
+    courtyard_screen = paste(
+        bot_env.blank_screen, bot_env.patches[SceneElement.SCROLL_COLLAPSED], 100, 20
+    )
+    start_center = center_of(btn_start, 20, 20)
+    cap = FakeCapturer([title_screen])
+
+    def on_click(pt: Point, _size: Size) -> None:
+        if pt == start_center:
+            # 点完登录按钮后进入未知加载/弹窗画面
+            cap.set_screen(bot_env.blank_screen)
+        else:
+            # 自动关闭弹窗/点空白区后进入庭院
+            cap.set_screen(courtyard_screen)
+
+    ctrl = FakeController(on_click=on_click)
+    Bot(cap, ctrl).navigate_to(Scene.COURTYARD)
+
+    assert len(ctrl.clicks) == 2
+    assert ctrl.clicks[0][0] == start_center
+    assert ctrl.clicks[1][0] == Bot._UNKNOWN_BLANK_DISMISS_ZONES[0][0]
+
+
+

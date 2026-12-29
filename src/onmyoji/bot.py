@@ -34,8 +34,8 @@ class Bot:
         capturer: Capturer,
         controller: Controller,
         *,
-        sleep_fn: Callable[[float], None] = time.sleep,
-        time_fn: Callable[[], float] = time.monotonic,
+        sleep_fn: Optional[Callable[[float], None]] = None,
+        time_fn: Optional[Callable[[], float]] = None,
         reconnect_timeout: float = 60.0,
         reconnect_poll_interval: float = 0.6,
         reconnect_settle_delay: float = 0.35,
@@ -45,8 +45,8 @@ class Bot:
         self.capturer = capturer
         self.controller = controller
         self._last_scene: Scene = Scene.UNKNOWN
-        self._sleep = sleep_fn
-        self._now = time_fn
+        self._sleep = sleep_fn if sleep_fn is not None else (lambda s: time.sleep(s))
+        self._now = time_fn if time_fn is not None else (lambda: time.monotonic())
         self._rng = random.Random()
         self.reconnect_timeout = reconnect_timeout
         self.reconnect_poll_interval = reconnect_poll_interval
@@ -545,6 +545,8 @@ class Bot:
         acceptable_ahead: Sequence[Scene] = (),
         timeout: float = 6.5,
         interval: float = 0.10,
+        dismiss_unknown_after: Optional[float] = None,
+        dismiss_unknown_interval: float = 2.0,
     ) -> tuple[Scene, np.ndarray]:
         """等待单步导航完成；若直接跳到路径更靠后的节点（如御魂详情直返探索地图），立即接续免白等超时。"""
         ahead_set = set(acceptable_ahead)
@@ -552,11 +554,46 @@ class Bot:
         deadline = self._now() + timeout
         unexpected_scene: Optional[Scene] = None
         unexpected_streak = 0
+        unknown_since: Optional[float] = None
+        last_dismiss_at: Optional[float] = None
+        dismiss_step = 0
         while self._now() < deadline:
             t_check = self._now()
             curr_scene, frame = self.detect_current_scene()
             if curr_scene in ahead_set:
                 return curr_scene, frame
+            if curr_scene == Scene.UNKNOWN:
+                if unknown_since is None:
+                    unknown_since = self._now()
+                elif (
+                    dismiss_unknown_after is not None
+                    and self._now() - unknown_since >= dismiss_unknown_after
+                    and (
+                        last_dismiss_at is None
+                        or self._now() - last_dismiss_at >= dismiss_unknown_interval
+                    )
+                ):
+                    last_dismiss_at = self._now()
+                    matched = self._find_unknown_exit_button(frame)
+                    if matched is not None:
+                        elem, center, area = matched
+                        logger.info(
+                            "导航过渡中检测到未知弹窗/按钮 %s，自动点击关闭",
+                            elem.name,
+                        )
+                        self.controller.click(center, area)
+                    else:
+                        zone_center, zone_size = self._UNKNOWN_BLANK_DISMISS_ZONES[
+                            dismiss_step % len(self._UNKNOWN_BLANK_DISMISS_ZONES)
+                        ]
+                        dismiss_step += 1
+                        logger.info(
+                            "导航过渡中长时间停留在未知画面，点击空白区 %s 尝试跳过/关闭弹窗",
+                            zone_center,
+                        )
+                        self.controller.click(zone_center, zone_size)
+            else:
+                unknown_since = None
             if curr_scene not in (start_scene, Scene.UNKNOWN):
                 if curr_scene == unexpected_scene:
                     unexpected_streak += 1
@@ -639,6 +676,15 @@ class Bot:
                 )
 
             self.click_scene_element(to_click, screen=screenshot)
+            if curr_scene == Scene.TITLE_SCREEN and target == Scene.COURTYARD:
+                return self._wait_for_navigation_step(
+                    target,
+                    start_scene=curr_scene,
+                    acceptable_ahead=remaining_path,
+                    timeout=20.0,
+                    dismiss_unknown_after=4.0,
+                    dismiss_unknown_interval=2.0,
+                )
             return self._wait_for_navigation_step(
                 target,
                 start_scene=curr_scene,
