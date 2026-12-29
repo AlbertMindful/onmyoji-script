@@ -639,6 +639,17 @@ class _GuiRequestHandler(BaseHTTPRequestHandler):
                     )
                 )
                 return
+            if path == "/api/scripts/translate":
+                raw_answers = body.get("answers")
+                answers = raw_answers if isinstance(raw_answers, dict) else None
+                self._send_json(
+                    svc.translate_nl(
+                        str(body.get("text", "")),
+                        answers=answers,
+                        output_style=str(body.get("output_style", "zh")),
+                    )
+                )
+                return
             if path.startswith("/api/scripts/") and path.endswith("/rename"):
                 old_name = unquote(path[len("/api/scripts/") : -len("/rename")])
                 renamed = svc.rename_script(old_name, str(body.get("new_name", "")))

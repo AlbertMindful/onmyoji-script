@@ -18,6 +18,7 @@ from onmyoji.dsl import (
     validate_script,
 )
 from onmyoji.dsl_frontend import is_high_level_dsl
+from onmyoji.dsl_nl_translator import translate_natural_language
 from onmyoji.gui_server.http_server import (
     GuiHTTPServer,
     build_pairing_payload,
@@ -499,6 +500,17 @@ class TuiRemoteBridge:
             "hint": hint,
             "items": [asdict(it) for it in items[:20]],
         }
+
+    def translate_nl(
+        self,
+        text: str,
+        *,
+        answers: Optional[dict[str, Any]] = None,
+        output_style: str = "zh",
+    ) -> dict[str, Any]:
+        return translate_natural_language(
+            text, answers=answers, output_style=output_style
+        )
 
 
 class TuiRemoteManager:

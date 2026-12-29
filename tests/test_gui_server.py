@@ -296,6 +296,20 @@ def test_scripts_crud_and_dsl_validation(gui_env):
     assert st == 200
     assert "items" in comp
 
+    # 自然语言零代码翻译接口
+    st, _, nl_res = _dispatch(
+        server_stub,
+        "POST",
+        "/api/scripts/translate",
+        payload={"text": "循环刷困难探索2章，突破券满了就清突破，最多跑2小时，完事回庭院"},
+    )
+    assert st == 200
+    assert nl_res["ok"] is True
+    assert nl_res["ready"] is True
+    assert nl_res["code_valid"] is True
+    assert nl_res["suggested_name"] == "困难探索+结界突破"
+    assert len(nl_res["summary"]) >= 3
+
     # 加入队列后重命名脚本，队列中引用应同步更新
     st, _, queued = _dispatch(
         server_stub,

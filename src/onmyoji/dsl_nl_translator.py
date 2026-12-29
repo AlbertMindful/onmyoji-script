@@ -1,0 +1,1416 @@
+"""Purely local, zero-config Chinese natural-language to `.oas` translator.
+
+Follows a conservative 3-stage pipeline:
+1. Extract high-confidence slots from free-form Chinese paragraphs
+   (guardrails, stamina reserve, schedule, triggers, main actions, finally).
+2. Surface missing required parameters, ambiguities, and unrecognized fragments
+   with exact highlighted source snippets and clickable clarification options.
+3. Produce a plain-Chinese intent preview checklist and validated `.oas` code
+   (in either Chinese `.oas` or standard English `.oas` syntax).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import re
+from typing import Any, Optional
+
+from onmyoji.dsl import ScriptError, validate_script
+from onmyoji.dsl_chinese import _BONUS_MAP, _BUFF_MAP, _ELEMENT_MAP, _SCHEDULE_MAP
+
+_CN_DIGITS: dict[str, int] = {
+    "零": 0,
+    "〇": 0,
+    "一": 1,
+    "二": 2,
+    "两": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+    "八": 8,
+    "九": 9,
+}
+
+_CN_UNITS: dict[str, int] = {
+    "十": 10,
+    "百": 100,
+    "千": 1000,
+    "万": 10000,
+}
+
+_FILLER_ONLY_RE = re.compile(
+    r"^(?:帮我|请帮我|麻烦帮我|麻烦|请|我想|我要|打算|准备|计划|然后|接着|之后|随后|顺便|另外|还有|并且|而且|记得|注意|谢谢|感谢|就行了?|就可以了?|吧|啊|呢|呀|哦|嗯|哈|好的|可以|挂机|自动)+$"
+)
+
+_LOOP_HINT_RE = re.compile(r"(?:一直|循环|反复|不断|不停|来回|交替|挂着|挂机刷|挂一[整晚夜天])")
+_ONCE_HINT_RE = re.compile(r"(?:只跑一次|只刷一次|跑一次|刷一次|只打一次|打完就停|刷完就停|跑完就停|一轮就行|一遍就行)")
+
+
+def _cn_to_int(raw: str) -> Optional[int]:
+    s = raw.strip()
+    if not s:
+        return None
+    if s.isdigit():
+        return int(s)
+    # Handle colloquial "一千五" / "1千5" / "两百五"
+    m_col = re.match(r"^([0-9一二两三四五六七八九]+)(千|百)([0-9一二两三四五六七八九])$", s)
+    if m_col:
+        lead = _cn_to_int(m_col.group(1))
+        unit = _CN_UNITS[m_col.group(2)]
+        tail = _cn_to_int(m_col.group(3))
+        if lead is not None and tail is not None:
+            return lead * unit + tail * (unit // 10)
+    total = 0
+    num = 0
+    seen = False
+    for ch in s:
+        if ch in _CN_DIGITS:
+            num = _CN_DIGITS[ch]
+            seen = True
+        elif ch in _CN_UNITS:
+            unit = _CN_UNITS[ch]
+            if num == 0 and unit == 10:
+                num = 1
+            total += num * unit
+            num = 0
+            seen = True
+        else:
+            return None
+    if not seen:
+        return None
+    return total + num
+
+
+def _normalize_colloquial_chinese(text: str) -> str:
+    """Normalize punctuation, spoken times, and Chinese numerals for parsing."""
+    s = text.replace("\r\n", "\n").replace("\r", "\n")
+    repl = {
+        "：": ":",
+        "“": '"',
+        "”": '"',
+        "‘": "'",
+        "’": "'",
+        "「": '"',
+        "」": '"',
+        "『": '"',
+        "』": '"',
+        "（": "(",
+        "）": ")",
+        "　": " ",
+    }
+    s = "".join(repl.get(ch, ch) for ch in s)
+
+    # Spoken half-hour durations: "一个半小时" / "1个半小时" / "两个半小时" / "半小时"
+    def _rep_half_hour(m: re.Match[str]) -> str:
+        lead = _cn_to_int(m.group(1)) if m.group(1) else 0
+        val = (lead or 0) + 0.5
+        return f"{val:g}小时"
+
+    s = re.sub(r"([0-9一二两三四五六七八九十]+)\s*个?半\s*(?:小时|钟头)", _rep_half_hour, s)
+    s = re.sub(r"(?<![0-9一二两三四五六七八九十个])半\s*(?:小时|钟头)", "30分钟", s)
+    s = s.replace("钟头", "小时")
+
+    # Spoken clock times: "晚上11点半" -> "23:30", "凌晨2点" -> "02:00", "23点30" -> "23:30"
+    def _rep_clock(m: re.Match[str]) -> str:
+        period = m.group(1) or ""
+        h_raw = m.group(2)
+        m_half = m.group(3)
+        m_min = m.group(4)
+        hour = _cn_to_int(h_raw)
+        if hour is None:
+            return m.group(0)
+        if period in ("晚上", "夜里", "夜间", "傍晚", "下午") and 1 <= hour <= 11:
+            hour += 12
+        elif period in ("凌晨", "半夜") and hour == 12:
+            hour = 0
+        if not (0 <= hour <= 23):
+            return m.group(0)
+        minute = 30 if m_half else (_cn_to_int(m_min) if m_min else 0)
+        if minute is None or not (0 <= minute <= 59):
+            minute = 0
+        return f"{hour:02d}:{minute:02d}"
+
+    s = re.sub(
+        r"(晚上|夜里|夜间|傍晚|下午|早上|上午|中午|凌晨|半夜)?\s*([0-9]{1,2}|[一二两三四五六七八九十]{1,3})\s*点(?:(半)|([0-9]{1,2}|[一二三四五六七八九十]{1,3})\s*分?)?",
+        _rep_clock,
+        s,
+    )
+
+    # Convert Chinese numbers directly before domain units (hours, mins, stamina, chapters, battles, tickets)
+    unit_re = re.compile(
+        r"([零〇一二两三四五六七八九十百千万0-9]+)\s*(小时|分钟|分|秒钟|秒|体力|体|章|轮|波|场|次|把|局|张)"
+    )
+
+    def _rep_num_unit(m: re.Match[str]) -> str:
+        raw_num, unit = m.group(1), m.group(2)
+        if raw_num.isdigit():
+            return f"{raw_num}{unit}"
+        val = _cn_to_int(raw_num)
+        if val is None:
+            return m.group(0)
+        return f"{val}{unit}"
+
+    s = unit_re.sub(_rep_num_unit, s)
+    # Also handle "一两千体力" / "一千五" already handled above; handle "体力留三百"
+    s = re.sub(
+        r"(留|保留|少于|低于|超过|满|花掉?|消耗)\s*([零〇一二两三四五六七八九十百千万]+)",
+        lambda m: f"{m.group(1)}{_cn_to_int(m.group(2))}" if _cn_to_int(m.group(2)) is not None else m.group(0),
+        s,
+    )
+    return s
+
+
+def _quote(val: str) -> str:
+    clean = val.strip().strip('"').strip("'")
+    escaped = clean.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+@dataclass
+class ActionIntent:
+    kind: str  # explore, raid, orochi, himiko, sea, sougenbi, awaken, secret, challenge, wanted, equip, wait, log, return_courtyard, shutdown
+    raw_clause: str
+    difficulty: str = "hard"
+    buffs: list[str] = field(default_factory=list)
+    dungeon_element: Optional[str] = None
+    stage: Optional[str] = None
+    challenge_args: list[str] = field(default_factory=list)
+    team: Optional[str] = None
+    bonuses: list[str] = field(default_factory=list)
+    count_num: Optional[int] = None
+    count_unit: Optional[str] = None  # chapters, rounds, battles
+    until_cond_en: Optional[str] = None
+    until_cond_zh: Optional[str] = None
+    leave_tickets: Optional[int] = None
+    attempts: Optional[int] = None
+    wait_duration: Optional[str] = None
+    wait_duration_zh: Optional[str] = None
+    log_message: Optional[str] = None
+    clear_all_tickets: bool = False
+    needs_soul_choice: bool = False
+
+
+@dataclass
+class RuleIntent:
+    trigger_en: str  # e.g. "tickets full", "stamina_low", "storage_full"
+    trigger_zh: str  # e.g. "突破券满了", "体力不足", "御魂满了"
+    is_event_handler: bool  # True for stamina_low / storage_full (`on ...`)
+    action: ActionIntent
+    raw_clause: str
+
+
+@dataclass
+class ParsedIntent:
+    stop_conditions_en: list[str] = field(default_factory=list)
+    stop_conditions_zh: list[str] = field(default_factory=list)
+    keep_stamina: Optional[int] = None
+    schedule_en: Optional[str] = None
+    schedule_zh: Optional[str] = None
+    loop_explicit: Optional[bool] = None  # True / False / None (ambiguous)
+    main_actions: list[ActionIntent] = field(default_factory=list)
+    whenever_rules: list[RuleIntent] = field(default_factory=list)
+    on_stamina_low: list[ActionIntent] = field(default_factory=list)
+    on_storage_full: list[ActionIntent] = field(default_factory=list)
+    finally_actions: list[ActionIntent] = field(default_factory=list)
+    forbid_return_courtyard: bool = False
+    forbid_shutdown: bool = False
+    orphan_teams: list[tuple[str, str]] = field(default_factory=list)  # (team_name, raw_clause)
+    unrecognized_clauses: list[str] = field(default_factory=list)
+
+
+def _split_clauses(text: str) -> list[str]:
+    """Split free-form Chinese text into logical clauses while preserving quotes."""
+    raw_segments: list[str] = []
+    buf: list[str] = []
+    in_quote: Optional[str] = None
+    for ch in text:
+        if in_quote:
+            buf.append(ch)
+            if ch == in_quote:
+                in_quote = None
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+            buf.append(ch)
+            continue
+        if ch in ("\n", "。", "！", "？", "；", ";", "，", ","):
+            seg = "".join(buf).strip()
+            if seg:
+                raw_segments.append(seg)
+            buf = []
+            continue
+        buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        raw_segments.append(tail)
+
+    # Merge conditional lead-in clauses like ["如果突破券满了", "就去清突破"]
+    merged: list[str] = []
+    i = 0
+    while i < len(raw_segments):
+        cur = raw_segments[i]
+        if (
+            i + 1 < len(raw_segments)
+            and re.match(
+                r"^(?:如果|要是|一旦|每当|当)?(?:突破券满|券满|满券|体力不足|体力不够|没体力|御魂满|御魂上限|满仓)(?:了|时|的时候)?$",
+                cur,
+            )
+            and re.match(r"^(?:就|直接|去|切|改|先|停)", raw_segments[i + 1])
+        ):
+            merged.append(f"{cur}，{raw_segments[i + 1]}")
+            i += 2
+            continue
+        # Merge standalone "结束后" / "完事后" / "最后" with next clause
+        if (
+            i + 1 < len(raw_segments)
+            and re.match(r"^(?:结束后|结束时|最后|完事后|完了|打完后|刷完后|停了以后|停止后)$", cur)
+        ):
+            merged.append(f"{cur}{raw_segments[i + 1]}")
+            i += 2
+            continue
+        merged.append(cur)
+        i += 1
+    return merged
+
+
+def _extract_team(text: str) -> tuple[str, Optional[str]]:
+    # Quoted team name: 用"默认/探索" / 切'魂土队'
+    m_q = re.search(r'(?:先|改|再)?(?:用|使用|带|切|换成?|上)\s*(["\'])(.+?)\1(?:阵容|队)?', text)
+    if m_q:
+        team = m_q.group(2).strip()
+        rest = (text[: m_q.start()] + " " + text[m_q.end() :]).strip()
+        return rest, team
+
+    # Unquoted slash-formatted preset name: 默认/探索, 常用/魂土
+    m_slash = re.search(r"(?:先|改|再)?(?:用|使用|带|切|换成?|上)?\s*([^\s,，、。;；]+/[^\s,，、。;；刷打清去开把将给]+)", text)
+    if m_slash:
+        team = m_slash.group(1).strip()
+        # Trim trailing verb/particle accidentally glued to team name
+        team = re.sub(r"(?:阵容|队伍|队|去|来)?$", "", team).strip() or m_slash.group(1).strip()
+        rest = (text[: m_slash.start()] + " " + text[m_slash.end() :]).strip()
+        return rest, team
+
+    # Explicit "用 XXX 阵容/队"
+    m_named = re.search(r"(?:先|改|再)?(?:用|使用|带|切|换成?)\s*([^\s,，、。;；]{1,16}?)(?:阵容|队伍|队)", text)
+    if m_named:
+        candidate = m_named.group(1).strip()
+        if candidate and not re.search(r"(?:探索|突破|魂土|神罚|御魂|觉醒|秘闻|悬赏|加成)", candidate):
+            rest = (text[: m_named.start()] + " " + text[m_named.end() :]).strip()
+            return rest, candidate
+
+    return text, None
+
+
+def _extract_bonuses(text: str) -> tuple[str, list[str]]:
+    bonuses: list[str] = []
+    # Respect explicit negation like "不开御魂加成"
+    if re.search(r"(?:不开|别开|不要开|关掉|不用开)", text):
+        return text, bonuses
+    bonus_keys = sorted(_BONUS_MAP.keys(), key=len, reverse=True)
+    bonus_alt = "|".join(re.escape(k) for k in bonus_keys)
+    pattern = re.compile(
+        rf"(?:开|开启|打开|带上?|加)\s*\(?\s*((?:(?:{bonus_alt})(?:加成)?(?:\s*(?:和|与|跟|、|,|\s)\s*)?)+)\s*\)?"
+    )
+    m = pattern.search(text)
+    if not m:
+        return text, bonuses
+    raw_block = m.group(1)
+    for tok in re.findall(bonus_alt, raw_block):
+        mapped = _BONUS_MAP.get(tok)
+        if mapped and mapped not in bonuses:
+            bonuses.append(mapped)
+    rest = (text[: m.start()] + " " + text[m.end() :]).strip()
+    return rest, bonuses
+
+
+def _extract_count(text: str) -> tuple[str, Optional[tuple[int, str]]]:
+    m = re.search(r"(\d+)\s*(章|轮|波|场|次|把|局)", text)
+    if not m:
+        return text, None
+    num = int(m.group(1))
+    u = m.group(2)
+    unit_map = {
+        "章": "chapters",
+        "轮": "rounds",
+        "波": "rounds",
+        "场": "battles",
+        "次": "battles",
+        "把": "battles",
+        "局": "battles",
+    }
+    rest = (text[: m.start()] + " " + text[m.end() :]).strip()
+    return rest, (num, unit_map[u])
+
+
+def _extract_explore_buffs(text: str) -> tuple[str, list[str]]:
+    # Handle explicit negation first: "别打金币怪" / "不要打经验怪" / "跳过掉落怪"
+    neg_buffs: set[str] = set()
+    for m_neg in re.finditer(r"(?:别打|不要打|不打|跳过|忽略)\s*(经验怪?|掉落怪?|掉宝|金币怪?)", text):
+        tok = m_neg.group(1)
+        mapped = _BUFF_MAP.get(tok)
+        if mapped:
+            neg_buffs.add(mapped)
+    if neg_buffs:
+        keep = [b for b in ("exp", "drop", "coin") if b not in neg_buffs]
+        cleaned = re.sub(r"(?:别打|不要打|不打|跳过|忽略)\s*(?:经验怪?|掉落怪?|掉宝|金币怪?)", " ", text)
+        return cleaned.strip(), keep
+
+    buffs: list[str] = []
+    buff_keys = sorted(_BUFF_MAP.keys(), key=len, reverse=True)
+    buff_alt = "|".join(re.escape(k) for k in buff_keys)
+    m = re.search(
+        rf"(?:只打|仅打|只要|仅|优先打|专门打|打)\s*\(?\s*((?:(?:{buff_alt})(?:\s*(?:和|与|跟|、|,|\s)\s*)?)+)\s*\)?",
+        text,
+    )
+    if m:
+        for tok in re.findall(buff_alt, m.group(1)):
+            mapped = _BUFF_MAP[tok]
+            if mapped not in buffs:
+                buffs.append(mapped)
+        rest = (text[: m.start()] + " " + text[m.end() :]).strip()
+        return rest, buffs
+    return text, buffs
+
+
+def _parse_stop_conditions(clause: str) -> list[tuple[str, str]]:
+    """Extract global stop conditions from a clause -> list of (en_expr, zh_expr)."""
+    results: list[tuple[str, str]] = []
+    # Split internal "或者/或"
+    subparts = [p.strip() for p in re.split(r"\s*(?:或者|或是|或)\s*", clause) if p.strip()]
+    for sub in subparts:
+        s = re.sub(
+            r"^(?:停止条件:?|停于|(?:最多|总共|一共)?\s*(?:挂机|挂|跑|刷|打)|最多|总共|一共|一直到|直到|到)\s*",
+            "",
+            sub,
+        ).strip()
+        s = re.sub(r"(?:就停(?:止)?|停止|停下来|就结束|结束|收工|为止|停)$", "", s).strip()
+
+        # Duration: "2小时" / "90分钟"
+        m_dur = re.match(
+            r"^(?:最多跑|最多挂|跑满|挂满|运行满?|耗时|活跃耗时|跑|挂|刷|打)?\s*(\d+(?:\.\d+)?)\s*(小时|分钟|分|秒钟|秒|h|m|s|min)$",
+            s,
+        )
+        if m_dur:
+            num, unit = m_dur.group(1), m_dur.group(2)
+            if unit in ("小时", "h"):
+                results.append((f"elapsed >= {num}h", f"最多跑 {num}小时"))
+            elif unit in ("分钟", "分", "m", "min"):
+                results.append((f"elapsed >= {num}m", f"最多跑 {num}分钟"))
+            else:
+                results.append((f"elapsed >= {num}s", f"最多跑 {num}秒"))
+            continue
+
+        # Stamina spent: "花完1500体力" / "1200体力"
+        m_spent = re.match(
+            r"^(?:最多花|花完|花掉|花满|消耗完?|耗体满?|用完|用掉|刷完)?\s*(\d+)\s*(?:体力|体)$",
+            s,
+        )
+        if m_spent and any(k in sub for k in ("花", "耗", "消耗", "用完", "用掉", "刷完", "停", "上限", "最多")):
+            val = m_spent.group(1)
+            results.append((f"spent >= {val} stamina", f"花掉 {val}体力"))
+            continue
+
+        # Clock time: "23:30"
+        m_clock = re.match(r"^(?:到|超过|晚于)?\s*(\d{1,2}:\d{2})(?:\s*(?:后|之后|以后))?$", s)
+        if m_clock:
+            t_str = m_clock.group(1)
+            results.append((f"after {t_str}", f"到 {t_str}"))
+            continue
+
+        # Between clock: "08:00-12:00"
+        m_bet = re.match(r"^(?:在\s*)?(\d{1,2}:\d{2})\s*(?:-|~|到|至)\s*(\d{1,2}:\d{2})(?:\s*之间)?$", s)
+        if m_bet:
+            results.append(
+                (f"between {m_bet.group(1)} and {m_bet.group(2)}", f"在 {m_bet.group(1)} 到 {m_bet.group(2)}")
+            )
+            continue
+
+    return results
+
+
+def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
+    """Conservatively parse a single gameplay action from a clause."""
+    work = clause.strip()
+    work = re.sub(r"^(?:然后|接着|之后|随后|再|先|去|再去|先去|就去|就|帮我|麻烦|顺便|自动|一直|循环|反复)\s*", "", work).strip()
+    if not work:
+        return None
+
+    # Simple utility actions
+    if re.search(r"(?:回庭院|返回庭院|回到庭院|回主页)", work):
+        return ActionIntent(kind="return_courtyard", raw_clause=clause)
+    if re.search(r"(?:关模拟器|关闭模拟器|退模拟器|退出模拟器|关掉模拟器)", work):
+        return ActionIntent(kind="shutdown", raw_clause=clause)
+
+    m_wait = re.match(r"^(?:等待|等|休息|暂停)\s*(\d+(?:\.\d+)?)\s*(小时|分钟|分|秒钟|秒|h|m|s|min)$", work)
+    if m_wait:
+        num, unit = m_wait.group(1), m_wait.group(2)
+        en_u = "h" if unit in ("小时", "h") else ("s" if unit in ("秒钟", "秒", "s") else "m")
+        zh_u = "小时" if en_u == "h" else ("秒" if en_u == "s" else "分钟")
+        return ActionIntent(
+            kind="wait",
+            raw_clause=clause,
+            wait_duration=f"{num}{en_u}",
+            wait_duration_zh=f"{num}{zh_u}",
+        )
+
+    # Extract modifiers first
+    until_en: Optional[str] = None
+    until_zh: Optional[str] = None
+    m_until = re.search(r"(?:直到|刷到|打到)\s*(.+)$", work)
+    if m_until:
+        u_raw = m_until.group(1).strip()
+        if re.search(r"(?:突破券满|券满|满券|30张券)", u_raw):
+            until_en, until_zh = "tickets full", "突破券满了"
+            work = work[: m_until.start()].strip()
+        elif re.search(r"(?:突破券空|券空|清完|清光|用完|打完)", u_raw):
+            until_en, until_zh = "tickets empty", "突破券清零"
+            work = work[: m_until.start()].strip()
+        else:
+            stops = _parse_stop_conditions(u_raw)
+            if stops:
+                until_en = " or ".join(en for en, _ in stops)
+                until_zh = "或者".join(zh for _, zh in stops)
+                work = work[: m_until.start()].strip()
+
+    work, bonuses = _extract_bonuses(work)
+    work, team = _extract_team(work)
+
+    leave_tickets: Optional[int] = None
+    attempts: Optional[int] = None
+    m_leave = re.search(r"(?:留|保留)\s*(\d+)\s*张?(?:突破)?券", work)
+    if m_leave:
+        leave_tickets = int(m_leave.group(1))
+        work = (work[: m_leave.start()] + " " + work[m_leave.end() :]).strip()
+    m_att = re.search(r"(?:重试|最多打|尝试)\s*(\d+)\s*次", work)
+    if m_att:
+        attempts = int(m_att.group(1))
+        work = (work[: m_att.start()] + " " + work[m_att.end() :]).strip()
+
+    work, count_clause = _extract_count(work)
+    c_num = count_clause[0] if count_clause else None
+    c_unit = count_clause[1] if count_clause else None
+
+    # 1. Exploration
+    if re.search(r"(?:探索|刷狗粮|困28|困难28|普通28)", work):
+        diff = "normal" if "普通" in work else "hard"
+        _, buffs = _extract_explore_buffs(work)
+        return ActionIntent(
+            kind="explore",
+            raw_clause=clause,
+            difficulty=diff,
+            buffs=buffs,
+            team=team,
+            bonuses=bonuses,
+            count_num=c_num,
+            count_unit="chapters" if c_unit == "rounds" else c_unit,
+            until_cond_en=until_en,
+            until_cond_zh=until_zh,
+        )
+
+    # 2. Realm Raid
+    if re.search(r"(?:突破|个突|清券|清光券|清完券|把券清|把券打|券清完|券打完)", work):
+        clear_all = bool(
+            c_num is None
+            and until_en is None
+            and re.search(r"(?:清完|清光|清掉|清|打完|全打|打光)", work)
+        )
+        return ActionIntent(
+            kind="raid",
+            raw_clause=clause,
+            team=team,
+            bonuses=bonuses,
+            count_num=c_num,
+            count_unit="rounds" if c_unit == "chapters" else c_unit,
+            until_cond_en=until_en,
+            until_cond_zh=until_zh,
+            leave_tickets=leave_tickets,
+            attempts=attempts,
+            clear_all_tickets=clear_all,
+        )
+
+    # 3. Soul zones
+    soul_shortcuts: list[tuple[str, str, Optional[str]]] = [
+        ("魂土", "orochi", "悲鸣"),
+        ("悲鸣", "orochi", "悲鸣"),
+        ("神罚", "orochi", "神罚"),
+        ("魂王", "orochi", "神罚"),
+        ("魂十", "orochi", "拾层"),
+        ("八岐大蛇", "orochi", None),
+        ("大蛇", "orochi", None),
+        ("日轮之陨", "himiko", "参层"),
+        ("日轮", "himiko", "参层"),
+        ("永生之海", "sea", "肆层"),
+        ("业原火", "sougenbi", "痴之阵"),
+        ("贪之阵", "sougenbi", "贪之阵"),
+        ("嗔之阵", "sougenbi", "嗔之阵"),
+        ("痴之阵", "sougenbi", "痴之阵"),
+    ]
+    for zh_name, cmd, default_stage in soul_shortcuts:
+        if zh_name in work:
+            stage = default_stage
+            m_layer = re.search(r"([壹贰叁肆伍陆柒捌玖拾一二三四五六七八九十\d]+层|悲鸣|神罚|贪之阵|嗔之阵|痴之阵)", work)
+            if m_layer:
+                stage = m_layer.group(1)
+            return ActionIntent(
+                kind=cmd,
+                raw_clause=clause,
+                stage=stage,
+                team=team,
+                bonuses=bonuses,
+                count_num=c_num,
+                count_unit="battles" if c_num is not None else None,
+                until_cond_en=until_en,
+                until_cond_zh=until_zh,
+            )
+
+    # Bare "御魂" (ambiguous dungeon/stage -> flag for clarification!)
+    if "御魂" in work and not re.search(r"(?:换御魂|装备御魂|御魂满|御魂加成)", work):
+        return ActionIntent(
+            kind="orochi",
+            raw_clause=clause,
+            stage="悲鸣",
+            team=team,
+            bonuses=bonuses,
+            count_num=c_num,
+            count_unit="battles" if c_num is not None else None,
+            until_cond_en=until_en,
+            until_cond_zh=until_zh,
+            needs_soul_choice=True,
+        )
+
+    # 4. Awakening
+    if re.search(r"(?:觉醒|火麒麟|风麒麟|水麒麟|雷麒麟)", work):
+        elem = None
+        for zh_el, en_el in _ELEMENT_MAP.items():
+            if zh_el in work:
+                elem = en_el
+                break
+        stage = None
+        m_layer = re.search(r"([壹贰叁肆伍陆柒捌玖拾一二三四五六七八九十\d]+层)", work)
+        if m_layer:
+            stage = m_layer.group(1)
+        return ActionIntent(
+            kind="awaken",
+            raw_clause=clause,
+            dungeon_element=elem or "fire",
+            stage=stage or "拾层",
+            team=team,
+            bonuses=bonuses,
+            count_num=c_num,
+            count_unit="battles" if c_num is not None else None,
+            until_cond_en=until_en,
+            until_cond_zh=until_zh,
+        )
+
+    # 5. Secret zone
+    if "秘闻" in work:
+        m_q = re.search(r'(["\'])(.+?)\1', work)
+        stage = m_q.group(2).strip() if m_q else None
+        return ActionIntent(
+            kind="secret",
+            raw_clause=clause,
+            stage=stage,
+            team=team,
+            bonuses=bonuses,
+            count_num=c_num,
+            count_unit="battles" if c_num is not None else None,
+            until_cond_en=until_en,
+            until_cond_zh=until_zh,
+        )
+
+    # 6. Wanted quests
+    if "悬赏" in work:
+        return ActionIntent(
+            kind="wanted",
+            raw_clause=clause,
+            team=team,
+            bonuses=bonuses,
+            count_num=c_num,
+            count_unit="battles" if c_num is not None else None,
+            until_cond_en=until_en,
+            until_cond_zh=until_zh,
+        )
+
+    # 7. Shikigami challenge
+    if "式神挑战" in work:
+        quoted = [m.group(2).strip() for m in re.finditer(r'(["\'])(.+?)\1', work)]
+        return ActionIntent(
+            kind="challenge",
+            raw_clause=clause,
+            challenge_args=quoted[:2],
+            team=team,
+            bonuses=bonuses,
+            count_num=c_num,
+            count_unit="battles" if c_num is not None else None,
+            until_cond_en=until_en,
+            until_cond_zh=until_zh,
+        )
+
+    # 8. Equip souls / switch team explicitly
+    if re.search(r"(?:换御魂|装备御魂|切换阵容|换阵容)", work) and team:
+        return ActionIntent(kind="equip", raw_clause=clause, team=team)
+
+    return None
+
+
+def _parse_freeform_chinese(text: str) -> ParsedIntent:
+    norm = _normalize_colloquial_chinese(text)
+    intent = ParsedIntent()
+
+    if _LOOP_HINT_RE.search(norm):
+        intent.loop_explicit = True
+    if _ONCE_HINT_RE.search(norm):
+        intent.loop_explicit = False
+
+    clauses = _split_clauses(norm)
+    in_finally_tail = False
+
+    for clause in clauses:
+        c = clause.strip()
+        if not c or _FILLER_ONLY_RE.match(c):
+            continue
+
+        # Explicit negative finally instructions
+        if re.search(r"(?:别关|不要关|不用关|不关)\s*(?:模拟器|游戏)", c):
+            intent.forbid_shutdown = True
+            continue
+        if re.search(r"(?:别回|不要回|不用回|不回)\s*庭院", c):
+            intent.forbid_return_courtyard = True
+            continue
+
+        # Schedule profile
+        m_sched = re.search(r"(保守|轻度|标准|中度|高强|重度|活动)\s*(?:节奏|模式)?", c)
+        if m_sched and len(c) <= 12 and not re.search(r"(?:探索|突破|魂土|神罚|觉醒|御魂|秘闻|悬赏)", c):
+            key = m_sched.group(1)
+            intent.schedule_en = _SCHEDULE_MAP[key]
+            zh_label = {"light": "保守", "medium": "标准", "heavy": "高强"}[intent.schedule_en]
+            intent.schedule_zh = zh_label
+            continue
+
+        # Keep stamina reserve: "体力至少留300" / "留300体力" / "保留500体"
+        m_keep = re.search(r"(?:体力)?(?:至少|最少|记得|要)?(?:保留|留着|留)\s*(\d+)\s*(?:体力|体)?", c)
+        if m_keep and ("体力" in c or "留体" in c or re.search(r"(?:至少留|最少留|保留)\s*\d+$", c)):
+            if "券" not in c:
+                intent.keep_stamina = int(m_keep.group(1))
+                # Continue checking if the same clause also has a schedule or stop condition
+                rem = (c[: m_keep.start()] + " " + c[m_keep.end() :]).strip(" ，,。")
+                if not rem or _FILLER_ONLY_RE.match(rem):
+                    continue
+
+        # Whenever / event-triggered rules: "突破券满了就去清突破" / "体力不够就停" / "御魂满了就回庭院"
+        m_when = re.match(
+            r"^(?:如果|要是|一旦|每当|当)?\s*(突破券满|券满|满券|突破券已满|30张券|体力不足|体力不够|没体力|御魂满|御魂已满|御魂上限|满仓)(?:了|时|的时候)?\s*[，,]?\s*(?:就|直接|自动)?\s*(.+)$",
+            c,
+        )
+        if m_when:
+            trig_raw = m_when.group(1)
+            body_raw = m_when.group(2).strip()
+            act = _parse_action_from_clause(body_raw)
+            if act is None and re.search(r"(?:停|停止|结束|收工)", body_raw):
+                act = ActionIntent(kind="stop", raw_clause=c)
+            if act is not None:
+                if "券" in trig_raw:
+                    intent.whenever_rules.append(
+                        RuleIntent(
+                            trigger_en="tickets full",
+                            trigger_zh="突破券满了",
+                            is_event_handler=False,
+                            action=act,
+                            raw_clause=c,
+                        )
+                    )
+                elif "体力" in trig_raw:
+                    intent.on_stamina_low.append(act)
+                else:
+                    intent.on_storage_full.append(act)
+                continue
+
+        # Finally / cleanup clauses: "结束后回庭院关模拟器" / "完事关模拟器" / "最后回庭院"
+        m_fin = re.match(
+            r"^(?:结束后|结束时|最后|完事后|完事|完了|打完后|刷完后|停了以后|停止后)\s*(.+)$",
+            c,
+        )
+        if m_fin:
+            in_finally_tail = True
+            tail = m_fin.group(1).strip()
+            matched_fin = False
+            if re.search(r"(?:回庭院|返回庭院|回到庭院|回主页)", tail) and not intent.forbid_return_courtyard:
+                intent.finally_actions.append(ActionIntent(kind="return_courtyard", raw_clause=c))
+                matched_fin = True
+            if re.search(r"(?:关模拟器|关闭模拟器|退模拟器|退出模拟器|关掉模拟器)", tail) and not intent.forbid_shutdown:
+                intent.finally_actions.append(ActionIntent(kind="shutdown", raw_clause=c))
+                matched_fin = True
+            if not matched_fin:
+                act = _parse_action_from_clause(tail)
+                if act is not None:
+                    intent.finally_actions.append(act)
+                    matched_fin = True
+            if matched_fin:
+                continue
+
+        # Standalone return_courtyard / shutdown (always goes to finally)
+        if re.search(r"(?:回庭院|返回庭院|回到庭院|回主页|关模拟器|关闭模拟器|退模拟器|退出模拟器|关掉模拟器)", c):
+            matched_fin = False
+            if re.search(r"(?:回庭院|返回庭院|回到庭院|回主页)", c) and not intent.forbid_return_courtyard:
+                intent.finally_actions.append(ActionIntent(kind="return_courtyard", raw_clause=c))
+                matched_fin = True
+            if re.search(r"(?:关模拟器|关闭模拟器|退模拟器|退出模拟器|关掉模拟器)", c) and not intent.forbid_shutdown:
+                intent.finally_actions.append(ActionIntent(kind="shutdown", raw_clause=c))
+                matched_fin = True
+            if matched_fin:
+                continue
+
+        # Stop conditions (when not attached to a specific action)
+        if not re.search(r"(?:探索|突破|魂土|神罚|魂王|魂十|八岐大蛇|日轮|永生之海|业原火|觉醒|秘闻|悬赏|式神挑战)", c):
+            stops = _parse_stop_conditions(c)
+            if stops:
+                for en_c, zh_c in stops:
+                    if en_c not in intent.stop_conditions_en:
+                        intent.stop_conditions_en.append(en_c)
+                        intent.stop_conditions_zh.append(zh_c)
+                continue
+
+        # Action clause (possibly multiple actions joined by "和/再/然后" if short)
+        act = _parse_action_from_clause(c)
+        if act is not None:
+            if in_finally_tail and act.kind in ("return_courtyard", "shutdown", "wait", "log"):
+                intent.finally_actions.append(act)
+            else:
+                intent.main_actions.append(act)
+            continue
+
+        # Standalone team clause (e.g. "用默认/探索队" written separately from the action)
+        _, orphan_team = _extract_team(c)
+        if orphan_team:
+            intent.orphan_teams.append((orphan_team, c))
+            continue
+
+        # Standalone bonus clause attached to previous action if unambiguous
+        _, orphan_bonuses = _extract_bonuses(c)
+        if orphan_bonuses and len(intent.main_actions) == 1:
+            for b in orphan_bonuses:
+                if b not in intent.main_actions[0].bonuses:
+                    intent.main_actions[0].bonuses.append(b)
+            continue
+
+        # Standalone explore buff filter attached to single explore action
+        _, orphan_buffs = _extract_explore_buffs(c)
+        if orphan_buffs:
+            explore_acts = [a for a in intent.main_actions if a.kind == "explore"]
+            if len(explore_acts) == 1:
+                explore_acts[0].buffs = orphan_buffs
+                continue
+
+        # Anything else: keep conservatively as unrecognized fragment!
+        intent.unrecognized_clauses.append(c)
+
+    # Deduplicate finally actions preserving order
+    seen_fin: set[str] = set()
+    dedup_fin: list[ActionIntent] = []
+    for fa in intent.finally_actions:
+        key = f"{fa.kind}:{fa.team or ''}:{fa.wait_duration or ''}"
+        if key not in seen_fin:
+            seen_fin.add(key)
+            dedup_fin.append(fa)
+    intent.finally_actions = dedup_fin
+
+    # If there is exactly 1 orphan team and 1 main action without a team, bind it cleanly
+    if len(intent.orphan_teams) == 1 and len(intent.main_actions) == 1 and not intent.main_actions[0].team:
+        intent.main_actions[0].team = intent.orphan_teams.pop(0)[0]
+
+    return intent
+
+
+def _build_questions_and_apply_answers(
+    intent: ParsedIntent, answers: dict[str, Any]
+) -> tuple[list[dict[str, Any]], bool]:
+    """Collect ambiguities/missing slots, apply user answers, and decide loop mode."""
+    questions: list[dict[str, Any]] = []
+
+    # 1. Required: every `explore` action MUST have an explicit stop clause
+    for idx, act in enumerate(intent.main_actions):
+        if act.kind == "explore" and act.count_num is None and act.until_cond_en is None:
+            qid = f"explore_{idx}_stop"
+            sel = answers.get(qid)
+            questions.append(
+                {
+                    "id": qid,
+                    "severity": "required",
+                    "highlight": act.raw_clause,
+                    "title": "「探索」还没写每次刷多少",
+                    "reason": "探索需要明确刷几章、打几场，或刷到突破券满，避免一直空转。",
+                    "options": [
+                        {"value": "2_chapters", "label": "每次刷 2 章（推荐）"},
+                        {"value": "1_chapter", "label": "每次刷 1 章"},
+                        {"value": "until_tickets_full", "label": "一直刷直到突破券满"},
+                        {"value": "10_battles", "label": "每次打 10 场"},
+                    ],
+                    "selected": sel,
+                }
+            )
+            if sel == "2_chapters":
+                act.count_num, act.count_unit = 2, "chapters"
+            elif sel == "1_chapter":
+                act.count_num, act.count_unit = 1, "chapters"
+            elif sel == "until_tickets_full":
+                act.until_cond_en, act.until_cond_zh = "tickets full", "突破券满了"
+            elif sel == "10_battles":
+                act.count_num, act.count_unit = 10, "battles"
+
+    # 2. Ambiguous bare "御魂" dungeon choice
+    for idx, act in enumerate(intent.main_actions):
+        if act.needs_soul_choice:
+            qid = f"soul_{idx}_stage"
+            sel = answers.get(qid, "orochi_悲鸣")
+            questions.append(
+                {
+                    "id": qid,
+                    "severity": "recommended",
+                    "highlight": act.raw_clause,
+                    "title": "「御魂」具体刷哪一层？",
+                    "reason": "你只写了“御魂”，请确认要刷的副本与层数。",
+                    "options": [
+                        {"value": "orochi_悲鸣", "label": "八岐大蛇 · 悲鸣（魂土）"},
+                        {"value": "orochi_神罚", "label": "八岐大蛇 · 神罚（魂王）"},
+                        {"value": "orochi_拾层", "label": "八岐大蛇 · 拾层（魂十）"},
+                        {"value": "himiko_参层", "label": "日轮之陨 · 参层"},
+                    ],
+                    "selected": sel,
+                }
+            )
+            if isinstance(sel, str) and "_" in sel:
+                k, st = sel.split("_", 1)
+                act.kind = k
+                act.stage = st
+
+    # 3. Orphan team ownership when multiple actions exist
+    all_actions: list[tuple[str, ActionIntent]] = [
+        (f"main_{i}", a) for i, a in enumerate(intent.main_actions)
+    ] + [(f"when_{i}", r.action) for i, r in enumerate(intent.whenever_rules)]
+
+    for t_idx, (team_name, raw_clause) in enumerate(intent.orphan_teams):
+        if len(all_actions) >= 2:
+            qid = f"team_owner_{t_idx}"
+            options = [
+                {"value": "all", "label": f"所有动作都用「{team_name}」"},
+            ]
+            for key, a in all_actions[:3]:
+                options.append({"value": key, "label": f"仅给「{_action_short_label(a)}」使用"})
+            sel = answers.get(qid)
+            questions.append(
+                {
+                    "id": qid,
+                    "severity": "recommended",
+                    "highlight": raw_clause,
+                    "title": f"阵容「{team_name}」给哪个任务用？",
+                    "reason": "这句阵容没有紧贴具体副本，请确认归属避免切错队。",
+                    "options": options,
+                    "selected": sel,
+                }
+            )
+            if sel == "all":
+                for _, a in all_actions:
+                    if not a.team:
+                        a.team = team_name
+            elif sel:
+                for key, a in all_actions:
+                    if key == sel:
+                        a.team = team_name
+
+    # 4. Loop vs single pass
+    should_loop = False
+    if intent.loop_explicit is not None:
+        should_loop = intent.loop_explicit
+    elif intent.main_actions:
+        # If there are stop guardrails or whenever rules, looping is usually intended,
+        # but ask to be 100% transparent when the user didn't explicitly say "循环/只跑一次".
+        default_loop = bool(intent.stop_conditions_en or intent.whenever_rules)
+        if default_loop or len(intent.main_actions) >= 2:
+            qid = "execution_mode"
+            sel = answers.get(qid, "loop" if default_loop else "once")
+            questions.append(
+                {
+                    "id": qid,
+                    "severity": "recommended",
+                    "highlight": "、".join(_action_short_label(a) for a in intent.main_actions[:2]),
+                    "title": "主流程要循环跑，还是只跑一次？",
+                    "reason": "原文没写明“一直循环”还是“只跑一轮”，请确认执行方式。",
+                    "options": [
+                        {"value": "loop", "label": "一直循环，直到触发停止条件"},
+                        {"value": "once", "label": "按顺序只跑 1 轮就结束"},
+                    ],
+                    "selected": sel,
+                }
+            )
+            should_loop = sel == "loop"
+
+    # 5. Looping without a global stop condition -> recommend adding one
+    if should_loop and not intent.stop_conditions_en:
+        qid = "global_stop"
+        sel = answers.get(qid, "2h")
+        questions.append(
+            {
+                "id": qid,
+                "severity": "recommended",
+                "highlight": "循环执行",
+                "title": "循环挂机还没设总停止条件",
+                "reason": "建议设一个保底停止条件，避免忘关脚本一直刷。",
+                "options": [
+                    {"value": "2h", "label": "最多跑 2 小时（推荐）"},
+                    {"value": "1500_stamina", "label": "最多花 1500 体力"},
+                    {"value": "23_30", "label": "到 23:30 停止"},
+                    {"value": "none", "label": "不设总上限（手动停）"},
+                ],
+                "selected": sel,
+            }
+        )
+        if sel == "2h":
+            intent.stop_conditions_en.append("elapsed >= 2h")
+            intent.stop_conditions_zh.append("最多跑 2小时")
+        elif sel == "1500_stamina":
+            intent.stop_conditions_en.append("spent >= 1500 stamina")
+            intent.stop_conditions_zh.append("花掉 1500体力")
+        elif sel == "23_30":
+            intent.stop_conditions_en.append("after 23:30")
+            intent.stop_conditions_zh.append("到 23:30")
+
+    # 6. Unrecognized fragments -> highlight them honestly so nothing is silently dropped
+    for u_idx, frag in enumerate(intent.unrecognized_clauses):
+        qid = f"unrecognized_{u_idx}"
+        sel = answers.get(qid)
+        questions.append(
+            {
+                "id": qid,
+                "severity": "recommended",
+                "highlight": frag,
+                "title": f"这半句没完全看懂：「{frag}」",
+                "reason": "可以忽略它，或直接修改上面的描述换一种更明确的说法。",
+                "options": [
+                    {"value": "ignore", "label": "忽略这半句，按已识别内容生成"},
+                    {"value": "return_courtyard", "label": "当作「结束后回庭院」"},
+                    {"value": "shutdown", "label": "当作「结束后关模拟器」"},
+                ],
+                "selected": sel,
+            }
+        )
+        if sel == "return_courtyard":
+            if not any(a.kind == "return_courtyard" for a in intent.finally_actions):
+                intent.finally_actions.append(ActionIntent(kind="return_courtyard", raw_clause=frag))
+        elif sel == "shutdown":
+            if not any(a.kind == "shutdown" for a in intent.finally_actions):
+                intent.finally_actions.append(ActionIntent(kind="shutdown", raw_clause=frag))
+
+    return questions, should_loop
+
+
+def _action_short_label(act: ActionIntent) -> str:
+    labels = {
+        "explore": "普通探索" if act.difficulty == "normal" else "困难探索",
+        "raid": "结界突破",
+        "orochi": f"八岐大蛇({act.stage})" if act.stage else "八岐大蛇",
+        "himiko": f"日轮之陨({act.stage})" if act.stage else "日轮之陨",
+        "sea": f"永生之海({act.stage})" if act.stage else "永生之海",
+        "sougenbi": f"业原火({act.stage})" if act.stage else "业原火",
+        "awaken": "觉醒副本",
+        "secret": "秘闻副本",
+        "challenge": "式神挑战",
+        "wanted": "悬赏封印",
+        "equip": f"换御魂({act.team or ''})",
+        "wait": f"等待 {act.wait_duration_zh or ''}",
+        "return_courtyard": "回庭院",
+        "shutdown": "关模拟器",
+        "stop": "停止脚本",
+    }
+    return labels.get(act.kind, act.kind)
+
+
+_BONUS_ZH_LABEL: dict[str, str] = {
+    "exp100": "经验100",
+    "exp50": "经验50",
+    "coin100": "金币100",
+    "coin50": "金币50",
+    "soul": "御魂加成",
+    "awakening": "觉醒加成",
+}
+
+_BUFF_ZH_LABEL: dict[str, str] = {
+    "exp": "经验怪",
+    "drop": "掉落怪",
+    "coin": "金币怪",
+}
+
+_ELEM_ZH_LABEL: dict[str, str] = {
+    "fire": "火麒麟",
+    "wind": "风麒麟",
+    "water": "水麒麟",
+    "thunder": "雷麒麟",
+}
+
+
+def _render_action_zh(act: ActionIntent) -> str:
+    if act.kind == "return_courtyard":
+        return "回庭院"
+    if act.kind == "shutdown":
+        return "关模拟器"
+    if act.kind == "stop":
+        return "停止"
+    if act.kind == "wait":
+        return f"等待 {act.wait_duration_zh or '1分钟'}"
+    if act.kind == "equip":
+        return f"换御魂 {act.team or ''}".strip()
+
+    parts: list[str] = []
+    if act.team:
+        parts.append(f'用 "{act.team}"')
+    if act.bonuses:
+        b_str = " 和 ".join(_BONUS_ZH_LABEL.get(b, b) for b in act.bonuses)
+        parts.append(f"开 {b_str}")
+
+    if act.kind == "explore":
+        diff_zh = "普通探索" if act.difficulty == "normal" else "困难探索"
+        if act.count_num is not None:
+            u_zh = "章" if act.count_unit == "chapters" else "场"
+            parts.append(f"刷 {act.count_num}{u_zh} {diff_zh}")
+        else:
+            parts.append(f"刷 {diff_zh}")
+        if act.buffs:
+            parts.append("只打 " + " ".join(_BUFF_ZH_LABEL.get(b, b) for b in act.buffs))
+        if act.until_cond_zh:
+            parts.append(f"直到 {act.until_cond_zh}")
+        elif act.count_num is None:
+            # Fallback for preview before required answer is chosen
+            parts.append("2章")
+        return " ".join(parts)
+
+    if act.kind == "raid":
+        if act.clear_all_tickets or (act.count_num is None and act.until_cond_zh is None):
+            parts.append("清完结界突破")
+        else:
+            parts.append("刷结界突破")
+        if act.attempts is not None:
+            parts.append(f"重试 {act.attempts}次")
+        if act.leave_tickets is not None:
+            parts.append(f"留 {act.leave_tickets}张券")
+        if act.count_num is not None:
+            u_zh = "轮" if act.count_unit == "rounds" else "场"
+            parts.append(f"{act.count_num}{u_zh}")
+        if act.until_cond_zh:
+            parts.append(f"直到 {act.until_cond_zh}")
+        return " ".join(parts)
+
+    if act.kind == "orochi":
+        if act.stage == "悲鸣":
+            parts.append("刷 魂土")
+        elif act.stage == "神罚":
+            parts.append("刷 神罚")
+        elif act.stage == "拾层":
+            parts.append("刷 魂十")
+        else:
+            parts.append(f'刷 八岐大蛇 "{act.stage}"' if act.stage else "刷 八岐大蛇")
+    elif act.kind == "himiko":
+        parts.append(f'刷 日轮 "{act.stage}"' if act.stage else "刷 日轮")
+    elif act.kind == "sea":
+        parts.append(f'刷 永生之海 "{act.stage}"' if act.stage else "刷 永生之海")
+    elif act.kind == "sougenbi":
+        parts.append(f'刷 业原火 "{act.stage}"' if act.stage else "刷 业原火")
+    elif act.kind == "awaken":
+        el_zh = _ELEM_ZH_LABEL.get(act.dungeon_element or "fire", "火麒麟")
+        parts.append(f'刷 {el_zh}觉醒 "{act.stage}"' if act.stage else f"刷 {el_zh}觉醒")
+    elif act.kind == "secret":
+        parts.append(f'刷 秘闻 "{act.stage}"' if act.stage else "刷 秘闻")
+    elif act.kind == "wanted":
+        parts.append("刷 悬赏")
+    elif act.kind == "challenge":
+        q_args = " ".join(_quote(a) for a in act.challenge_args)
+        parts.append(f"刷 式神挑战 {q_args}".strip())
+
+    if act.count_num is not None:
+        parts.append(f"{act.count_num}场")
+    if act.until_cond_zh:
+        parts.append(f"直到 {act.until_cond_zh}")
+    return " ".join(parts)
+
+
+def _render_action_en(act: ActionIntent) -> str:
+    if act.kind == "return_courtyard":
+        return "return courtyard"
+    if act.kind == "shutdown":
+        return "shutdown"
+    if act.kind == "stop":
+        return 'stop "脚本停止"'
+    if act.kind == "wait":
+        return f"wait {act.wait_duration or '1m'}"
+    if act.kind == "equip":
+        return f"equip {_quote(act.team or '')}"
+
+    parts: list[str] = []
+    if act.kind == "explore":
+        parts.append("explore")
+        parts.append(act.difficulty)
+        if act.buffs:
+            parts.append(f"({', '.join(act.buffs)})")
+    elif act.kind == "raid":
+        parts.append("raid")
+    elif act.kind in ("orochi", "himiko", "sea", "sougenbi"):
+        parts.append(act.kind)
+        if act.stage:
+            parts.append(_quote(act.stage))
+    elif act.kind == "awaken":
+        parts.append("awaken")
+        if act.dungeon_element:
+            parts.append(act.dungeon_element)
+        if act.stage:
+            parts.append(_quote(act.stage))
+    elif act.kind == "secret":
+        parts.append("secret")
+        if act.stage:
+            parts.append(_quote(act.stage))
+    elif act.kind == "wanted":
+        parts.append("wanted")
+    elif act.kind == "challenge":
+        parts.append("challenge")
+        for arg in act.challenge_args:
+            parts.append(_quote(arg))
+
+    if act.team:
+        parts.append(f"with {_quote(act.team)}")
+    if act.bonuses:
+        if len(act.bonuses) == 1:
+            parts.append(f"bonus {act.bonuses[0]}")
+        else:
+            parts.append(f"bonus ({', '.join(act.bonuses)})")
+    if act.kind == "raid":
+        if act.attempts is not None:
+            parts.append(f"attempts {act.attempts}")
+        if act.leave_tickets is not None:
+            parts.append(f"leave {act.leave_tickets} tickets")
+
+    if act.count_num is not None:
+        unit = act.count_unit or "battles"
+        if act.kind == "explore" and unit not in ("chapters", "battles"):
+            unit = "chapters"
+        elif act.kind == "raid" and unit not in ("rounds", "battles"):
+            unit = "rounds"
+        elif act.kind not in ("explore", "raid"):
+            unit = "battles"
+        parts.append(f"for {act.count_num} {unit}")
+
+    if act.until_cond_en:
+        parts.append(f"until {act.until_cond_en}")
+    elif act.kind == "explore" and act.count_num is None:
+        parts.append("for 2 chapters")
+    elif act.kind == "raid" and act.count_num is None and act.clear_all_tickets:
+        parts.append("until tickets empty")
+
+    return " ".join(parts)
+
+
+def _render_script(intent: ParsedIntent, should_loop: bool, output_style: str) -> str:
+    lines: list[str] = []
+    if output_style == "en":
+        if intent.stop_conditions_en:
+            lines.append("stop when " + " or ".join(intent.stop_conditions_en))
+        if intent.keep_stamina is not None:
+            lines.append(f"keep {intent.keep_stamina} stamina")
+        if intent.schedule_en:
+            lines.append(f"schedule {intent.schedule_en}")
+        if lines:
+            lines.append("")
+
+        for rule in intent.whenever_rules:
+            lines.append(f"whenever {rule.trigger_en}:")
+            lines.append(f"    {_render_action_en(rule.action)}")
+            lines.append("")
+
+        if intent.on_stamina_low:
+            lines.append("on stamina_low:")
+            for a in intent.on_stamina_low:
+                lines.append(f"    {_render_action_en(a)}")
+            lines.append("")
+
+        if intent.main_actions:
+            if should_loop:
+                lines.append("repeat:")
+                for a in intent.main_actions:
+                    lines.append(f"    {_render_action_en(a)}")
+                for sf in intent.on_storage_full:
+                    lines.append(f"    on storage_full -> {_render_action_en(sf)}")
+            else:
+                for a in intent.main_actions:
+                    lines.append(_render_action_en(a))
+            lines.append("")
+
+        if intent.finally_actions:
+            lines.append("finally:")
+            for a in intent.finally_actions:
+                lines.append(f"    {_render_action_en(a)}")
+    else:
+        if intent.stop_conditions_zh:
+            lines.append("，或者".join(intent.stop_conditions_zh) + "就停")
+        if intent.keep_stamina is not None:
+            lines.append(f"至少留 {intent.keep_stamina}体力")
+        if intent.schedule_zh:
+            lines.append(f"节奏 {intent.schedule_zh}")
+        if lines:
+            lines.append("")
+
+        for rule in intent.whenever_rules:
+            lines.append(f"{rule.trigger_zh}就：")
+            lines.append(f"    {_render_action_zh(rule.action)}")
+            lines.append("")
+
+        if intent.on_stamina_low:
+            lines.append("体力不足时：")
+            for a in intent.on_stamina_low:
+                lines.append(f"    {_render_action_zh(a)}")
+            lines.append("")
+
+        if intent.main_actions:
+            if should_loop:
+                lines.append("循环：")
+                for a in intent.main_actions:
+                    lines.append(f"    {_render_action_zh(a)}")
+                for sf in intent.on_storage_full:
+                    lines.append(f"    御魂满了就 {_render_action_zh(sf)}")
+            else:
+                for a in intent.main_actions:
+                    lines.append(_render_action_zh(a))
+            lines.append("")
+
+        if intent.finally_actions:
+            lines.append("结束后：")
+            for a in intent.finally_actions:
+                lines.append(f"    {_render_action_zh(a)}")
+
+    return "\n".join(lines).strip() + "\n" if lines else ""
+
+
+def _build_summary_items(intent: ParsedIntent, should_loop: bool) -> list[dict[str, str]]:
+    items: list[dict[str, str]] = []
+    if intent.stop_conditions_zh:
+        items.append({"label": "总停止条件", "value": " / ".join(intent.stop_conditions_zh)})
+    meta_parts: list[str] = []
+    if intent.keep_stamina is not None:
+        meta_parts.append(f"至少留 {intent.keep_stamina} 体力")
+    if intent.schedule_zh:
+        meta_parts.append(f"{intent.schedule_zh}节奏")
+    if meta_parts:
+        items.append({"label": "体力与节奏", "value": " · ".join(meta_parts)})
+    if intent.main_actions:
+        mode_str = "循环执行" if should_loop else "顺序执行 1 轮"
+        acts_str = " → ".join(_render_action_zh(a) for a in intent.main_actions)
+        items.append({"label": f"主流程（{mode_str}）", "value": acts_str})
+    if intent.whenever_rules:
+        rules_str = "；".join(
+            f"{r.trigger_zh} → {_render_action_zh(r.action)}" for r in intent.whenever_rules
+        )
+        items.append({"label": "自动触发", "value": rules_str})
+    if intent.on_stamina_low:
+        low_str = "、".join(_render_action_zh(a) for a in intent.on_stamina_low)
+        items.append({"label": "体力不足时", "value": low_str})
+    if intent.on_storage_full:
+        sf_str = "、".join(_render_action_zh(a) for a in intent.on_storage_full)
+        items.append({"label": "御魂满仓时", "value": sf_str})
+    if intent.finally_actions:
+        fin_str = "、".join(_render_action_zh(a) for a in intent.finally_actions)
+        items.append({"label": "结束后收尾", "value": fin_str})
+    return items
+
+
+def _suggest_script_name(intent: ParsedIntent) -> str:
+    parts: list[str] = []
+    seen: set[str] = set()
+    for a in intent.main_actions:
+        lbl = _action_short_label(a)
+        if lbl not in seen:
+            seen.add(lbl)
+            parts.append(lbl)
+        if len(parts) >= 2:
+            break
+    for r in intent.whenever_rules:
+        lbl = _action_short_label(r.action)
+        if lbl not in seen and len(parts) < 2:
+            seen.add(lbl)
+            parts.append(lbl)
+    if not parts:
+        return "自动托管任务"
+    return "+".join(parts)
+
+
+def translate_natural_language(
+    text: str,
+    *,
+    answers: Optional[dict[str, Any]] = None,
+    output_style: str = "zh",
+) -> dict[str, Any]:
+    """Translate free-form Chinese text into an intent preview, clarification questions, and validated `.oas`."""
+    raw_text = (text or "").strip()
+    if not raw_text:
+        return {
+            "ok": False,
+            "ready": False,
+            "suggested_name": "",
+            "summary": [],
+            "questions": [],
+            "unrecognized": [],
+            "code": "",
+            "code_valid": False,
+            "validation_error": "请先输入你想让它做什么",
+            "output_style": "en" if output_style == "en" else "zh",
+        }
+
+    style = "en" if output_style == "en" else "zh"
+    ans_map = dict(answers or {})
+
+    intent = _parse_freeform_chinese(raw_text)
+    questions, should_loop = _build_questions_and_apply_answers(intent, ans_map)
+
+    has_any_intent = bool(
+        intent.main_actions
+        or intent.whenever_rules
+        or intent.on_stamina_low
+        or intent.finally_actions
+    )
+    if not has_any_intent:
+        return {
+            "ok": False,
+            "ready": False,
+            "suggested_name": "",
+            "summary": [],
+            "questions": questions,
+            "unrecognized": intent.unrecognized_clauses,
+            "code": "",
+            "code_valid": False,
+            "validation_error": "还没识别到具体的副本或动作（比如：刷困难探索、清突破、刷魂土、回庭院）",
+            "output_style": style,
+        }
+
+    code = _render_script(intent, should_loop, style)
+    code_valid = False
+    validation_error: Optional[str] = None
+    if code.strip():
+        try:
+            validate_script(code)
+            code_valid = True
+        except ScriptError as exc:
+            validation_error = str(exc)
+
+    unanswered_required = any(
+        q["severity"] == "required" and not q.get("selected") for q in questions
+    )
+    ready = bool(code_valid and not unanswered_required)
+
+    return {
+        "ok": True,
+        "ready": ready,
+        "suggested_name": _suggest_script_name(intent),
+        "summary": _build_summary_items(intent, should_loop),
+        "questions": questions,
+        "unrecognized": intent.unrecognized_clauses,
+        "code": code,
+        "code_valid": code_valid,
+        "validation_error": validation_error,
+        "output_style": style,
+    }

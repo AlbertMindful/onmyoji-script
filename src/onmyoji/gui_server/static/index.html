@@ -10,7 +10,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.png?v=2" type="image/png" />
   <link rel="apple-touch-icon" href="/icon.png?v=2" />
-  <link rel="stylesheet" href="/styles.css?v=23" />
+  <link rel="stylesheet" href="/styles.css?v=24" />
 </head>
 <body>
   <!-- 弥散天空渐变底与柔光层 -->
@@ -201,8 +201,11 @@
 
           <div class="tile-section">
             <div class="section-heading-row">
-              <span class="section-heading">自定义 .oas 脚本</span>
-              <button id="btn-quick-new-script" class="subtle-link-btn">+ 新建脚本</button>
+              <span class="section-heading">自定义托管方案</span>
+              <div class="section-heading-actions">
+                <button id="btn-open-nl-overview" class="subtle-link-btn nl-entry-btn">✦ 一句话建任务</button>
+                <button id="btn-quick-new-script" class="subtle-link-btn">+ 新建脚本</button>
+              </div>
             </div>
             <div id="grid-script-tasks" class="task-grid"></div>
           </div>
@@ -221,6 +224,7 @@
             <h1 class="page-display">脚本工坊</h1>
           </div>
           <div class="page-head-right">
+            <button id="btn-open-nl-scripts" class="glass-btn sm">✦ 一句话建任务</button>
             <button id="btn-new-script" class="glass-btn sm">+ 新建</button>
             <button id="btn-toggle-vim" class="glass-btn sm" title="快捷键 F2">Vim: ON</button>
             <button id="btn-open-docs" class="glass-btn sm" title="快捷键 F1">帮助文档</button>
@@ -359,6 +363,59 @@
     </div>
   </div>
 
+  <!-- 一句话建任务（零代码自然语言弹窗） -->
+  <div id="modal-nl-script" class="modal-backdrop hidden">
+    <div class="modal-card modal-nl">
+      <div class="modal-head">
+        <div class="modal-title-group">
+          <span class="modal-icon-disc" aria-hidden="true">✦</span>
+          <div>
+            <h3>一句话建任务</h3>
+            <p class="muted sm-text">用大白话写下你想怎么挂机，不用懂任何代码</p>
+          </div>
+        </div>
+        <button class="glass-btn sm" data-close-modal="modal-nl-script">关闭</button>
+      </div>
+
+      <div class="nl-body">
+        <div class="nl-examples-row">
+          <span class="nl-examples-label">试试这样说：</span>
+          <button type="button" class="nl-example-chip" data-nl-example="帮我循环刷困难探索，用默认/探索队，突破券满了就切默认/突破把券清完，最多跑两小时或者花掉1500体力就停，体力至少留300，完事回庭院关模拟器">探索 + 满券清突破</button>
+          <button type="button" class="nl-example-chip" data-nl-example="先用常用/魂土开御魂加成刷20把魂土，刷完回庭院">刷 20 把魂土</button>
+          <button type="button" class="nl-example-chip" data-nl-example="一直刷困难探索，只打经验怪和掉落怪，满券就清突破，到晚上11点半停，完事关模拟器">挂机到 11 点半</button>
+        </div>
+
+        <textarea
+          id="nl-input"
+          class="glass-input nl-textarea"
+          rows="4"
+          placeholder="例如：帮我刷困难探索，突破券满了就去清突破，最多挂两小时，体力至少留300，完事回庭院关模拟器"
+        ></textarea>
+
+        <div id="nl-result-area" class="nl-result-area hidden">
+          <div id="nl-summary-card" class="nl-card hidden">
+            <div class="nl-card-head">已理解的安排</div>
+            <div id="nl-summary-list" class="nl-summary-list"></div>
+          </div>
+
+          <div id="nl-questions-box" class="nl-questions-box hidden"></div>
+
+          <div id="nl-error-box" class="nl-error-box hidden"></div>
+        </div>
+
+        <label class="field nl-name-field">
+          <span>给这个方案起个名字</span>
+          <input id="nl-name-input" class="glass-input" placeholder="会自动根据内容生成，也可以自己改" />
+        </label>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btn-nl-save-only" class="glass-btn" disabled>仅保存</button>
+        <button id="btn-nl-save-queue" class="primary-pill" disabled>保存并加入队列</button>
+      </div>
+    </div>
+  </div>
+
   <!-- DSL 帮助文档侧边抽屉（F1） -->
   <div id="drawer-docs" class="drawer-backdrop hidden">
     <aside class="drawer-panel">
@@ -416,6 +473,6 @@
   </div>
 
   <script src="/vim.js?v=15"></script>
-  <script src="/app.js?v=25"></script>
+  <script src="/app.js?v=26"></script>
 </body>
 </html>
