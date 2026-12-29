@@ -280,6 +280,12 @@ class GuiHTTPServer(ThreadingHTTPServer):
         self.auth_token = reset_remote_token(self.token_file)
         return self.auth_token
 
+    def handle_error(self, request, client_address) -> None:  # type: ignore[override]
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, BrokenPipeError, ConnectionAbortedError)):
+            return
+        super().handle_error(request, client_address)
+
     def server_close(self) -> None:
         try:
             if getattr(self, "tunnel_manager", None) is not None:

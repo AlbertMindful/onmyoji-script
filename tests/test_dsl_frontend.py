@@ -613,7 +613,7 @@ def test_explore_requires_explicit_stop_clause_and_controls_stop_on_full() -> No
 
     # `whenever tickets full:` also keeps stop_on_full=True so the guard can fire mid-chapter
     compiled_whenever = compile_high_level_dsl(
-        "whenever tickets full:\n    raid\n\nexplore hard for 2 chapters\n"
+        "whenever tickets full:\n    raid until tickets empty\n\nexplore hard for 2 chapters\n"
     )
     assert "stop_on_full=False" not in compiled_whenever
 
@@ -623,6 +623,32 @@ def test_explore_requires_explicit_stop_clause_and_controls_stop_on_full() -> No
     )
     assert "chapters=1" in compiled_global_stop
     assert 'preset_team=\'默认/探索\'' in compiled_global_stop or 'preset_team="默认/探索"' in compiled_global_stop
+
+
+def test_conditional_blocks_require_explicit_local_stop_clause() -> None:
+    """Actions inside `whenever`/`if` conditional blocks must declare their own local stop clause."""
+    # Even with a global `stop when`, bare actions inside `whenever` or `if` must be rejected
+    bad_cases = [
+        "stop when wall_elapsed >= 30m\nwhenever tickets is full:\n    raid with '默认/结界突破'\nrepeat:\n    explore with '默认/探索' hard (coin)\n",
+        "stop when wall_elapsed >= 30m\nwhenever tickets is full:\n    explore with '默认/探索' hard\n",
+        "stop when wall_elapsed >= 30m\nwhenever tickets is full:\n    orochi '悲鸣'\n",
+        "stop when wall_elapsed >= 30m\nif tickets >= 20:\n    raid with '默认/结界突破'\n",
+        "stop when wall_elapsed >= 30m\nwhenever tickets is full:\n    secret '10'\n",
+    ]
+    for code in bad_cases:
+        with pytest.raises(HighLevelSyntaxError, match="inside conditional block requires an explicit stop clause"):
+            compile_high_level_dsl(code)
+
+    # Explicit local stop clauses pass cleanly
+    ok_cases = [
+        "stop when wall_elapsed >= 30m\nwhenever tickets is full:\n    raid with '默认/结界突破' until tickets empty\nrepeat:\n    explore with '默认/探索' hard (coin)\n",
+        "stop when wall_elapsed >= 30m\nwhenever tickets is full:\n    raid with '默认/结界突破' leave 5 tickets\n",
+        "stop when wall_elapsed >= 30m\nif tickets >= 20:\n    raid with '默认/结界突破' for 1 round\n",
+        "stop when wall_elapsed >= 30m\nwhenever stamina >= 100:\n    orochi '悲鸣' for 10 battles\n",
+    ]
+    for code in ok_cases:
+        compiled = compile_high_level_dsl(code)
+        assert compiled.strip()
 
 
 

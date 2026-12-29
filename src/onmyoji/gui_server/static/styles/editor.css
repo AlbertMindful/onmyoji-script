@@ -1,0 +1,663 @@
+/* ---------- 脚本工坊 ---------- */
+.scripts-layout {
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  gap: 16px;
+  min-height: calc(100vh - 140px);
+}
+
+.scripts-sidebar {
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  gap: 10px;
+}
+
+.scripts-editor-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  --editor-font: var(--font-mono);
+  --editor-font-size: 13px;
+}
+
+.scripts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+}
+
+.script-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+  user-select: none;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.script-row:hover,
+.script-row.context-open { background: var(--tile-tint); color: var(--text); }
+.script-row.active {
+  background: var(--glass-tile-lit);
+  border-color: var(--rim-border);
+  color: var(--text);
+  font-weight: 650;
+  box-shadow: var(--rim-inset);
+}
+
+.script-row-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.script-row.renaming {
+  padding: 4px 6px;
+  background: var(--glass-tile-lit);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.script-row-rename-input {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 4px 6px;
+  outline: none;
+}
+
+.editor-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--glass-well);
+  flex-wrap: wrap;
+}
+
+.editor-name-input {
+  flex: 1;
+  min-width: 160px;
+  max-width: 320px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 650;
+  padding: 4px 6px;
+  border-radius: 10px;
+  outline: none;
+  transition: background-color 150ms ease;
+}
+.editor-name-input:hover, .editor-name-input:focus {
+  background: var(--tile-tint);
+}
+.editor-name-input::placeholder {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.editor-prefs {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.editor-pref-btn,
+.editor-pref-select {
+  background: var(--glass-control);
+  border: 1px solid var(--rim-border);
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  outline: none;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.editor-pref-btn:hover,
+.editor-pref-select:hover,
+.editor-pref-select:focus {
+  background: var(--glass-control-hover);
+  color: var(--text);
+}
+
+.editor-size-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px;
+  border-radius: var(--radius-pill);
+  background: var(--glass-control);
+  border: 1px solid var(--rim-border);
+}
+
+.editor-size-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 650;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.editor-size-btn:hover { background: var(--tile-tint); color: var(--text); }
+.editor-size-btn:active { transform: scale(0.95); }
+
+.editor-size-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  min-width: 32px;
+  text-align: center;
+}
+
+.code-editor-shell {
+  position: relative;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  flex: 1;
+  min-height: 460px;
+  background: var(--glass-bg-strong);
+  overflow: hidden;
+}
+
+.code-gutter {
+  padding: 2px 6px 12px 2px;
+  text-align: right;
+  font-family: var(--editor-font);
+  font-size: var(--editor-font-size);
+  line-height: 1.42;
+  color: var(--text-muted);
+  user-select: none;
+  overflow: hidden;
+}
+
+.gutter-line {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  height: calc(var(--editor-font-size) * 1.42);
+  opacity: 0.52;
+}
+.gutter-line.active {
+  opacity: 1;
+  color: var(--text);
+  font-weight: 600;
+}
+.gutter-line.has-err,
+.gutter-line.has-warn {
+  opacity: 1;
+}
+.gutter-line.has-err { color: var(--danger); font-weight: 650; }
+.gutter-line.has-warn { color: var(--warn); font-weight: 650; }
+
+.gutter-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.gutter-dot.err { background: var(--danger); }
+.gutter-dot.warn { background: var(--warn); }
+
+.code-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 100%;
+}
+
+.code-cursorline {
+  position: absolute;
+  left: 6px;
+  right: 10px;
+  top: 2px;
+  height: calc(var(--editor-font-size) * 1.42);
+  pointer-events: none;
+  z-index: 0;
+  background: var(--tile-tint);
+  opacity: 0.58;
+}
+
+.code-highlight, .code-textarea {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 2px 10px 12px 6px;
+  font-family: var(--editor-font);
+  font-size: var(--editor-font-size);
+  line-height: 1.42;
+  font-variant-ligatures: contextual common-ligatures discretionary-ligatures;
+  font-feature-settings: "liga" 1, "calt" 1, "dlig" 1;
+  text-rendering: optimizeLegibility;
+  tab-size: 4;
+  white-space: pre;
+  overflow: auto;
+  word-wrap: normal;
+  border: none;
+  outline: none;
+}
+
+.code-highlight { pointer-events: none; color: var(--text); background: transparent; }
+.code-textarea { color: transparent; caret-color: var(--text); background: transparent; resize: none; }
+.code-textarea::selection { background: var(--accent-soft); }
+
+/* 居中悬浮命令/搜索栏（Vim : / ? 与 Cmd+F / Cmd+G 共用） */
+.editor-cmd-bar {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  width: min(460px, calc(100% - 36px));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--glass-popover) 68%, transparent);
+  border: 1px solid var(--rim-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), var(--shadow-modal);
+  backdrop-filter: blur(28px) saturate(1.75);
+  -webkit-backdrop-filter: blur(28px) saturate(1.75);
+  animation: cmd-bar-in 140ms var(--ease-spring) both;
+}
+
+@keyframes cmd-bar-in {
+  from { opacity: 0; transform: translate(-50%, -6px) scale(0.98); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+
+.editor-cmd-prefix {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 750;
+  flex-shrink: 0;
+}
+
+.editor-cmd-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+  outline: none;
+}
+.editor-cmd-input::placeholder {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.editor-cmd-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.search-match {
+  background: var(--warn-soft);
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px rgba(180, 83, 9, 0.28);
+}
+.search-match-cur {
+  background: var(--accent-soft);
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+/* Vim NORMAL 模式方块光标（聚焦静止时闪烁） */
+.code-textarea::placeholder { color: var(--text-muted); opacity: 1; }
+.code-editor-shell.vim-normal .code-textarea { caret-color: transparent; }
+.code-editor-shell.vim-normal:focus-within .code-textarea::placeholder {
+  color: transparent;
+}
+.code-placeholder-line { color: var(--text-muted); }
+.vim-block-caret {
+  display: inline;
+  border-radius: 2px;
+}
+.code-editor-shell.vim-normal:focus-within .vim-block-caret {
+  background: var(--icon-disc-on);
+  color: var(--icon-fg-on);
+  animation: vim-caret-blink 1.06s steps(1, end) infinite;
+}
+.code-editor-shell.vim-normal:not(:focus-within) .vim-block-caret {
+  box-shadow: inset 0 0 0 1px var(--text-muted);
+}
+
+@keyframes vim-caret-blink {
+  0%, 52% {
+    background: var(--icon-disc-on);
+    color: var(--icon-fg-on);
+  }
+  53%, 100% {
+    background: transparent;
+    color: inherit;
+  }
+}
+
+/* Mini-LSP 红/黄波浪线与悬浮卡片 */
+.diag-err {
+  text-decoration: underline wavy var(--danger);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+.diag-warn {
+  text-decoration: underline wavy var(--warn);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+
+.editor-hover-card {
+  position: absolute;
+  z-index: 35;
+  min-width: 220px;
+  max-width: min(460px, calc(100% - 24px));
+  padding: 0;
+  border-radius: 8px;
+  background: var(--glass-popover);
+  border: 1px solid var(--hairline);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24), 0 2px 8px rgba(0, 0, 0, 0.12);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  font-family: var(--editor-font, var(--font-mono));
+  font-size: 12.5px;
+  line-height: 1.48;
+  font-variant-ligatures: contextual common-ligatures discretionary-ligatures;
+  font-feature-settings: "liga" 1, "calt" 1, "dlig" 1;
+  text-rendering: optimizeLegibility;
+  color: var(--text);
+  overflow: hidden;
+  animation: pop-in 110ms var(--ease-spring) both;
+}
+
+.hover-section {
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hover-section + .hover-section {
+  border-top: 1px solid var(--hairline);
+}
+
+.hover-meta-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.hover-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--tile-tint);
+  color: var(--tok-keyword);
+  font-weight: 600;
+}
+.hover-source.err {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.hover-source.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.hover-lang {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--tok-modifier);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.hover-code {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.hover-kind-tag {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.hover-example-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 1px;
+}
+
+.hover-desc {
+  font-family: var(--font-sans);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.hover-inline-code {
+  font-family: var(--editor-font, var(--font-mono));
+  font-size: 11.5px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--tile-tint);
+}
+
+.hover-diag-msg {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.tok-param { color: var(--tok-repeat); }
+.tok-placeholder { color: var(--tok-cond); font-style: italic; }
+.tok-punct { color: var(--text-muted); }
+
+.tok-comment { color: var(--tok-comment); font-style: italic; }
+.tok-string { color: var(--tok-string); }
+.tok-keyword { color: var(--tok-keyword); font-weight: 600; }
+.tok-cond { color: var(--tok-cond); font-weight: 600; }
+.tok-repeat { color: var(--tok-repeat); font-weight: 600; }
+.tok-action { color: var(--tok-action); }
+.tok-state { color: var(--tok-state); }
+.tok-modifier { color: var(--tok-modifier); }
+.tok-number { color: var(--tok-number); }
+.tok-op { color: var(--tok-op); }
+.tok-class { color: var(--tok-class); font-weight: 600; }
+.tok-func { color: var(--tok-func); }
+.tok-fprefix { color: var(--tok-keyword); font-weight: 650; }
+.tok-fbrace { color: var(--tok-cond); font-weight: 700; }
+
+.completion-popup {
+  position: absolute;
+  left: 16px;
+  top: 42px;
+  z-index: 30;
+  width: min(460px, calc(100% - 32px));
+  max-height: 240px;
+  overflow-y: auto;
+  background: var(--glass-popover);
+  border: 1px solid var(--rim-border);
+  border-radius: 16px;
+  box-shadow: var(--shadow-modal);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  padding: 5px;
+  animation: pop-in 160ms var(--ease-spring) both;
+}
+
+.comp-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 12.5px;
+}
+.comp-item:hover, .comp-item.active { background: var(--accent-soft); }
+
+.comp-kind {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--tile-tint);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.comp-kind.kind-state { color: var(--ok); }
+.comp-kind.kind-keyword { color: var(--danger); }
+.comp-kind.kind-param { color: var(--warn); }
+.comp-kind.kind-value { color: var(--tok-modifier); }
+.comp-label { font-family: var(--font-mono); font-weight: 600; color: var(--text); flex-shrink: 0; }
+.comp-doc { font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 编译器风格极简状态栏 */
+.editor-statusline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+  padding: 4px 14px;
+  border-top: 1px solid var(--hairline);
+  background: var(--glass-well);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  transition: background-color 180ms ease;
+}
+.editor-statusline.warn {
+  background: var(--warn-soft);
+}
+.editor-statusline.err {
+  background: var(--danger-soft);
+}
+
+.statusline-left, .statusline-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.statusline-left { flex: 1; }
+.statusline-right { flex-shrink: 0; }
+
+.statusline-diag {
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 140ms ease;
+}
+.statusline-diag:hover { background: var(--tile-tint); }
+.editor-statusline.ok .statusline-diag { color: var(--ok); }
+.editor-statusline.warn .statusline-diag { color: var(--warn); font-weight: 600; }
+.editor-statusline.err .statusline-diag { color: var(--danger); font-weight: 600; }
+
+.statusline-pos {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.vim-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  flex-shrink: 0;
+  background: var(--tile-tint);
+  color: var(--text-secondary);
+}
+.vim-badge.mode-normal { background: var(--tile-tint); color: var(--text); }
+.vim-badge.mode-insert { background: var(--ok-soft); color: var(--ok); }
+.vim-badge.mode-visual { background: var(--accent-soft); color: var(--accent); }
+.vim-badge.mode-std { background: var(--tile-tint); color: var(--text-muted); }
+
+/* ---------- 日志页 ---------- */
+.logs-card {
+  padding: 16px;
+  min-height: calc(100vh - 150px);
+  display: flex;
+  flex-direction: column;
+}
+
+.logs-container {
+  flex: 1;
+  min-height: 440px;
+  max-height: calc(100vh - 200px);
+  overflow-y: auto;
+  background: var(--glass-well);
+  border: 1px solid var(--hairline);
+  border-radius: 18px;
+  padding: 14px 16px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.log-line { padding: 1.5px 0; white-space: pre-wrap; word-break: break-word; color: var(--text-secondary); }
+.log-line.DEBUG { color: var(--text-muted); }
+.log-line.WARNING { color: var(--warn); }
+.log-line.ERROR, .log-line.CRITICAL { color: var(--danger); }
+

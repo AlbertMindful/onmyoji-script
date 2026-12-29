@@ -595,7 +595,14 @@ class _Compiler:
         for idx, (cond, body_nodes) in enumerate(self.whenever_blocks):
             out.append(f"def hl_guard_{idx}():")
             out.append(f"    if ({cond}) and not hl_stop and not hl_done:")
-            self._emit_block(body_nodes, out, indent=8, run_guards=False, in_func=True)
+            self._emit_block(
+                body_nodes,
+                out,
+                indent=8,
+                run_guards=False,
+                in_func=True,
+                require_local_stop=True,
+            )
 
         if self.whenever_blocks:
             out.append("def hl_run_guards():")
@@ -664,13 +671,19 @@ class _Compiler:
         indent: int,
         run_guards: bool,
         in_func: bool = False,
+        require_local_stop: bool = False,
     ) -> None:
         pad = " " * indent
         for node in nodes:
             txt = node.text
             if txt == "repeat:" or txt.startswith("repeat "):
                 self._emit_repeat(
-                    node, out, indent=indent, run_guards=run_guards, in_func=in_func
+                    node,
+                    out,
+                    indent=indent,
+                    run_guards=run_guards,
+                    in_func=in_func,
+                    require_local_stop=require_local_stop,
                 )
                 continue
             if txt.startswith("if ") and txt.endswith(":"):
@@ -682,6 +695,7 @@ class _Compiler:
                     indent=indent + 4,
                     run_guards=run_guards,
                     in_func=in_func,
+                    require_local_stop=True,
                 )
                 continue
             if txt.startswith("elif ") and txt.endswith(":"):
@@ -693,6 +707,7 @@ class _Compiler:
                     indent=indent + 4,
                     run_guards=run_guards,
                     in_func=in_func,
+                    require_local_stop=True,
                 )
                 continue
             if txt == "else:":
@@ -703,12 +718,19 @@ class _Compiler:
                     indent=indent + 4,
                     run_guards=run_guards,
                     in_func=in_func,
+                    require_local_stop=True,
                 )
                 continue
 
             if run_guards:
                 out.append(f"{pad}hl_run_guards()")
-            self._emit_statement(node, out, indent=indent, in_func=in_func)
+            self._emit_statement(
+                node,
+                out,
+                indent=indent,
+                in_func=in_func,
+                require_local_stop=require_local_stop,
+            )
 
     def _emit_repeat(
         self,
@@ -718,6 +740,7 @@ class _Compiler:
         indent: int,
         run_guards: bool,
         in_func: bool = False,
+        require_local_stop: bool = False,
     ) -> None:
         if not node.children:
             raise HighLevelSyntaxError(f"Line {node.lineno}: Empty 'repeat' block")
@@ -735,19 +758,34 @@ class _Compiler:
         if not rest:
             out.append(f"{pad}while not ({break_cond}):")
             self._emit_block(
-                node.children, out, indent=indent + 4, run_guards=run_guards, in_func=in_func
+                node.children,
+                out,
+                indent=indent + 4,
+                run_guards=run_guards,
+                in_func=in_func,
+                require_local_stop=require_local_stop,
             )
         elif rest.startswith("until "):
             cond = _lower_expr(rest[len("until ") :])
             out.append(f"{pad}while not (({cond}) or {break_cond}):")
             self._emit_block(
-                node.children, out, indent=indent + 4, run_guards=run_guards, in_func=in_func
+                node.children,
+                out,
+                indent=indent + 4,
+                run_guards=run_guards,
+                in_func=in_func,
+                require_local_stop=require_local_stop,
             )
         elif rest.startswith("while "):
             cond = _lower_expr(rest[len("while ") :])
             out.append(f"{pad}while ({cond}) and not ({break_cond}):")
             self._emit_block(
-                node.children, out, indent=indent + 4, run_guards=run_guards, in_func=in_func
+                node.children,
+                out,
+                indent=indent + 4,
+                run_guards=run_guards,
+                in_func=in_func,
+                require_local_stop=require_local_stop,
             )
         else:
             count_expr = _lower_expr(rest)
@@ -755,11 +793,16 @@ class _Compiler:
             out.append(f"{pad}    if {break_cond}:")
             out.append(f"{pad}        break")
             self._emit_block(
-                node.children, out, indent=indent + 4, run_guards=run_guards, in_func=in_func
+                node.children,
+                out,
+                indent=indent + 4,
+                run_guards=run_guards,
+                in_func=in_func,
+                require_local_stop=require_local_stop,
             )
 
     def _compile_simple_or_action(
-        self, text: str, lineno: int, *, in_func: bool
+        self, text: str, lineno: int, *, in_func: bool, require_local_stop: bool = False
     ) -> tuple[list[str], bool]:
         """Compile a simple control statement or domain action into IR line(s).
 
@@ -810,11 +853,19 @@ class _Compiler:
                     f"Line {lineno}: Unknown schedule profile {raw_profile!r}; expected light/medium/heavy (or 保守/标准/高强)"
                 )
             return [f'set_schedule("{norm_profile}")'], False
-        call_expr, returns_task_result = self._compile_action(text, lineno)
+        call_expr, returns_task_result = self._compile_action(
+            text, lineno, require_local_stop=require_local_stop
+        )
         return [call_expr], returns_task_result
 
     def _emit_statement(
-        self, node: _Node, out: list[str], *, indent: int, in_func: bool = False
+        self,
+        node: _Node,
+        out: list[str],
+        *,
+        indent: int,
+        in_func: bool = False,
+        require_local_stop: bool = False,
     ) -> None:
         pad = " " * indent
         txt = node.text
@@ -849,7 +900,9 @@ class _Compiler:
             return
 
         # Domain task action (possibly with inline `on <reason> -> <action>` fallbacks)
-        call_expr, returns_task_result = self._compile_action(txt, node.lineno)
+        call_expr, returns_task_result = self._compile_action(
+            txt, node.lineno, require_local_stop=require_local_stop
+        )
         fallbacks: list[tuple[str, list[str]]] = []
         for child in node.children:
             if child.children:
@@ -863,7 +916,7 @@ class _Compiler:
                 )
             ev, fb_action = m.group(1), m.group(2).strip()
             fb_lines, _ = self._compile_simple_or_action(
-                fb_action, child.lineno, in_func=in_func
+                fb_action, child.lineno, in_func=in_func, require_local_stop=True
             )
             fallbacks.append((ev, fb_lines))
 
@@ -883,7 +936,9 @@ class _Compiler:
         else:
             out.append(f"{pad}    {call_expr}")
 
-    def _compile_action(self, text: str, lineno: int) -> tuple[str, bool]:
+    def _compile_action(
+        self, text: str, lineno: int, *, require_local_stop: bool = False
+    ) -> tuple[str, bool]:
         """Compile a domain action into `(call_expr, returns_task_result)`."""
         # Split trailing `until <cond>` or `while <cond>` first so conditions can contain spaces/operators
         base, until_cond = _split_top_keyword(text, "until")
@@ -979,12 +1034,13 @@ class _Compiler:
         # 1. `explore [hard|normal] [(exp, drop)] [with ...] [bonus ...] <for N chapters|battles | until ... | while ...>`
         if head == "explore":
             if for_count is None and until_cond is None and while_cond is None:
-                if self.stop_conds:
+                if self.stop_conds and not require_local_stop:
                     for_count = "1"
                     for_unit = "chapter"
                 else:
+                    scope = " inside conditional block" if require_local_stop else ""
                     raise HighLevelSyntaxError(
-                        f"Line {lineno}: 'explore' requires an explicit stop clause "
+                        f"Line {lineno}: 'explore'{scope} requires an explicit stop clause "
                         "(use 'for N chapters|battles', 'until <cond>', or 'while <cond>')"
                     )
             kwargs: list[str] = []
@@ -1046,6 +1102,17 @@ class _Compiler:
                 raise HighLevelSyntaxError(
                     f"Line {lineno}: Unexpected token {positional[0]!r} in raid statement"
                 )
+            if (
+                require_local_stop
+                and for_count is None
+                and until_cond is None
+                and while_cond is None
+                and leave_expr is None
+            ):
+                raise HighLevelSyntaxError(
+                    f"Line {lineno}: 'raid' inside conditional block requires an explicit stop clause "
+                    "(use 'for N rounds|battles', 'until <cond>', 'while <cond>', or 'leave N tickets')"
+                )
             kwargs = []
             if team_expr is not None:
                 kwargs.append(f"preset_team={team_expr}")
@@ -1074,6 +1141,16 @@ class _Compiler:
 
         # 3. Soul zone shortcuts: `orochi/himiko/sea/sougenbi ["stage"] [with ...] [bonus ...] [for N battles | until ... | while ...]`
         if head in _SOUL_DUNGEONS:
+            if (
+                require_local_stop
+                and for_count is None
+                and until_cond is None
+                and while_cond is None
+            ):
+                raise HighLevelSyntaxError(
+                    f"Line {lineno}: '{head}' inside conditional block requires an explicit stop clause "
+                    "(use 'for N battles', 'until <cond>', or 'while <cond>')"
+                )
             kwargs = [f'dungeon="{head}"']
             if len(positional) > 1:
                 raise HighLevelSyntaxError(
@@ -1108,6 +1185,16 @@ class _Compiler:
 
         # 3b. Awakening zone: `awaken [fire|wind|water|thunder] ["拾层"] [with ...] [bonus ...] [for N battles | until ... | while ...]`
         if head in ("awaken", "awakening"):
+            if (
+                require_local_stop
+                and for_count is None
+                and until_cond is None
+                and while_cond is None
+            ):
+                raise HighLevelSyntaxError(
+                    f"Line {lineno}: '{head}' inside conditional block requires an explicit stop clause "
+                    "(use 'for N battles', 'until <cond>', or 'while <cond>')"
+                )
             kwargs = []
             dungeon_val: Optional[str] = None
             stage_val: Optional[str] = None
@@ -1155,6 +1242,11 @@ class _Compiler:
                 raise HighLevelSyntaxError(
                     f"Line {lineno}: 'secret' does not support until/while (use 'for N battles')"
                 )
+            if require_local_stop and for_count is None:
+                raise HighLevelSyntaxError(
+                    f"Line {lineno}: 'secret' inside conditional block requires an explicit stop clause "
+                    "(use 'for N battles')"
+                )
             kwargs = []
             if len(positional) > 1:
                 raise HighLevelSyntaxError(
@@ -1178,6 +1270,11 @@ class _Compiler:
             if until_cond is not None or while_cond is not None:
                 raise HighLevelSyntaxError(
                     f"Line {lineno}: 'challenge' does not support until/while (use 'for N battles')"
+                )
+            if require_local_stop and for_count is None:
+                raise HighLevelSyntaxError(
+                    f"Line {lineno}: 'challenge' inside conditional block requires an explicit stop clause "
+                    "(use 'for N battles')"
                 )
             kwargs = []
             if len(positional) > 2:
@@ -1210,6 +1307,11 @@ class _Compiler:
                 raise HighLevelSyntaxError(
                     f"Line {lineno}: 'wanted' does not support until/while (use 'for N battles')"
                 )
+            if require_local_stop and for_count is None:
+                raise HighLevelSyntaxError(
+                    f"Line {lineno}: 'wanted' inside conditional block requires an explicit stop clause "
+                    "(use 'for N battles')"
+                )
             if positional:
                 raise HighLevelSyntaxError(
                     f"Line {lineno}: Unexpected token {positional[0]!r} in wanted statement"
@@ -1233,6 +1335,16 @@ class _Compiler:
             target = positional[0]
             # 4a. Soul spec parameter (e.g. `soul = orochi "悲鸣"` -> `run soul with ... for 15 battles`)
             if target in self.soul_param_names:
+                if (
+                    require_local_stop
+                    and for_count is None
+                    and until_cond is None
+                    and while_cond is None
+                ):
+                    raise HighLevelSyntaxError(
+                        f"Line {lineno}: 'run {target}' inside conditional block requires an explicit stop clause "
+                        "(use 'for N battles', 'until <cond>', or 'while <cond>')"
+                    )
                 kw_pairs = [
                     f'dungeon={target}["dungeon"]',
                     f'stage={target}["stage"]',
