@@ -1596,15 +1596,24 @@
         state.vim.mode === "NORMAL" &&
         (val.length > 0 || document.activeElement === ta)
     );
-    pre.innerHTML =
-      highlightOasCode(
-        val,
-        showBlockCaret ? row : -1,
-        showBlockCaret ? col : -1,
-        state.diagnostics,
-        state.search.matches,
-        state.search.activeIndex
-      ) + "\n";
+    const ph = ta.getAttribute("placeholder") || "";
+    if (val.length === 0 && showBlockCaret && ph) {
+      const chars = Array.from(ph);
+      const first = escapeHtml(chars[0] || " ");
+      const rest = escapeHtml(chars.slice(1).join(""));
+      pre.innerHTML =
+        `<span class="code-placeholder-line"><span class="vim-block-caret">${first}</span>${rest}</span>\n`;
+    } else {
+      pre.innerHTML =
+        highlightOasCode(
+          val,
+          showBlockCaret ? row : -1,
+          showBlockCaret ? col : -1,
+          state.diagnostics,
+          state.search.matches,
+          state.search.activeIndex
+        ) + "\n";
+    }
 
     const severityByLine = new Map();
     for (const d of state.diagnostics) {

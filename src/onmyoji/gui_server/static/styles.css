@@ -1803,10 +1803,12 @@ button:disabled {
 }
 
 /* Vim NORMAL 模式方块光标（聚焦静止时闪烁） */
+.code-textarea::placeholder { color: var(--text-muted); opacity: 1; }
 .code-editor-shell.vim-normal .code-textarea { caret-color: transparent; }
-.code-editor-shell.vim-normal:focus-within .code-textarea:placeholder-shown {
-  text-indent: 1.5ch;
+.code-editor-shell.vim-normal:focus-within .code-textarea::placeholder {
+  color: transparent;
 }
+.code-placeholder-line { color: var(--text-muted); }
 .vim-block-caret {
   display: inline;
   border-radius: 2px;
