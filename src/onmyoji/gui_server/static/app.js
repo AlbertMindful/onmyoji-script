@@ -1450,13 +1450,13 @@
     if (!ta || !ta.clientHeight || !ta.clientWidth) return;
     const { row, col } = getCursorRowCol(ta);
     const style = getComputedStyle(ta);
-    const padTop = parseFloat(style.paddingTop) || 6;
+    const padTop = parseFloat(style.paddingTop) || 2;
     const padBottom = parseFloat(style.paddingBottom) || 12;
-    const padLeft = parseFloat(style.paddingLeft) || 8;
+    const padLeft = parseFloat(style.paddingLeft) || 6;
     const padRight = parseFloat(style.paddingRight) || 10;
     const fontSize = parseFloat(style.fontSize) || 13;
     const computedLh = parseFloat(style.lineHeight);
-    const lineHeight = Number.isFinite(computedLh) ? computedLh : fontSize * 1.65;
+    const lineHeight = Number.isFinite(computedLh) ? computedLh : fontSize * 1.42;
     const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
 
     // 纵向跟随光标
@@ -1514,7 +1514,8 @@
     const gutterHtml = [];
     for (let i = 1; i <= lineCount; i++) {
       const sev = severityByLine.get(i);
-      const cls = sev === "error" ? " has-err" : sev === "warning" ? " has-warn" : "";
+      const isActive = i === row + 1 ? " active" : "";
+      const cls = (sev === "error" ? " has-err" : sev === "warning" ? " has-warn" : "") + isActive;
       const dot =
         sev === "error"
           ? '<span class="gutter-dot err"></span>'
@@ -1531,6 +1532,20 @@
     syncCodeScroll();
   }
 
+  function syncCursorLine() {
+    const cl = $("#code-cursorline");
+    const ta = $("#script-code-input");
+    if (!cl || !ta) return;
+    const { row } = getCursorRowCol(ta);
+    const style = getComputedStyle(ta);
+    const padTop = parseFloat(style.paddingTop) || 2;
+    const fontSize = parseFloat(style.fontSize) || 13;
+    const computedLh = parseFloat(style.lineHeight);
+    const lineHeight = Number.isFinite(computedLh) ? computedLh : fontSize * 1.42;
+    cl.style.top = `${padTop + row * lineHeight - ta.scrollTop}px`;
+    cl.style.height = `${lineHeight}px`;
+  }
+
   function syncCodeScroll() {
     const ta = $("#script-code-input");
     const pre = $("#code-highlight");
@@ -1538,6 +1553,7 @@
     pre.scrollTop = ta.scrollTop;
     pre.scrollLeft = ta.scrollLeft;
     gutter.scrollTop = ta.scrollTop;
+    syncCursorLine();
   }
 
   function getCursorRowCol(ta) {
@@ -1563,11 +1579,11 @@
   function getRowColFromPointer(ta, clientX, clientY) {
     const rect = ta.getBoundingClientRect();
     const style = getComputedStyle(ta);
-    const padTop = parseFloat(style.paddingTop) || 6;
-    const padLeft = parseFloat(style.paddingLeft) || 8;
+    const padTop = parseFloat(style.paddingTop) || 2;
+    const padLeft = parseFloat(style.paddingLeft) || 6;
     const fontSize = parseFloat(style.fontSize) || 13;
     const computedLh = parseFloat(style.lineHeight);
-    const lineHeight = Number.isFinite(computedLh) ? computedLh : fontSize * 1.65;
+    const lineHeight = Number.isFinite(computedLh) ? computedLh : fontSize * 1.42;
     const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
 
     const xInStage = clientX - rect.left;
@@ -2822,10 +2838,10 @@
     const centerCursorInViewport = () => {
       const { row } = getCursorRowCol(ta);
       const style = getComputedStyle(ta);
-      const padTop = parseFloat(style.paddingTop) || 6;
+      const padTop = parseFloat(style.paddingTop) || 2;
       const fontSize = parseFloat(style.fontSize) || 13;
       const computedLh = parseFloat(style.lineHeight);
-      const lineHeight = Number.isFinite(computedLh) ? computedLh : fontSize * 1.65;
+      const lineHeight = Number.isFinite(computedLh) ? computedLh : fontSize * 1.42;
       const target = padTop + row * lineHeight - ta.clientHeight / 2 + lineHeight / 2;
       ta.scrollTop = Math.max(0, target);
       syncCodeScroll();
