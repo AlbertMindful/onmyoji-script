@@ -13,6 +13,19 @@
       syncCodeEditorVisuals,
       syncCodeScroll,
     } = ctx;
+    const {
+      DSL_TASK_NAMES,
+      DSL_STATE_NAMES,
+      DSL_ACTION_NAMES,
+      DSL_MODIFIERS,
+      COND_KW,
+      REPEAT_KW,
+      WORD_OPS,
+      DSL_KW,
+      getStringContext,
+      highlightFString,
+      highlightOasCode,
+    } = window.ShiranuiHighlight;
 
   // ------------------------------------------------------------------
   // Mini-LSP 鼠标悬浮提示与诊断跳转
