@@ -98,7 +98,7 @@ def main() -> None:
         tunnel=tunnel_status,
     )
 
-    print("\n◈ Onmyoji Script 已启动")
+    print("\n◈ Shiranui 已启动")
     print(f"  本机访问：{local_url}")
     if pairing["remote_endpoints"]:
         print(f"  固定令牌：{token}（已持久化，可在网页端或 TUI 一键重置）")

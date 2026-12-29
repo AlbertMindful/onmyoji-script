@@ -8,7 +8,7 @@ $VenvDir = Join-Path $InstallDir ".venv"
 $IconPath = Join-Path $AppDir "icon.ico"
 
 Write-Host "==========================================" -ForegroundColor Cyan
-Write-Host "    Onmyoji Script - Windows 一键安装程序" -ForegroundColor Cyan
+Write-Host "    Shiranui - Windows 一键安装程序" -ForegroundColor Cyan
 Write-Host "==========================================" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "安装目录: $InstallDir"
@@ -123,11 +123,11 @@ Write-Host "[4/4] 正在创建桌面和开始菜单快捷方式..." -ForegroundC
 $WshShell = New-Object -ComObject WScript.Shell
 
 $TargetVbs = Join-Path $InstallDir "启动后台.vbs"
-$DesktopLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "Onmyoji Script.lnk"
-$StartMenuDir = Join-Path ([Environment]::GetFolderPath("Programs")) "Onmyoji Script"
+$DesktopLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "Shiranui.lnk"
+$StartMenuDir = Join-Path ([Environment]::GetFolderPath("Programs")) "Shiranui"
 New-Item -ItemType Directory -Force -Path $StartMenuDir | Out-Null
-$StartMenuLnk = Join-Path $StartMenuDir "Onmyoji Script.lnk"
-$UninstallLnk = Join-Path $StartMenuDir "卸载Onmyoji Script.lnk"
+$StartMenuLnk = Join-Path $StartMenuDir "Shiranui.lnk"
+$UninstallLnk = Join-Path $StartMenuDir "卸载Shiranui.lnk"
 
 foreach ($lnkPath in @($DesktopLnk, $StartMenuLnk)) {
     $sc = $WshShell.CreateShortcut($lnkPath)
@@ -135,22 +135,22 @@ foreach ($lnkPath in @($DesktopLnk, $StartMenuLnk)) {
     $sc.Arguments = "`"$TargetVbs`""
     $sc.WorkingDirectory = $InstallDir
     if (Test-Path $IconPath) { $sc.IconLocation = $IconPath }
-    $sc.Description = "启动Onmyoji Script"
+    $sc.Description = "启动Shiranui"
     $sc.Save()
 }
 
 $scUn = $WshShell.CreateShortcut($UninstallLnk)
 $scUn.TargetPath = Join-Path $InstallDir "卸载.bat"
 $scUn.WorkingDirectory = $InstallDir
-$scUn.Description = "卸载Onmyoji Script"
+$scUn.Description = "卸载Shiranui"
 $scUn.Save()
 
 Write-Host ""
 Write-Host "==========================================" -ForegroundColor Green
-Write-Host "  安装完成！桌面已生成「Onmyoji Script」图标" -ForegroundColor Green
+Write-Host "  安装完成！桌面已生成「Shiranui」图标" -ForegroundColor Green
 Write-Host "==========================================" -ForegroundColor Green
 Write-Host ""
-$choice = Read-Host "是否现在立即启动Onmyoji Script？(Y/n)"
+$choice = Read-Host "是否现在立即启动Shiranui？(Y/n)"
 if ($choice -eq "" -or $choice -match "^[Yy]") {
     Start-Process "wscript.exe" -ArgumentList "`"$TargetVbs`""
 }

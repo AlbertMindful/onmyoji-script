@@ -77,7 +77,7 @@ fi
 if [ "${ENV_READY}" -eq 0 ]; then
     SYS_PY="$(find_python || true)"
     if [ -z "${SYS_PY}" ]; then
-        osascript -e 'display dialog "未检测到 Python 3.12 或更高版本。\n\n请先从 python.org 安装 Python 3.12（或使用 brew install python@3.12），安装完成后重新双击「Onmyoji Script」即可自动完成配置。" buttons {"知道了"} default button "知道了" with title "Onmyoji Script"' >/dev/null 2>&1 || true
+        osascript -e 'display dialog "未检测到 Python 3.12 或更高版本。\n\n请先从 python.org 安装 Python 3.12（或使用 brew install python@3.12），安装完成后重新双击「Shiranui」即可自动完成配置。" buttons {"知道了"} default button "知道了" with title "Shiranui"' >/dev/null 2>&1 || true
         exit 1
     fi
 
@@ -87,7 +87,7 @@ if [ "${ENV_READY}" -eq 0 ]; then
 set -e
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:\${PATH:-}"
 echo "=========================================="
-echo "  Onmyoji Script - 首次运行环境初始化"
+echo "  Shiranui - 首次运行环境初始化"
 echo "=========================================="
 echo ""
 echo "[1/3] 正在创建独立运行环境..."
@@ -98,7 +98,7 @@ echo "[2/3] 正在安装运行依赖（约需 1~2 分钟，请勿关闭窗口）
 "${VENV_DIR}/bin/pip" install -e "${WORK_DIR}"
 
 echo ""
-echo "[3/3] 初始化完成！正在启动Onmyoji Script..."
+echo "[3/3] 初始化完成！正在启动Shiranui..."
 nohup "${VENV_DIR}/bin/python" "${WORK_DIR}/scripts/gui.py" --remote --no-tunnel --port "${PORT}" > "${LOG_DIR}/gui.log" 2>&1 &
 sleep 1.5
 echo "已启动！您现在可以关闭此终端窗口，下次直接双击应用图标即可秒开。"

@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title Onmyoji Script
+title Shiranui
 set "ROOT=%~dp0"
 if exist "%ROOT%.venv\Scripts\python.exe" (
     "%ROOT%.venv\Scripts\python.exe" "%ROOT%app\scripts\gui.py" --remote --no-tunnel --port 17890

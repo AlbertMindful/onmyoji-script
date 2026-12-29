@@ -21,7 +21,7 @@ BUILD_DIR = ROOT / "build" / "installers"
 PACKAGING_DIR = ROOT / "packaging"
 ICONS_DIR = ROOT / "desktop" / "src-tauri" / "icons"
 
-APP_DISPLAY_NAME = "Onmyoji Script"
+APP_DISPLAY_NAME = "Shiranui"
 MACOS_DMG_NAME = f"{APP_DISPLAY_NAME}-macOS-安装包.dmg"
 WINDOWS_ZIP_NAME = f"{APP_DISPLAY_NAME}-Windows-安装包.zip"
 

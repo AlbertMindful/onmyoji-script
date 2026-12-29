@@ -111,7 +111,7 @@ def test_static_assets_served(gui_env):
     status, headers, html = _dispatch(server_stub, "GET", "/")
     assert status == 200
     assert "text/html" in headers["content-type"]
-    assert "阴阳师" in html
+    assert "Shiranui" in html
 
     for asset in ("/styles.css", "/vim.js", "/app.js", "/manifest.webmanifest", "/icon.svg"):
         st, _hdrs, body = _dispatch(server_stub, "GET", asset)

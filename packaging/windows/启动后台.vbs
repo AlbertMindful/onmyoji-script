@@ -28,7 +28,7 @@ If IsServerRunning() Then
 End If
 
 If Not FSO.FileExists(PythonW) Then
-    MsgBox "未找到运行环境，请重新运行「安装到电脑.bat」。", vbExclamation, "Onmyoji Script"
+    MsgBox "未找到运行环境，请重新运行「安装到电脑.bat」。", vbExclamation, "Shiranui"
     WScript.Quit 1
 End If
 
