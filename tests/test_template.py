@@ -52,17 +52,17 @@ def test_image_loads_various_dimensions(tmp_path, height, width):
 
 
 def test_image_is_cached_and_only_reads_disk_once(sample_image_path, monkeypatch):
-    """行为测试：首次访问后应缓存结果，后续访问不再重复调用 cv2.imread。"""
-    # Arrange：用 monkeypatch 包装 cv2.imread，统计它被调用的次数
+    """行为测试：首次访问后应缓存结果，后续访问不再重复调用 cv2.imdecode。"""
+    # Arrange：用 monkeypatch 包装 cv2.imdecode，统计它被调用的次数
     call_count = 0
-    real_imread = cv2.imread
+    real_imdecode = cv2.imdecode
 
-    def counting_imread(*args, **kwargs):
+    def counting_imdecode(*args, **kwargs):
         nonlocal call_count
         call_count += 1
-        return real_imread(*args, **kwargs)
+        return real_imdecode(*args, **kwargs)
 
-    monkeypatch.setattr(cv2, "imread", counting_imread)
+    monkeypatch.setattr(cv2, "imdecode", counting_imdecode)
     template = Template(path=sample_image_path)
 
     # Act

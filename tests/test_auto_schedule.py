@@ -250,7 +250,6 @@ def test_detect_stop_and_launch_game_package(monkeypatch: pytest.MonkeyPatch) ->
     dev2 = MagicMock()
     dev2.shell.side_effect = [
         "mCurrentFocus=Window{abc u0 com.android.launcher3/.Launcher}",
-        "mResumedActivity: ActivityRecord{abc u0 com.android.launcher3/.Launcher}",
         "package:com.android.chrome\npackage:com.netease.onmyoji.huawei\n",
     ]
     assert detect_game_package(dev2) == "com.netease.onmyoji.huawei"
