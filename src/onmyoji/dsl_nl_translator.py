@@ -138,9 +138,20 @@ def _normalize_colloquial_chinese(text: str) -> str:
         s,
     )
 
+    # Handle "一个半小时" / "两个半小时" / "半小时" / "半个小时"
+    def _rep_half_hour(m: re.Match[str]) -> str:
+        raw_num = m.group(1)
+        val = int(raw_num) if raw_num.isdigit() else _cn_to_int(raw_num)
+        if val is None:
+            return m.group(0)
+        return f"{val}.5小时"
+
+    s = re.sub(r"([零〇一二两三四五六七八九十0-9]+)\s*个?半\s*小时", _rep_half_hour, s)
+    s = re.sub(r"半\s*个?\s*小时", "30分钟", s)
+
     # Convert Chinese numbers directly before domain units (hours, mins, stamina, chapters, battles, tickets)
     unit_re = re.compile(
-        r"([零〇一二两三四五六七八九十百千万0-9]+)\s*(小时|分钟|分|秒钟|秒|体力|体|章|轮|波|场|次|把|局|张)"
+        r"([零〇一二两三四五六七八九十百千万0-9]+)\s*(?:个\s*)?(小时|分钟|分|秒钟|秒|体力|体|章|轮|波|场|次|把|局|张)"
     )
 
     def _rep_num_unit(m: re.Match[str]) -> str:
@@ -209,6 +220,8 @@ class ParsedIntent:
     schedule_en: Optional[str] = None
     schedule_zh: Optional[str] = None
     loop_explicit: Optional[bool] = None  # True / False / None (ambiguous)
+    repeat_count: Optional[int] = None
+    duration_mode_explicit: Optional[str] = None  # "wall" | "net" | None
     main_actions: list[ActionIntent] = field(default_factory=list)
     whenever_rules: list[RuleIntent] = field(default_factory=list)
     on_stamina_low: list[ActionIntent] = field(default_factory=list)
@@ -427,7 +440,69 @@ def _parse_stop_conditions(clause: str) -> list[tuple[str, str]]:
             )
             continue
 
+        # Battle / win count stop: "打够50场" / "赢够30场"
+        m_bat = re.match(r"^(?:打够|刷满|打满|够|满|累计打|总共打|一共打)\s*(\d+)\s*(?:场|把|局|次)$", s)
+        if m_bat:
+            val = m_bat.group(1)
+            results.append((f"battles >= {val}", f"打满 {val}场"))
+            continue
+        m_win = re.match(r"^(?:赢够|胜满|胜利|赢满)\s*(\d+)\s*(?:场|把|局|次)$", s)
+        if m_win:
+            val = m_win.group(1)
+            results.append((f"wins >= {val}", f"赢满 {val}场"))
+            continue
+
+        # Resource state stops: 紫蛇皮满 / 挑战券用完 / 体力用完
+        if re.search(r"(?:紫蛇皮满|蛇皮满|御魂满仓|御魂上限)", s):
+            results.append(("orochi_scales >= orochi_scales_cap", "紫蛇皮满"))
+            continue
+        if re.search(r"(?:挑战券用完|挑战券空|没挑战券|无挑战券)", s):
+            results.append(("challenge_tickets is empty", "挑战券用完"))
+            continue
+        if re.search(r"(?:体力用完|体力耗尽|体力空|没体力)", s):
+            results.append(("stamina is empty", "体力用完"))
+            continue
+
     return results
+
+
+def _extract_inline_stop_conditions(clause: str) -> tuple[str, list[tuple[str, str]]]:
+    """Extract stop conditions embedded inside an action clause like '刷两个小时困28' or '挂到23:30探索'."""
+    work = clause
+    stops: list[tuple[str, str]] = []
+
+    # Avoid stealing duration from "等5秒 / 暂停30秒"
+    if re.search(r"(?:等|等待|暂停|休息)\s*\d+(?:\.\d+)?\s*(?:小时|分钟|分|秒钟|秒|h|m|s|min)", work):
+        return work, stops
+
+    # Inline clock cutoff: "刷到23:30困28" / "挂到23:30探索"
+    m_clk = re.search(r"(?:一直)?(?:刷到|挂到|打到|跑到|到)\s*(\d{1,2}:\d{2})(?:停(?:止)?|为止)?", work)
+    if m_clk:
+        t_str = m_clk.group(1)
+        stops.append((f"after {t_str}", f"到 {t_str}"))
+        work = (work[: m_clk.start()] + " " + work[m_clk.end() :]).strip()
+
+    # Inline duration: "刷2小时困28" / "困28刷2小时" / "挂30分钟探索"
+    m_dur = re.search(
+        r"(?:最多|总共|一共)?\s*(\d+(?:\.\d+)?)\s*(?:个)?\s*(小时|分钟|分|h|m|min)(?:的)?",
+        work,
+    )
+    if m_dur:
+        num, unit = m_dur.group(1), m_dur.group(2)
+        if unit in ("小时", "h"):
+            stops.append((f"elapsed >= {num}h", f"{num}小时"))
+        else:
+            stops.append((f"elapsed >= {num}m", f"{num}分钟"))
+        work = (work[: m_dur.start()] + " " + work[m_dur.end() :]).strip()
+
+    # Inline stamina budget: "刷1000体力困28" / "消耗500体力魂土"
+    m_stam = re.search(r"(?:最多|消耗|花掉|花完|用完|刷|打)?\s*(\d+)\s*(?:点)?(?:体力|体)", work)
+    if m_stam and not re.search(r"(?:留|保留|保底)\s*\d+\s*(?:点)?(?:体力|体)", work):
+        val = m_stam.group(1)
+        stops.append((f"spent >= {val} stamina", f"消耗 {val}体力"))
+        work = (work[: m_stam.start()] + " " + work[m_stam.end() :]).strip()
+
+    return work.strip(), stops
 
 
 def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
@@ -483,7 +558,7 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
     if m_leave:
         leave_tickets = int(m_leave.group(1))
         work = (work[: m_leave.start()] + " " + work[m_leave.end() :]).strip()
-    m_att = re.search(r"(?:重试|最多打|尝试)\s*(\d+)\s*次", work)
+    m_att = re.search(r"(?:每个(?:目标)?(?:最多)?(?:打|重试|尝试)|重试|最多打|尝试)\s*(\d+)\s*次", work)
     if m_att:
         attempts = int(m_att.group(1))
         work = (work[: m_att.start()] + " " + work[m_att.end() :]).strip()
@@ -493,7 +568,7 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
     c_unit = count_clause[1] if count_clause else None
 
     # 1. Exploration
-    if re.search(r"(?:探索|刷狗粮|困28|困难28|普通28)", work):
+    if re.search(r"(?:探索|狗粮|困28|困难28|普通28|困二十八)", work):
         diff = "normal" if "普通" in work else "hard"
         _, buffs = _extract_explore_buffs(work)
         return ActionIntent(
@@ -510,7 +585,7 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
         )
 
     # 2. Realm Raid
-    if re.search(r"(?:突破|个突|清券|清光券|清完券|把券清|把券打|券清完|券打完)", work):
+    if re.search(r"(?:突破|个突|结界|清券|清光券|清完券|把券清|把券打|券清完|券打完)", work):
         clear_all = bool(
             c_num is None
             and until_en is None
@@ -533,13 +608,22 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
     # 3. Soul zones
     soul_shortcuts: list[tuple[str, str, Optional[str]]] = [
         ("魂土", "orochi", "悲鸣"),
+        ("挖土", "orochi", "悲鸣"),
+        ("刷土", "orochi", "悲鸣"),
+        ("魂十一", "orochi", "悲鸣"),
+        ("魂11", "orochi", "悲鸣"),
         ("悲鸣", "orochi", "悲鸣"),
         ("神罚", "orochi", "神罚"),
         ("魂王", "orochi", "神罚"),
+        ("魂十二", "orochi", "神罚"),
+        ("魂12", "orochi", "神罚"),
         ("魂十", "orochi", "拾层"),
+        ("魂10", "orochi", "拾层"),
         ("八岐大蛇", "orochi", None),
         ("大蛇", "orochi", None),
         ("日轮之陨", "himiko", "参层"),
+        ("卑弥呼", "himiko", "参层"),
+        ("日蚀", "himiko", "日蚀"),
         ("日轮", "himiko", "参层"),
         ("永生之海", "sea", "肆层"),
         ("业原火", "sougenbi", "痴之阵"),
@@ -608,6 +692,10 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
     if "秘闻" in work:
         m_q = re.search(r'(["\'])(.+?)\1', work)
         stage = m_q.group(2).strip() if m_q else None
+        if not stage:
+            m_layer = re.search(r"(第?[壹贰叁肆伍陆柒捌玖拾一二三四五六七八九十\d]+层)", work)
+            if m_layer:
+                stage = m_layer.group(1)
         return ActionIntent(
             kind="secret",
             raw_clause=clause,
@@ -655,6 +743,15 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
     return None
 
 
+_NET_DURATION_RE = re.compile(
+    r"(?:净时长|净挂机|净刷|纯刷|不含休息|不算休息|不含防封控(?:休息)?|不算防封控(?:休息)?|不计休息|实际挂机|有效时长)"
+)
+_WALL_DURATION_RE = re.compile(
+    r"(?:总时长|含休息|包含休息|算上休息|含防封控(?:休息)?|算上防封控(?:休息)?|包含防封控(?:休息)?|加上防封控(?:休息)?|到点即停)"
+)
+_REPEAT_COUNT_RE = re.compile(r"(?:重复|循环|跑)\s*(\d+)\s*(?:轮|遍)")
+
+
 def _parse_freeform_chinese(text: str) -> ParsedIntent:
     norm = _normalize_colloquial_chinese(text)
     intent = ParsedIntent()
@@ -671,6 +768,27 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
         c = clause.strip()
         if not c or _FILLER_ONLY_RE.match(c):
             continue
+
+        # Explicit duration mode preference: net active time vs total time with anti-detection breaks
+        if _NET_DURATION_RE.search(c):
+            intent.duration_mode_explicit = "net"
+            c = _NET_DURATION_RE.sub(" ", c).strip(" ，,。")
+            if not c or _FILLER_ONLY_RE.match(c):
+                continue
+        elif _WALL_DURATION_RE.search(c):
+            intent.duration_mode_explicit = "wall"
+            c = _WALL_DURATION_RE.sub(" ", c).strip(" ，,。")
+            if not c or _FILLER_ONLY_RE.match(c):
+                continue
+
+        # Explicit fixed repeat count: "重复3轮" / "循环5遍"
+        m_rep = _REPEAT_COUNT_RE.search(c)
+        if m_rep:
+            intent.repeat_count = int(m_rep.group(1))
+            intent.loop_explicit = True
+            c = (c[: m_rep.start()] + " " + c[m_rep.end() :]).strip(" ，,。")
+            if not c or _FILLER_ONLY_RE.match(c):
+                continue
 
         # Explicit negative finally instructions
         if re.search(r"(?:别关|不要关|不用关|不关)\s*(?:模拟器|游戏)", c):
@@ -772,7 +890,10 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
                 continue
 
         # Stop conditions (when not attached to a specific action)
-        if not re.search(r"(?:探索|突破|魂土|神罚|魂王|魂十|八岐大蛇|日轮|永生之海|业原火|觉醒|秘闻|悬赏|式神挑战)", c):
+        if not re.search(
+            r"(?:探索|狗粮|困28|困难28|普通28|困二十八|突破|个突|结界|魂土|挖土|刷土|魂11|魂十一|神罚|魂王|魂12|魂十二|魂十|魂10|八岐大蛇|大蛇|日轮|卑弥呼|日蚀|永生之海|业原火|觉醒|秘闻|悬赏|式神挑战)",
+            c,
+        ):
             stops = _parse_stop_conditions(c)
             if stops:
                 for en_c, zh_c in stops:
@@ -781,9 +902,17 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
                         intent.stop_conditions_zh.append(zh_c)
                 continue
 
-        # Action clause (possibly multiple actions joined by "和/再/然后" if short)
-        act = _parse_action_from_clause(c)
+        # Action clause (also extract inline stop conditions like "刷两个小时困28" / "挂到23:30探索")
+        c_action, inline_stops = _extract_inline_stop_conditions(c)
+        act = _parse_action_from_clause(c_action if inline_stops else c)
+        if act is None and inline_stops:
+            act = _parse_action_from_clause(c)
+            inline_stops = []
         if act is not None:
+            for en_c, zh_c in inline_stops:
+                if en_c not in intent.stop_conditions_en:
+                    intent.stop_conditions_en.append(en_c)
+                    intent.stop_conditions_zh.append(zh_c)
             if in_finally_tail and act.kind in ("return_courtyard", "shutdown", "wait", "log"):
                 intent.finally_actions.append(act)
             else:
@@ -832,15 +961,40 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
     return intent
 
 
+def _guess_unrecognized_intent(frag: str) -> Optional[tuple[str, str]]:
+    """Offer a polite, concrete intent guess for colloquial/unclear fragments."""
+    s = frag.strip()
+    if not s:
+        return None
+    if re.search(r"(?:下线|睡觉|关游戏|关电脑|退游戏|退出|收工|撤了|关掉)", s):
+        return ("shutdown", "结束后关闭模拟器")
+    if re.search(r"(?:回主页|回大厅|回主界面|回去|歇会|停在庭院)", s):
+        return ("return_courtyard", "结束后返回庭院")
+    if re.search(r"(?:刷图|经验|带狗粮|升级|刷章|刷本)", s):
+        return ("explore_hard", "刷困难探索（每次 2 章）")
+    if re.search(r"(?:刷魂|刷蛇|刷御魂|大蛇|御魂)", s):
+        return ("orochi_悲鸣", "刷八岐大蛇 · 悲鸣（魂土 20 场）")
+    if re.search(r"(?:打券|清票|打突破|打结界|清突破)", s):
+        return ("raid_clear", "清完结界突破券")
+    return None
+
+
 def _build_questions_and_apply_answers(
     intent: ParsedIntent, answers: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], bool]:
     """Collect ambiguities/missing slots, apply user answers, and decide loop mode."""
     questions: list[dict[str, Any]] = []
 
-    # 1. Required: every `explore` action MUST have an explicit stop clause
+    has_global_stop = bool(
+        intent.stop_conditions_en or intent.whenever_rules or intent.repeat_count
+    )
+
+    # 1. `explore` stop clause: auto-batch to 1 chapter per cycle when already bounded by a global stop
     for idx, act in enumerate(intent.main_actions):
         if act.kind == "explore" and act.count_num is None and act.until_cond_en is None:
+            if has_global_stop:
+                act.count_num, act.count_unit = 1, "chapters"
+                continue
             qid = f"explore_{idx}_stop"
             sel = answers.get(qid)
             questions.append(
@@ -848,8 +1002,8 @@ def _build_questions_and_apply_answers(
                     "id": qid,
                     "severity": "required",
                     "highlight": act.raw_clause,
-                    "title": "未指定探索次数",
-                    "reason": "探索需指定章数、场数或停止条件",
+                    "title": "探索想刷多少章或打多久？",
+                    "reason": "可以指定章数、场数，或直接写刷多久",
                     "suggestion": {"value": "2_chapters", "label": "每次刷 2 章"},
                     "options": [
                         {"value": "2_chapters", "label": "每次刷 2 章"},
@@ -869,7 +1023,49 @@ def _build_questions_and_apply_answers(
             elif sel == "10_battles":
                 act.count_num, act.count_unit = 10, "battles"
 
-    # 2. Ambiguous bare "御魂" dungeon choice
+    # 2. Duration stop condition: politely ask if duration includes anti-detection breaks
+    dur_indices = [
+        i for i, cond in enumerate(intent.stop_conditions_en) if cond.startswith("elapsed >= ")
+    ]
+    if dur_indices:
+        first_zh = intent.stop_conditions_zh[dur_indices[0]].replace("最多跑 ", "").strip()
+        if intent.duration_mode_explicit == "wall":
+            dur_sel = "wall"
+        elif intent.duration_mode_explicit == "net":
+            dur_sel = "net"
+        else:
+            qid = "duration_mode"
+            dur_sel = answers.get(qid)
+            questions.append(
+                {
+                    "id": qid,
+                    "severity": "recommended",
+                    "highlight": first_zh,
+                    "title": f"「{first_zh}」需要算上防封控休息吗？",
+                    "reason": "算上休息会按总时长到点停，不算则只计实际刷本时长",
+                    "suggestion": {"value": "wall", "label": "算上防封控休息，到点即停"},
+                    "options": [
+                        {"value": "wall", "label": "算上防封控休息，到点即停"},
+                        {"value": "net", "label": "只算净刷本时长（不含休息）"},
+                    ],
+                    "selected": dur_sel,
+                }
+            )
+        if dur_sel == "wall":
+            for i in dur_indices:
+                intent.stop_conditions_en[i] = intent.stop_conditions_en[i].replace(
+                    "elapsed >= ", "wall_elapsed >= ", 1
+                )
+                base_zh = intent.stop_conditions_zh[i].replace("最多跑 ", "").strip()
+                if "含休息" not in base_zh:
+                    intent.stop_conditions_zh[i] = f"{base_zh}（含防封控休息）"
+        elif dur_sel == "net":
+            for i in dur_indices:
+                base_zh = intent.stop_conditions_zh[i].replace("最多跑 ", "").strip()
+                if "净时长" not in base_zh:
+                    intent.stop_conditions_zh[i] = f"{base_zh}（净时长）"
+
+    # 3. Ambiguous bare "御魂" dungeon choice
     for idx, act in enumerate(intent.main_actions):
         if act.needs_soul_choice:
             qid = f"soul_{idx}_stage"
@@ -879,8 +1075,8 @@ def _build_questions_and_apply_answers(
                     "id": qid,
                     "severity": "recommended",
                     "highlight": act.raw_clause,
-                    "title": "未指定御魂副本",
-                    "reason": "请确认具体御魂副本与层数",
+                    "title": "「御魂」指的是八岐大蛇 · 悲鸣（魂土）吗？",
+                    "reason": "如果不是魂土，可以在补充里说明具体副本和层数",
                     "suggestion": {"value": "orochi_悲鸣", "label": "八岐大蛇 · 悲鸣（魂土）"},
                     "options": [
                         {"value": "orochi_悲鸣", "label": "八岐大蛇 · 悲鸣（魂土）"},
@@ -896,7 +1092,7 @@ def _build_questions_and_apply_answers(
                 act.kind = k
                 act.stage = st
 
-    # 3. Orphan team ownership when multiple actions exist
+    # 4. Orphan team ownership when multiple actions exist
     all_actions: list[tuple[str, ActionIntent]] = [
         (f"main_{i}", a) for i, a in enumerate(intent.main_actions)
     ] + [(f"when_{i}", r.action) for i, r in enumerate(intent.whenever_rules)]
@@ -905,7 +1101,7 @@ def _build_questions_and_apply_answers(
         if len(all_actions) >= 2:
             qid = f"team_owner_{t_idx}"
             options = [
-                {"value": "all", "label": f"所有动作都用「{team_name}」"},
+                {"value": "all", "label": f"所有任务都用「{team_name}」"},
             ]
             for key, a in all_actions[:3]:
                 options.append({"value": key, "label": f"仅给「{_action_short_label(a)}」使用"})
@@ -915,8 +1111,8 @@ def _build_questions_and_apply_answers(
                     "id": qid,
                     "severity": "recommended",
                     "highlight": raw_clause,
-                    "title": f"未指定阵容「{team_name}」归属",
-                    "reason": "请确认该阵容应用的任务",
+                    "title": f"阵容「{team_name}」是给所有任务一起用吗？",
+                    "reason": "如果只给某个副本用，可以补充说明",
                     "suggestion": {"value": "all", "label": f"全部使用「{team_name}」"},
                     "options": options,
                     "selected": sel,
@@ -931,39 +1127,39 @@ def _build_questions_and_apply_answers(
                     if key == sel:
                         a.team = team_name
 
-    # 4. Loop vs single pass
+    # 5. Loop vs single pass
     should_loop = False
     if intent.loop_explicit is not None:
         should_loop = intent.loop_explicit
     elif intent.main_actions:
-        # If there are stop guardrails or whenever rules, looping is usually intended,
-        # but ask to be 100% transparent when the user didn't explicitly say "循环/只跑一次".
-        default_loop = bool(intent.stop_conditions_en or intent.whenever_rules)
-        if default_loop or len(intent.main_actions) >= 2:
+        if has_global_stop:
+            # Global stop conditions / whenever rules / repeat N naturally imply looping
+            should_loop = True
+        elif len(intent.main_actions) >= 2:
             qid = "execution_mode"
-            sel = answers.get(qid, "loop" if default_loop else "once")
+            sel = answers.get(qid, "once")
             questions.append(
                 {
                     "id": qid,
                     "severity": "recommended",
                     "highlight": "、".join(_action_short_label(a) for a in intent.main_actions[:2]),
-                    "title": "未指定执行方式",
-                    "reason": "未注明循环或单轮执行",
+                    "title": "这些任务需要循环执行吗？",
+                    "reason": "默认按顺序执行 1 轮，也可以一直循环",
                     "suggestion": {
-                        "value": "loop" if default_loop else "once",
-                        "label": "循环执行" if default_loop else "仅执行 1 轮",
+                        "value": "once",
+                        "label": "按顺序执行 1 轮",
                     },
                     "options": [
                         {"value": "loop", "label": "循环执行"},
-                        {"value": "once", "label": "仅执行 1 轮"},
+                        {"value": "once", "label": "按顺序执行 1 轮"},
                     ],
                     "selected": sel,
                 }
             )
             should_loop = sel == "loop"
 
-    # 5. Looping without a global stop condition -> recommend adding one
-    if should_loop and not intent.stop_conditions_en:
+    # 6. Looping without a global stop condition -> recommend adding one
+    if should_loop and not intent.stop_conditions_en and not intent.repeat_count:
         qid = "global_stop"
         sel = answers.get(qid, "2h")
         questions.append(
@@ -971,8 +1167,8 @@ def _build_questions_and_apply_answers(
                 "id": qid,
                 "severity": "recommended",
                 "highlight": "循环执行",
-                "title": "未设置总停止条件",
-                "reason": "建议设置运行时长或体力上限",
+                "title": "需要给循环加个停止条件吗？",
+                "reason": "建议设置时长或体力上限，避免无限挂机",
                 "suggestion": {"value": "2h", "label": "最多运行 2 小时"},
                 "options": [
                     {"value": "2h", "label": "最多运行 2 小时"},
@@ -993,23 +1189,36 @@ def _build_questions_and_apply_answers(
             intent.stop_conditions_en.append("after 23:30")
             intent.stop_conditions_zh.append("到 23:30")
 
-    # 6. Unrecognized fragments -> highlight them honestly so nothing is silently dropped
+    # 7. Unrecognized fragments -> polite fuzzy guess or skip
     for u_idx, frag in enumerate(intent.unrecognized_clauses):
         qid = f"unrecognized_{u_idx}"
         sel = answers.get(qid)
+        guess = _guess_unrecognized_intent(frag)
+        if guess:
+            g_val, g_label = guess
+            title = f"不太确定「{frag}」的意思，你想表达的是这项吗？"
+            suggestion = {"value": g_val, "label": g_label}
+            options = [
+                {"value": g_val, "label": g_label},
+                {"value": "ignore", "label": "先略过这句，只执行已识别的任务"},
+            ]
+        else:
+            title = f"不太确定「{frag}」的意思，可以先略过它吗？"
+            suggestion = {"value": "ignore", "label": "先略过这句，只执行已识别的任务"}
+            options = [
+                {"value": "ignore", "label": "先略过这句，只执行已识别的任务"},
+                {"value": "return_courtyard", "label": "视为「结束后返回庭院」"},
+                {"value": "shutdown", "label": "视为「结束后关闭模拟器」"},
+            ]
         questions.append(
             {
                 "id": qid,
                 "severity": "recommended",
                 "highlight": frag,
-                "title": f"无法识别「{frag}」",
-                "reason": "可略过此句，或改写为具体任务",
-                "suggestion": {"value": "ignore", "label": "略过此句，仅执行已识别任务"},
-                "options": [
-                    {"value": "ignore", "label": "略过此句，仅执行已识别任务"},
-                    {"value": "return_courtyard", "label": "视为「结束后回庭院」"},
-                    {"value": "shutdown", "label": "视为「结束后关模拟器」"},
-                ],
+                "title": title,
+                "reason": "如果理解不对，可以跳过或补充说明",
+                "suggestion": suggestion,
+                "options": options,
                 "selected": sel,
             }
         )
@@ -1019,9 +1228,20 @@ def _build_questions_and_apply_answers(
         elif sel == "shutdown":
             if not any(a.kind == "shutdown" for a in intent.finally_actions):
                 intent.finally_actions.append(ActionIntent(kind="shutdown", raw_clause=frag))
+        elif sel == "explore_hard":
+            intent.main_actions.append(
+                ActionIntent(kind="explore", difficulty="hard", count_num=2, count_unit="chapters", raw_clause=frag)
+            )
+        elif sel == "orochi_悲鸣":
+            intent.main_actions.append(
+                ActionIntent(kind="orochi", stage="悲鸣", count_num=20, count_unit="battles", raw_clause=frag)
+            )
+        elif sel == "raid_clear":
+            intent.main_actions.append(
+                ActionIntent(kind="raid", clear_all_tickets=True, raw_clause=frag)
+            )
 
     return questions, should_loop
-
 
 def _action_short_label(act: ActionIntent) -> str:
     labels = {
@@ -1250,7 +1470,7 @@ def _render_script(intent: ParsedIntent, should_loop: bool, output_style: str) -
 
         if intent.main_actions:
             if should_loop:
-                lines.append("repeat:")
+                lines.append(f"repeat {intent.repeat_count}:" if intent.repeat_count else "repeat:")
                 for a in intent.main_actions:
                     lines.append(f"    {_render_action_en(a)}")
                 for sf in intent.on_storage_full:
@@ -1287,7 +1507,7 @@ def _render_script(intent: ParsedIntent, should_loop: bool, output_style: str) -
 
         if intent.main_actions:
             if should_loop:
-                lines.append("循环：")
+                lines.append(f"循环 {intent.repeat_count}次：" if intent.repeat_count else "循环：")
                 for a in intent.main_actions:
                     lines.append(f"    {_render_action_zh(a)}")
                 for sf in intent.on_storage_full:
@@ -1309,7 +1529,10 @@ def _build_summary_items(intent: ParsedIntent, should_loop: bool) -> list[dict[s
     items: list[dict[str, str]] = []
     if intent.main_actions:
         acts_str = "、".join(_render_action_zh(a) for a in intent.main_actions)
-        suffix = "（循环执行）" if should_loop else "（执行 1 次）"
+        if should_loop:
+            suffix = f"（循环 {intent.repeat_count} 轮）" if intent.repeat_count else "（循环执行）"
+        else:
+            suffix = "（执行 1 次）"
         items.append({"label": "执行任务", "value": f"{acts_str}{suffix}"})
     if intent.whenever_rules:
         rules_str = "；".join(

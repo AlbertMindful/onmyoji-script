@@ -27,7 +27,7 @@ def test_complete_colloquial_explore_raid_sentence():
 
 
 def test_missing_explore_stop_asks_required_question_and_resolves():
-    text = "循环刷困难探索，满券清突破，最多2小时，结束后回庭院"
+    text = "刷困难探索，结束后回庭院"
     res1 = translate_natural_language(text)
     assert res1["ok"] is True
     assert res1["ready"] is False
@@ -84,3 +84,75 @@ def test_unrecognized_fragment_is_highlighted_not_silently_dropped():
     unrec_qs = [q for q in res["questions"] if "蓝票" in q["highlight"]]
     assert len(unrec_qs) == 1
     assert unrec_qs[0]["suggestion"]["value"] == "ignore"
+
+
+def test_concise_duration_explore_infers_loop_and_asks_anti_detection_time():
+    res = translate_natural_language("刷两个小时困28")
+    assert res["ok"] is True
+    assert res["ready"] is True
+    assert res["code_valid"] is True
+    # Should NOT ask for explore count or loop mode when duration bounds it
+    q_ids = [q["id"] for q in res["questions"]]
+    assert "explore_0_stop" not in q_ids
+    assert "execution_mode" not in q_ids
+    assert q_ids == ["duration_mode"]
+    q = res["questions"][0]
+    assert "防封控" in q["title"]
+    assert "墙上时间" not in q["title"] and "实际时间" not in q["title"]
+    assert "elapsed >= 2h" in res["code"]
+    assert "repeat:" in res["code"]
+    assert "explore hard for 1 chapters" in res["code"]
+    validate_script(res["code"])
+
+    res_wall = translate_natural_language("刷两个小时困28", answers={"duration_mode": "wall"})
+    assert "wall_elapsed >= 2h" in res_wall["code"]
+    validate_script(res_wall["code"])
+
+    res_net = translate_natural_language("刷两个小时困28，净时长")
+    assert res_net["questions"] == []
+    assert "elapsed >= 2h" in res_net["code"]
+    assert "wall_elapsed" not in res_net["code"]
+    validate_script(res_net["code"])
+
+    res_explicit_wall = translate_natural_language("刷两个小时困28，含防封控")
+    assert res_explicit_wall["questions"] == []
+    assert "wall_elapsed >= 2h" in res_explicit_wall["code"]
+    validate_script(res_explicit_wall["code"])
+
+
+def test_repeat_count_colloquial_shortcuts_and_resource_stops():
+    res1 = translate_natural_language("重复3轮，挖土15场")
+    assert res1["ok"] is True
+    assert res1["ready"] is True
+    assert res1["questions"] == []
+    assert "repeat 3:" in res1["code"]
+    assert 'orochi "悲鸣" for 15 battles' in res1["code"]
+    validate_script(res1["code"])
+
+    res2 = translate_natural_language("循环刷魂12，打够50场，紫蛇皮满停")
+    assert res2["ok"] is True
+    assert res2["ready"] is True
+    assert res2["questions"] == []
+    assert "battles >= 50" in res2["code"]
+    assert "orochi_scales >= orochi_scales_cap" in res2["code"]
+    assert 'orochi "神罚"' in res2["code"]
+    validate_script(res2["code"])
+
+    res3 = translate_natural_language("刷秘闻第10层")
+    assert res3["ok"] is True
+    assert res3["ready"] is True
+    assert 'secret "第10层"' in res3["code"]
+    validate_script(res3["code"])
+
+
+def test_polite_fuzzy_guess_for_colloquial_unrecognized_fragment():
+    res1 = translate_natural_language("刷20场魂土，打完下线睡觉")
+    assert res1["ok"] is True
+    assert len(res1["questions"]) == 1
+    q = res1["questions"][0]
+    assert "你想表达的是" in q["title"]
+    assert q["suggestion"]["value"] == "shutdown"
+
+    res2 = translate_natural_language("刷20场魂土，打完下线睡觉", answers={q["id"]: "shutdown"})
+    assert "shutdown" in res2["code"]
+    validate_script(res2["code"])
