@@ -199,3 +199,15 @@ def test_natural_hierarchy_team_phrases_bind_without_duplicate_action():
         assert expected_line in res["code"], (text, res["code"])
         assert res["code"].count("explore ") <= 1, (text, res["code"])
         validate_script(res["code"])
+def test_no_intent_returns_playful_prompt():
+    from onmyoji.dsl_nl_translator import _NO_INTENT_PROMPTS
+
+    seen = set()
+    for _ in range(24):
+        res = translate_natural_language("今天天气真不错")
+        assert res["ok"] is False
+        assert res["ready"] is False
+        assert res["questions"] == []
+        assert res["validation_error"] in _NO_INTENT_PROMPTS
+        seen.add(res["validation_error"])
+    assert len(seen) >= 2

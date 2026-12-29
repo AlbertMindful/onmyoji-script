@@ -3611,7 +3611,7 @@
           if (nlStatusDot) nlStatusDot.className = "nl-status-dot warn";
           nlStatusText.textContent = res?.validation_error
             ? `${res.validation_error}，请写明具体副本或动作`
-            : "未识别到可执行任务，请写明具体副本或动作";
+            : "没听懂你的意思呢，要不要换个说法试试？";
         } else if (!res?.ready) {
           if (nlStatusDot) nlStatusDot.className = "nl-status-dot warn";
           nlStatusText.textContent = "尚有必需项未确认，点击右侧按钮继续";

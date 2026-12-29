@@ -12,6 +12,7 @@ Follows a conservative 3-stage pipeline:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import random
 import re
 from typing import Any, Optional
 
@@ -1650,6 +1651,18 @@ def _suggest_script_name(intent: ParsedIntent) -> str:
     return "+".join(parts)
 
 
+_NO_INTENT_PROMPTS: tuple[str, ...] = (
+    "没听懂你的意思呢，要不要换个说法试试？",
+    "这段话我还在琢磨，能告诉我具体想刷哪个本吗？",
+    "嗯……好像没抓到重点，比如试试「刷两小时困28」？",
+    "小脑袋瓜转晕了，写个副本名或动作我就能干活啦",
+    "这话听着挺亲切，但不知道该点哪里，再说具体一点吧",
+    "我先打个问号，你想刷探索、魂土还是清突破呀？",
+    "没找到能执行的指令呢，换个简短点的说法试试看？",
+    "好像是在聊天呀，告诉我今天要挂什么副本吧",
+)
+
+
 def translate_natural_language(
     text: str,
     *,
@@ -1693,7 +1706,7 @@ def translate_natural_language(
             "unrecognized": intent.unrecognized_clauses,
             "code": "",
             "code_valid": False,
-            "validation_error": "未识别到可执行任务",
+            "validation_error": random.choice(_NO_INTENT_PROMPTS),
             "output_style": style,
         }
 
