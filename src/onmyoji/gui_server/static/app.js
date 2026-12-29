@@ -164,6 +164,18 @@
       startCol: 0,
       activeIndex: 0,
     },
+    search: {
+      query: "",
+      forward: true,
+      matches: [],
+      activeIndex: -1,
+    },
+    cmdBar: {
+      open: false,
+      prefix: ":",
+      history: [],
+      historyIndex: -1,
+    },
     vim: null,
   };
 
@@ -1113,10 +1125,72 @@
   ]);
   const WORD_OPS = new Set(["and", "or", "not", "in", "is"]);
 
-  const OAS_TOKEN_RE =
-    /(#[^\n]*)|(f?(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))|\b(stop\s+when|return\s+courtyard|shutdown\s+emulator|tickets\s+full|tickets\s+empty)\b|\b(\d{1,2}:\d{2})\b|\b(\d+(?:\.\d+)?(?:ms|min|s|m|h|x))\b|\b(\d+\.\d+|\d+)\b|(->|>=|<=|==|!=|[+\-*/%<>=])|\b([A-Za-z_][A-Za-z0-9_]*)\b/g;
+  const OAS_TOKEN_SRC =
+    "(#[^\\n]*)|([fF]?(?:\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'))|\\b(stop\\s+when|return\\s+courtyard|shutdown\\s+emulator|tickets\\s+full|tickets\\s+empty)\\b|\\b(\\d{1,2}:\\d{2})\\b|\\b(\\d+(?:\\.\\d+)?(?:ms|min|s|m|h|x))\\b|\\b(\\d+\\.\\d+|\\d+)\\b|(->|>=|<=|==|!=|[+\\-*/%<>=])|\\b([A-Za-z_][A-Za-z0-9_]*)\\b";
 
-  function emitSegmentWithDecor(text, startIdx, cls, cursorCol, lineDiags) {
+  function getStringContext(lineBefore) {
+    let inQuote = null;
+    let isFstring = false;
+    let braceDepth = 0;
+    let esc = false;
+    let i = 0;
+    const n = lineBefore.length;
+    while (i < n) {
+      const ch = lineBefore[i];
+      if (inQuote === null) {
+        if (ch === "#") return "comment";
+        if (ch === "'" || ch === '"') {
+          const prev = i > 0 ? lineBefore[i - 1] : "";
+          const prev2 = i > 1 ? lineBefore[i - 2] : "";
+          isFstring = (prev === "f" || prev === "F") && !/[A-Za-z0-9_]/.test(prev2);
+          inQuote = ch;
+          braceDepth = 0;
+          esc = false;
+        }
+        i += 1;
+      } else {
+        if (esc) {
+          esc = false;
+          i += 1;
+          continue;
+        }
+        if (ch === "\\") {
+          esc = true;
+          i += 1;
+          continue;
+        }
+        if (isFstring) {
+          if (braceDepth === 0 && ch === "{" && lineBefore[i + 1] === "{") {
+            i += 2;
+            continue;
+          }
+          if (braceDepth === 0 && ch === "}" && lineBefore[i + 1] === "}") {
+            i += 2;
+            continue;
+          }
+          if (ch === "{") {
+            braceDepth += 1;
+            i += 1;
+            continue;
+          }
+          if (ch === "}" && braceDepth > 0) {
+            braceDepth -= 1;
+            i += 1;
+            continue;
+          }
+        }
+        if (ch === inQuote && braceDepth === 0) {
+          inQuote = null;
+          isFstring = false;
+        }
+        i += 1;
+      }
+    }
+    if (inQuote === null) return "code";
+    return isFstring && braceDepth > 0 ? "fstring_expr" : "plain_string";
+  }
+
+  function emitSegmentWithDecor(text, startIdx, cls, cursorCol, lineDiags, lineMatches) {
     const endIdx = startIdx + text.length;
     const cuts = new Set([startIdx, endIdx]);
     if (cursorCol >= startIdx && cursorCol < endIdx) {
@@ -1130,6 +1204,16 @@
         if (ds < de) {
           cuts.add(ds);
           cuts.add(de);
+        }
+      }
+    }
+    if (lineMatches && lineMatches.length) {
+      for (const sm of lineMatches) {
+        const ms = Math.max(startIdx, sm.col);
+        const me = Math.min(endIdx, sm.endCol);
+        if (ms < me) {
+          cuts.add(ms);
+          cuts.add(me);
         }
       }
     }
@@ -1154,6 +1238,18 @@
         if (hasErr) classes.push("diag-err");
         else if (hasWarn) classes.push("diag-warn");
       }
+      if (lineMatches && lineMatches.length) {
+        let inMatch = false;
+        let isCur = false;
+        for (const sm of lineMatches) {
+          if (a >= sm.col && b <= sm.endCol) {
+            inMatch = true;
+            if (sm.active) isCur = true;
+          }
+        }
+        if (inMatch) classes.push("search-match");
+        if (isCur) classes.push("search-match-cur");
+      }
       if (cursorCol === a && b === a + 1) {
         classes.push("vim-block-caret");
       }
@@ -1163,17 +1259,114 @@
     return html;
   }
 
-  function highlightOasLine(line, cursorCol = -1, lineDiags = null) {
+  function highlightFString(raw, baseOffset, cursorCol, lineDiags, lineMatches) {
+    const quote = raw[1];
+    const hasClosing = raw.length >= 3 && raw[raw.length - 1] === quote;
+    const contentEnd = hasClosing ? raw.length - 1 : raw.length;
+    let out = emitSegmentWithDecor(raw[0], baseOffset, "tok-fprefix", cursorCol, lineDiags, lineMatches);
+    let litStart = 1;
+    let i = 2;
+    while (i < contentEnd) {
+      const ch = raw[i];
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === "{" && raw[i + 1] === "{") {
+        i += 2;
+        continue;
+      }
+      if (ch === "}" && raw[i + 1] === "}") {
+        i += 2;
+        continue;
+      }
+      if (ch === "{") {
+        if (i > litStart) {
+          out += emitSegmentWithDecor(raw.slice(litStart, i), baseOffset + litStart, "tok-string", cursorCol, lineDiags, lineMatches);
+        }
+        out += emitSegmentWithDecor("{", baseOffset + i, "tok-fbrace", cursorCol, lineDiags, lineMatches);
+        let j = i + 1;
+        let depth = 0;
+        let innerQ = null;
+        let innerEsc = false;
+        let fmtIdx = -1;
+        let closeIdx = -1;
+        while (j < contentEnd) {
+          const c = raw[j];
+          if (innerQ) {
+            if (innerEsc) { innerEsc = false; j += 1; continue; }
+            if (c === "\\") { innerEsc = true; j += 1; continue; }
+            if (c === innerQ) innerQ = null;
+            j += 1;
+            continue;
+          }
+          if (c === "'" || c === '"') {
+            innerQ = c;
+            j += 1;
+            continue;
+          }
+          if (c === "(" || c === "[" || c === "{") {
+            depth += 1;
+          } else if (c === ")" || c === "]") {
+            if (depth > 0) depth -= 1;
+          } else if (c === "}") {
+            if (depth === 0) {
+              closeIdx = j;
+              break;
+            }
+            depth -= 1;
+          } else if (c === ":" && depth === 0 && fmtIdx === -1 && raw[j + 1] !== "=") {
+            fmtIdx = j;
+          }
+          j += 1;
+        }
+        const exprEnd = closeIdx !== -1 ? closeIdx : contentEnd;
+        if (fmtIdx !== -1 && fmtIdx < exprEnd) {
+          const expr = raw.slice(i + 1, fmtIdx);
+          if (expr) {
+            out += highlightOasSegment(expr, baseOffset + i + 1, cursorCol, lineDiags, lineMatches);
+          }
+          out += emitSegmentWithDecor(raw.slice(fmtIdx, exprEnd), baseOffset + fmtIdx, "tok-modifier", cursorCol, lineDiags, lineMatches);
+        } else {
+          const expr = raw.slice(i + 1, exprEnd);
+          if (expr) {
+            out += highlightOasSegment(expr, baseOffset + i + 1, cursorCol, lineDiags, lineMatches);
+          }
+        }
+        if (closeIdx !== -1) {
+          out += emitSegmentWithDecor("}", baseOffset + closeIdx, "tok-fbrace", cursorCol, lineDiags, lineMatches);
+          i = closeIdx + 1;
+          litStart = i;
+        } else {
+          i = contentEnd;
+          litStart = i;
+        }
+        continue;
+      }
+      i += 1;
+    }
+    if (litStart < raw.length) {
+      out += emitSegmentWithDecor(raw.slice(litStart), baseOffset + litStart, "tok-string", cursorCol, lineDiags, lineMatches);
+    }
+    return out;
+  }
+
+  function highlightOasSegment(segment, baseOffset = 0, cursorCol = -1, lineDiags = null, lineMatches = null) {
     let out = "";
     let last = 0;
-    OAS_TOKEN_RE.lastIndex = 0;
+    const re = new RegExp(OAS_TOKEN_SRC, "g");
     let m;
-    while ((m = OAS_TOKEN_RE.exec(line)) !== null) {
+    while ((m = re.exec(segment)) !== null) {
       if (m.index > last) {
-        out += emitSegmentWithDecor(line.slice(last, m.index), last, "", cursorCol, lineDiags);
+        out += emitSegmentWithDecor(segment.slice(last, m.index), baseOffset + last, "", cursorCol, lineDiags, lineMatches);
       }
       const raw = m[0];
-      const nextChar = line[m.index + raw.length] || "";
+      const nextChar = segment[m.index + raw.length] || "";
+      if (m[2] && (raw[0] === "f" || raw[0] === "F") && (raw[1] === "'" || raw[1] === '"')) {
+        out += highlightFString(raw, baseOffset + m.index, cursorCol, lineDiags, lineMatches);
+        last = m.index + raw.length;
+        continue;
+      }
       let cls = "";
       if (m[1]) cls = "tok-comment";
       else if (m[2]) cls = "tok-string";
@@ -1193,19 +1386,24 @@
         else if (DSL_MODIFIERS.has(id)) cls = "tok-modifier";
         else if (nextChar === "(") cls = "tok-func";
       }
-      out += emitSegmentWithDecor(raw, m.index, cls, cursorCol, lineDiags);
+      out += emitSegmentWithDecor(raw, baseOffset + m.index, cls, cursorCol, lineDiags, lineMatches);
       last = m.index + raw.length;
     }
-    if (last < line.length) {
-      out += emitSegmentWithDecor(line.slice(last), last, "", cursorCol, lineDiags);
+    if (last < segment.length) {
+      out += emitSegmentWithDecor(segment.slice(last), baseOffset + last, "", cursorCol, lineDiags, lineMatches);
     }
+    return out;
+  }
+
+  function highlightOasLine(line, cursorCol = -1, lineDiags = null, lineMatches = null) {
+    let out = highlightOasSegment(line, 0, cursorCol, lineDiags, lineMatches);
     if (cursorCol === line.length) {
       out += '<span class="vim-block-caret">&nbsp;</span>';
     }
     return out;
   }
 
-  function highlightOasCode(code, cursorRow = -1, cursorCol = -1, diagnostics = null) {
+  function highlightOasCode(code, cursorRow = -1, cursorCol = -1, diagnostics = null, searchMatches = null, activeMatchIndex = -1) {
     const diagByLine = new Map();
     if (diagnostics && diagnostics.length) {
       for (const d of diagnostics) {
@@ -1214,10 +1412,22 @@
         diagByLine.get(ln).push(d);
       }
     }
+    const matchesByLine = new Map();
+    if (searchMatches && searchMatches.length) {
+      searchMatches.forEach((sm, idx) => {
+        if (!matchesByLine.has(sm.row)) matchesByLine.set(sm.row, []);
+        matchesByLine.get(sm.row).push({ col: sm.col, endCol: sm.endCol, active: idx === activeMatchIndex });
+      });
+    }
     return String(code)
       .split("\n")
       .map((line, idx) =>
-        highlightOasLine(line, idx === cursorRow ? cursorCol : -1, diagByLine.get(idx + 1) || null)
+        highlightOasLine(
+          line,
+          idx === cursorRow ? cursorCol : -1,
+          diagByLine.get(idx + 1) || null,
+          matchesByLine.get(idx) || null
+        )
       )
       .join("\n");
   }
@@ -1240,10 +1450,10 @@
     if (!ta || !ta.clientHeight || !ta.clientWidth) return;
     const { row, col } = getCursorRowCol(ta);
     const style = getComputedStyle(ta);
-    const padTop = parseFloat(style.paddingTop) || 16;
-    const padBottom = parseFloat(style.paddingBottom) || 16;
-    const padLeft = parseFloat(style.paddingLeft) || 18;
-    const padRight = parseFloat(style.paddingRight) || 18;
+    const padTop = parseFloat(style.paddingTop) || 6;
+    const padBottom = parseFloat(style.paddingBottom) || 12;
+    const padLeft = parseFloat(style.paddingLeft) || 8;
+    const padRight = parseFloat(style.paddingRight) || 10;
     const fontSize = parseFloat(style.fontSize) || 13;
     const computedLh = parseFloat(style.lineHeight);
     const lineHeight = Number.isFinite(computedLh) ? computedLh : fontSize * 1.65;
@@ -1284,8 +1494,14 @@
     const { row, col } = getCursorRowCol(ta);
     const showBlockCaret = Boolean(state.vim && state.vim.enabled && state.vim.mode === "NORMAL");
     pre.innerHTML =
-      highlightOasCode(val, showBlockCaret ? row : -1, showBlockCaret ? col : -1, state.diagnostics) +
-      "\n";
+      highlightOasCode(
+        val,
+        showBlockCaret ? row : -1,
+        showBlockCaret ? col : -1,
+        state.diagnostics,
+        state.search.matches,
+        state.search.activeIndex
+      ) + "\n";
 
     const severityByLine = new Map();
     for (const d of state.diagnostics) {
@@ -1347,8 +1563,8 @@
   function getRowColFromPointer(ta, clientX, clientY) {
     const rect = ta.getBoundingClientRect();
     const style = getComputedStyle(ta);
-    const padTop = parseFloat(style.paddingTop) || 16;
-    const padLeft = parseFloat(style.paddingLeft) || 18;
+    const padTop = parseFloat(style.paddingTop) || 6;
+    const padLeft = parseFloat(style.paddingLeft) || 8;
     const fontSize = parseFloat(style.fontSize) || 13;
     const computedLh = parseFloat(style.lineHeight);
     const lineHeight = Number.isFinite(computedLh) ? computedLh : fontSize * 1.65;
@@ -1402,12 +1618,12 @@
       matchedDiags = lineDiags.filter((d) => d.severity === "error");
     }
 
-    // 2. .oas 语法 / 动作 / 状态变量悬浮文档
+    // 2. .oas 语法 / 动作 / 状态变量悬浮文档（普通字符串与注释内不弹文档，f-string {} 内允许）
     let doc = null;
     const docsMap = state.meta.hover_docs || {};
-    const hashIdx = line.indexOf("#");
-    const inComment = hashIdx >= 0 && col >= hashIdx;
-    if (!inComment && line[col] && !/\s/.test(line[col])) {
+    const strCtx = getStringContext(line.slice(0, col));
+    const allowDoc = strCtx === "code" || strCtx === "fstring_expr";
+    if (allowDoc && line[col] && !/\s/.test(line[col])) {
       // 先查多词短语
       const phrases = [
         "stop when",
@@ -1560,9 +1776,11 @@
 
     const ta = $("#script-code-input");
     const { row } = getCursorRowCol(ta);
-    const computedLh = parseFloat(getComputedStyle(ta).lineHeight);
+    const style = getComputedStyle(ta);
+    const padTop = parseFloat(style.paddingTop) || 6;
+    const computedLh = parseFloat(style.lineHeight);
     const lineHeight = Number.isFinite(computedLh) ? computedLh : 21.45;
-    const rawTop = 16 + (row + 1) * lineHeight - ta.scrollTop + 4;
+    const rawTop = padTop + (row + 1) * lineHeight - ta.scrollTop + 4;
     const maxTop = Math.max(12, ta.clientHeight - 180);
     popup.style.top = `${Math.max(12, Math.min(rawTop, maxTop))}px`;
     popup.classList.remove("hidden");
@@ -1599,8 +1817,19 @@
     clearTimeout(state.completeTimer);
     const ta = $("#script-code-input");
     const run = async () => {
-      const seq = ++state.completeSeq;
       const { row, col } = getCursorRowCol(ta);
+      const lines = ta.value.split("\n");
+      const lineBefore = (lines[row] || "").slice(0, col);
+      const strCtx = getStringContext(lineBefore);
+      if (strCtx === "comment") {
+        hideCompletions();
+        return;
+      }
+      if (strCtx === "plain_string" && !/\b[A-Za-z_][A-Za-z0-9_]*\s*=\s*['"][^'"]*$/.test(lineBefore)) {
+        hideCompletions();
+        return;
+      }
+      const seq = ++state.completeSeq;
       try {
         const res = await apiFetch("/api/scripts/complete", {
           method: "POST",
@@ -2514,6 +2743,390 @@
       syncCodeEditorVisuals({ scrollIntoView: true });
     });
 
+    // ------------------------------------------------------------------
+    // 居中悬浮命令/搜索面板（: / ?）与标准 IDE 辅助编辑
+    // ------------------------------------------------------------------
+    const cmdBarEl = $("#editor-cmd-bar");
+    const cmdPrefixEl = $("#editor-cmd-prefix");
+    const cmdInputEl = $("#editor-cmd-input");
+    const cmdHintEl = $("#editor-cmd-hint");
+
+    const replaceTextareaRange = (start, end, text, selStart = start + text.length, selEnd = selStart) => {
+      ta.focus();
+      ta.setSelectionRange(start, end);
+      let applied = false;
+      try {
+        applied = document.execCommand("insertText", false, text);
+      } catch {
+        applied = false;
+      }
+      if (!applied) {
+        ta.value = ta.value.slice(0, start) + text + ta.value.slice(end);
+      }
+      ta.setSelectionRange(selStart, selEnd);
+      syncCodeEditorVisuals({ scrollIntoView: true });
+      scheduleLiveValidate(false);
+    };
+
+    const getLineBounds = (val, start, end) => {
+      const lineStart = val.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+      let adjEnd = end;
+      if (adjEnd > start && val[adjEnd - 1] === "\n") adjEnd -= 1;
+      let lineEnd = val.indexOf("\n", adjEnd);
+      if (lineEnd === -1) lineEnd = val.length;
+      return { lineStart, lineEnd };
+    };
+
+    const computeSearchMatches = (query) => {
+      if (!query) return [];
+      const text = ta.value;
+      const smartCase = /[A-Z]/.test(query);
+      const hay = smartCase ? text : text.toLowerCase();
+      const needle = smartCase ? query : query.toLowerCase();
+      const matches = [];
+      const lines = text.split("\n");
+      const lineStarts = [];
+      let acc = 0;
+      for (const l of lines) {
+        lineStarts.push(acc);
+        acc += l.length + 1;
+      }
+      let idx = 0;
+      let rowHint = 0;
+      while (idx <= hay.length - needle.length) {
+        const found = hay.indexOf(needle, idx);
+        if (found === -1) break;
+        while (rowHint + 1 < lineStarts.length && lineStarts[rowHint + 1] <= found) {
+          rowHint += 1;
+        }
+        const col = found - lineStarts[rowHint];
+        matches.push({
+          start: found,
+          end: found + needle.length,
+          row: rowHint,
+          col,
+          endCol: col + needle.length,
+        });
+        idx = found + Math.max(1, needle.length);
+      }
+      return matches;
+    };
+
+    const clearSearch = () => {
+      state.search.query = "";
+      state.search.matches = [];
+      state.search.activeIndex = -1;
+      syncCodeEditorVisuals();
+    };
+
+    const centerCursorInViewport = () => {
+      const { row } = getCursorRowCol(ta);
+      const style = getComputedStyle(ta);
+      const padTop = parseFloat(style.paddingTop) || 6;
+      const fontSize = parseFloat(style.fontSize) || 13;
+      const computedLh = parseFloat(style.lineHeight);
+      const lineHeight = Number.isFinite(computedLh) ? computedLh : fontSize * 1.65;
+      const target = padTop + row * lineHeight - ta.clientHeight / 2 + lineHeight / 2;
+      ta.scrollTop = Math.max(0, target);
+      syncCodeScroll();
+    };
+
+    const jumpToSearchMatch = (idx, { focusEditor = false } = {}) => {
+      const matches = state.search.matches;
+      if (!matches.length) return;
+      const safeIdx = ((idx % matches.length) + matches.length) % matches.length;
+      state.search.activeIndex = safeIdx;
+      const m = matches[safeIdx];
+      if (focusEditor) ta.focus();
+      ta.setSelectionRange(m.start, m.start);
+      syncCodeEditorVisuals({ scrollIntoView: true });
+    };
+
+    const updateLiveSearch = (query, forward = true) => {
+      state.search.query = query;
+      state.search.forward = forward;
+      state.search.matches = computeSearchMatches(query);
+      const matches = state.search.matches;
+      if (!query) {
+        state.search.activeIndex = -1;
+        if (cmdHintEl) cmdHintEl.textContent = "Enter 跳转 · Esc 取消";
+        syncCodeEditorVisuals();
+        return;
+      }
+      if (!matches.length) {
+        state.search.activeIndex = -1;
+        if (cmdHintEl) cmdHintEl.textContent = "无匹配";
+        syncCodeEditorVisuals();
+        return;
+      }
+      const curPos = ta.selectionStart || 0;
+      let targetIdx = 0;
+      if (forward) {
+        const next = matches.findIndex((m) => m.start >= curPos);
+        targetIdx = next !== -1 ? next : 0;
+      } else {
+        let prev = -1;
+        for (let i = matches.length - 1; i >= 0; i--) {
+          if (matches[i].start <= curPos) { prev = i; break; }
+        }
+        targetIdx = prev !== -1 ? prev : matches.length - 1;
+      }
+      state.search.activeIndex = targetIdx;
+      if (cmdHintEl) cmdHintEl.textContent = `${targetIdx + 1}/${matches.length}`;
+      const m = matches[targetIdx];
+      ta.setSelectionRange(m.start, m.start);
+      syncCodeEditorVisuals({ scrollIntoView: true });
+    };
+
+    const stepSearch = (reverse = false) => {
+      if (!state.search.query) {
+        showToast("暂无搜索词，可按 / 搜索");
+        return;
+      }
+      state.search.matches = computeSearchMatches(state.search.query);
+      const matches = state.search.matches;
+      if (!matches.length) {
+        showToast(`未找到：${state.search.query}`);
+        return;
+      }
+      const dir = (state.search.forward ? 1 : -1) * (reverse ? -1 : 1);
+      const curPos = ta.selectionStart || 0;
+      let nextIdx = state.search.activeIndex;
+      if (nextIdx < 0 || nextIdx >= matches.length || matches[nextIdx].start !== curPos) {
+        if (dir > 0) {
+          nextIdx = matches.findIndex((m) => m.start > curPos);
+          if (nextIdx === -1) nextIdx = 0;
+        } else {
+          nextIdx = -1;
+          for (let i = matches.length - 1; i >= 0; i--) {
+            if (matches[i].start < curPos) { nextIdx = i; break; }
+          }
+          if (nextIdx === -1) nextIdx = matches.length - 1;
+        }
+      } else {
+        nextIdx = (nextIdx + dir + matches.length) % matches.length;
+      }
+      jumpToSearchMatch(nextIdx, { focusEditor: true });
+    };
+
+    const searchWordUnderCursor = (word, forward = true) => {
+      if (!word) return;
+      state.search.query = word;
+      state.search.forward = forward;
+      state.search.matches = computeSearchMatches(word);
+      if (!state.search.matches.length) return;
+      stepSearch(false);
+    };
+
+    const openCommandBar = (prefix = ":", initialText = "") => {
+      if (!cmdBarEl || !cmdInputEl) return;
+      hideCompletions();
+      hideHoverCard();
+      state.cmdBar.open = true;
+      state.cmdBar.prefix = prefix;
+      state.cmdBar.historyIndex = state.cmdBar.history.length;
+      if (cmdPrefixEl) cmdPrefixEl.textContent = prefix;
+      cmdInputEl.value = initialText;
+      if (prefix === ":") {
+        cmdInputEl.placeholder = "w 保存 · wq · 42 跳行 · %s/旧/新/g · noh";
+        if (cmdHintEl) cmdHintEl.textContent = "Enter 执行 · Esc 关闭";
+      } else if (prefix === "/") {
+        cmdInputEl.placeholder = "向下搜索（支持智能大小写）";
+        if (cmdHintEl) cmdHintEl.textContent = "Enter 跳转 · Esc 取消";
+      } else {
+        cmdInputEl.placeholder = "向上搜索（支持智能大小写）";
+        if (cmdHintEl) cmdHintEl.textContent = "Enter 跳转 · Esc 取消";
+      }
+      cmdBarEl.classList.remove("hidden");
+      cmdInputEl.focus();
+      if (initialText) {
+        cmdInputEl.select();
+        if (prefix === "/" || prefix === "?") {
+          updateLiveSearch(initialText, prefix === "/");
+        }
+      }
+    };
+
+    const closeCommandBar = ({ refocusEditor = true } = {}) => {
+      if (!cmdBarEl) return;
+      state.cmdBar.open = false;
+      cmdBarEl.classList.add("hidden");
+      if (refocusEditor) {
+        ta.focus();
+        syncCodeEditorVisuals({ scrollIntoView: true });
+      }
+    };
+
+    const jumpEditorToLine = (lineNumber) => {
+      if (state.vim) {
+        state.vim.jumpToLine(lineNumber);
+        return;
+      }
+      const lines = ta.value.split("\n");
+      const target = Math.max(1, Math.min(lines.length, Number(lineNumber) || 1)) - 1;
+      let pos = 0;
+      for (let i = 0; i < target; i++) pos += lines[i].length + 1;
+      ta.focus();
+      ta.setSelectionRange(pos, pos);
+      syncCodeEditorVisuals({ scrollIntoView: true });
+    };
+
+    const executeExCommand = async (rawCmd) => {
+      const cmd = String(rawCmd || "").trim();
+      closeCommandBar({ refocusEditor: true });
+      if (!cmd) return;
+      if (state.cmdBar.history[state.cmdBar.history.length - 1] !== cmd) {
+        state.cmdBar.history.push(cmd);
+        if (state.cmdBar.history.length > 40) state.cmdBar.history.shift();
+      }
+      if (/^\d+$/.test(cmd)) {
+        jumpEditorToLine(parseInt(cmd, 10));
+        return;
+      }
+      if (cmd === "w" || cmd === "write") {
+        await saveCurrentScript();
+        return;
+      }
+      if (cmd === "wq" || cmd === "x" || cmd === "xit") {
+        await saveCurrentScript();
+        if (state.vim && state.vim.enabled) state.vim.setMode("NORMAL");
+        return;
+      }
+      if (cmd === "q" || cmd === "quit") {
+        ta.blur();
+        showToast("已退出编辑焦点");
+        return;
+      }
+      if (cmd === "q!" || cmd === "e!" || cmd === "edit!") {
+        if (state.selectedScript) {
+          selectScript(state.selectedScript);
+          showToast("已放弃未保存修改");
+        } else {
+          ta.value = "";
+          syncCodeEditorVisuals();
+          showToast("已清空未保存内容");
+        }
+        return;
+      }
+      if (cmd === "noh" || cmd === "nohl" || cmd === "nohlsearch") {
+        clearSearch();
+        showToast("已清除搜索高亮");
+        return;
+      }
+      if (cmd === "tpl" || cmd === "template") {
+        insertDefaultTemplate();
+        return;
+      }
+      if (cmd === "vim" || cmd === "set vim") {
+        if (state.vim && !state.vim.enabled) toggleVimMode();
+        return;
+      }
+      if (cmd === "novim" || cmd === "set novim") {
+        if (state.vim && state.vim.enabled) toggleVimMode();
+        return;
+      }
+      // 替换命令 :%s/old/new/g 或 :s/old/new/g（支持自定义分隔符如 #）
+      const subMatch = cmd.match(/^(%)?s([^\w\s])(.+?)\2(.*?)(?:\2([gi]*))?$/);
+      if (subMatch) {
+        const isGlobalFile = Boolean(subMatch[1]);
+        const pattern = subMatch[3];
+        const replacement = subMatch[4];
+        const flags = subMatch[5] || "";
+        let re;
+        try {
+          re = new RegExp(pattern, flags);
+        } catch (err) {
+          showToast(`正则语法错误：${err.message}`);
+          return;
+        }
+        state.vim?.pushUndo();
+        let count = 0;
+        if (isGlobalFile) {
+          const nextVal = ta.value.replace(re, (...args) => {
+            count += 1;
+            return replacement;
+          });
+          if (count > 0) {
+            ta.value = nextVal;
+            syncCodeEditorVisuals({ scrollIntoView: true });
+            scheduleLiveValidate(false);
+          }
+        } else {
+          const { row } = getCursorRowCol(ta);
+          const lines = ta.value.split("\n");
+          lines[row] = (lines[row] || "").replace(re, (...args) => {
+            count += 1;
+            return replacement;
+          });
+          if (count > 0) {
+            ta.value = lines.join("\n");
+            syncCodeEditorVisuals({ scrollIntoView: true });
+            scheduleLiveValidate(false);
+          }
+        }
+        showToast(count > 0 ? `已替换 ${count} 处` : "未找到可替换内容");
+        return;
+      }
+      showToast(`不支持的命令：:${cmd}`);
+    };
+
+    cmdInputEl?.addEventListener("input", () => {
+      if (state.cmdBar.prefix === "/" || state.cmdBar.prefix === "?") {
+        updateLiveSearch(cmdInputEl.value, state.cmdBar.prefix === "/");
+      }
+    });
+    cmdInputEl?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (state.cmdBar.prefix === "/" || state.cmdBar.prefix === "?") {
+          clearSearch();
+        }
+        closeCommandBar({ refocusEditor: true });
+        return;
+      }
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (state.cmdBar.prefix === ":") {
+          executeExCommand(cmdInputEl.value);
+        } else {
+          const q = cmdInputEl.value;
+          if (!q) {
+            clearSearch();
+            closeCommandBar({ refocusEditor: true });
+          } else {
+            if (!state.search.matches.length) {
+              updateLiveSearch(q, state.cmdBar.prefix === "/");
+            }
+            closeCommandBar({ refocusEditor: true });
+            if (state.search.matches.length && state.search.activeIndex >= 0) {
+              jumpToSearchMatch(state.search.activeIndex, { focusEditor: true });
+            }
+          }
+        }
+        return;
+      }
+      if (state.cmdBar.prefix === ":" && (ev.key === "ArrowUp" || ev.key === "ArrowDown")) {
+        ev.preventDefault();
+        const hist = state.cmdBar.history;
+        if (!hist.length) return;
+        if (ev.key === "ArrowUp") {
+          state.cmdBar.historyIndex = Math.max(0, state.cmdBar.historyIndex - 1);
+        } else {
+          state.cmdBar.historyIndex = Math.min(hist.length, state.cmdBar.historyIndex + 1);
+        }
+        cmdInputEl.value = hist[state.cmdBar.historyIndex] || "";
+      }
+    });
+    cmdInputEl?.addEventListener("blur", () => {
+      setTimeout(() => {
+        if (state.cmdBar.open && document.activeElement !== cmdInputEl) {
+          closeCommandBar({ refocusEditor: false });
+        }
+      }, 120);
+    });
+
     if (window.OnmyojiVim) {
       state.vim = new window.OnmyojiVim.VimController(ta, {
         enabled: localStorage.getItem(VIM_KEY) !== "off",
@@ -2523,6 +3136,9 @@
         },
         onChange: () => {
           hideHoverCard();
+          if (state.search.query) {
+            state.search.matches = computeSearchMatches(state.search.query);
+          }
           syncCodeEditorVisuals({ scrollIntoView: true });
           scheduleLiveValidate(false);
         },
@@ -2531,6 +3147,11 @@
         },
         onValidate: (immediate) => scheduleLiveValidate(Boolean(immediate)),
         onHideCompletions: hideCompletions,
+        onOpenCommandBar: (prefix) => openCommandBar(prefix, ""),
+        onSearchNext: (reverse) => stepSearch(Boolean(reverse)),
+        onSearchWord: (word, forward) => searchWordUnderCursor(word, forward !== false),
+        onClearSearch: clearSearch,
+        onCenterCursor: centerCursorInViewport,
       });
     }
 
@@ -2546,6 +3167,9 @@
 
     ta.addEventListener("input", () => {
       hideHoverCard();
+      if (state.search.query) {
+        state.search.matches = computeSearchMatches(state.search.query);
+      }
       syncCodeEditorVisuals({ scrollIntoView: true });
       scheduleLiveValidate(false);
       if (!state.vim || !state.vim.enabled || state.vim.mode === "INSERT") {
@@ -2603,10 +3227,88 @@
       setTimeout(hideCompletions, 120);
     });
 
+    const AUTO_PAIRS = { "(": ")", "[": "]", "{": "}", '"': '"', "'": "'" };
+    const CLOSING_CHARS = new Set([")", "]", "}", '"', "'"]);
+
+    const toggleCommentForSelection = () => {
+      const val = ta.value;
+      const start = ta.selectionStart;
+      const end = ta.selectionEnd;
+      const { lineStart, lineEnd } = getLineBounds(val, start, end);
+      const block = val.slice(lineStart, lineEnd);
+      const lines = block.split("\n");
+      const nonEmpty = lines.filter((l) => l.trim().length > 0);
+      const allCommented = nonEmpty.length > 0 && nonEmpty.every((l) => /^\s*#/.test(l));
+      const nextLines = lines.map((l) => {
+        if (!l.trim()) return l;
+        if (allCommented) return l.replace(/^(\s*)#\s?/, "$1");
+        const m = l.match(/^(\s*)(.*)$/);
+        return `${m[1]}# ${m[2]}`;
+      });
+      const nextBlock = nextLines.join("\n");
+      state.vim?.pushUndo();
+      const delta = nextBlock.length - block.length;
+      replaceTextareaRange(
+        lineStart,
+        lineEnd,
+        nextBlock,
+        start === end ? Math.max(lineStart, start + delta) : lineStart,
+        start === end ? Math.max(lineStart, start + delta) : lineStart + nextBlock.length
+      );
+    };
+
+    const indentOrOutdentSelection = (outdent) => {
+      const val = ta.value;
+      const start = ta.selectionStart;
+      const end = ta.selectionEnd;
+      const { lineStart, lineEnd } = getLineBounds(val, start, end);
+      const block = val.slice(lineStart, lineEnd);
+      const lines = block.split("\n");
+      let firstDelta = 0;
+      const nextLines = lines.map((l, idx) => {
+        if (outdent) {
+          const m = l.match(/^( {1,4}|\t)/);
+          const removed = m ? m[1].length : 0;
+          if (idx === 0) firstDelta = -removed;
+          return l.slice(removed);
+        }
+        if (idx === 0) firstDelta = 4;
+        return "    " + l;
+      });
+      const nextBlock = nextLines.join("\n");
+      state.vim?.pushUndo();
+      if (start === end) {
+        const nextPos = Math.max(lineStart, start + firstDelta);
+        replaceTextareaRange(lineStart, lineEnd, nextBlock, nextPos, nextPos);
+      } else {
+        replaceTextareaRange(lineStart, lineEnd, nextBlock, lineStart, lineStart + nextBlock.length);
+      }
+    };
+
     ta.addEventListener("keydown", (ev) => {
-      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s") {
+      const mod = ev.ctrlKey || ev.metaKey;
+      const lowKey = ev.key.toLowerCase();
+
+      if (mod && lowKey === "s") {
         ev.preventDefault();
         saveCurrentScript();
+        return;
+      }
+      if (mod && lowKey === "f") {
+        ev.preventDefault();
+        const sel = ta.value.slice(ta.selectionStart, ta.selectionEnd);
+        const initQ = sel && !sel.includes("\n") ? sel : state.search.query;
+        openCommandBar("/", initQ);
+        return;
+      }
+      if (mod && lowKey === "g") {
+        ev.preventDefault();
+        openCommandBar(":", "");
+        return;
+      }
+      if (mod && ev.key === "/") {
+        ev.preventDefault();
+        toggleCommentForSelection();
         return;
       }
       if (ev.ctrlKey && ev.code === "Space") {
@@ -2643,15 +3345,176 @@
         }
       }
       if (state.vim && state.vim.handleKeyDown(ev)) return;
+
+      // 以下为标准模式 & Vim INSERT 模式通用 IDE 快捷键
+      // Tab / Shift+Tab（多行块缩进与反缩进）
       if (ev.key === "Tab") {
         ev.preventDefault();
         const start = ta.selectionStart;
         const end = ta.selectionEnd;
-        ta.value = ta.value.slice(0, start) + "    " + ta.value.slice(end);
-        ta.setSelectionRange(start + 4, start + 4);
-        syncCodeEditorVisuals({ scrollIntoView: true });
+        if (ev.shiftKey || (start !== end && ta.value.slice(start, end).includes("\n"))) {
+          indentOrOutdentSelection(ev.shiftKey);
+        } else {
+          replaceTextareaRange(start, end, "    ", start + 4, start + 4);
+        }
         return;
       }
+      // Cmd/Ctrl+] 缩进，Cmd/Ctrl+[ 反缩进
+      if (mod && (ev.key === "]" || ev.key === "[")) {
+        ev.preventDefault();
+        indentOrOutdentSelection(ev.key === "[");
+        return;
+      }
+      // Alt+Up/Down 移动当前行或选中行；Shift+Alt+Up/Down 复制行
+      if (ev.altKey && !mod && (ev.key === "ArrowUp" || ev.key === "ArrowDown")) {
+        ev.preventDefault();
+        const val = ta.value;
+        const start = ta.selectionStart;
+        const end = ta.selectionEnd;
+        const { lineStart, lineEnd } = getLineBounds(val, start, end);
+        const block = val.slice(lineStart, lineEnd);
+        if (ev.shiftKey) {
+          const insertPos = ev.key === "ArrowDown" ? lineEnd : lineStart;
+          const text = ev.key === "ArrowDown" ? "\n" + block : block + "\n";
+          const nextStart = ev.key === "ArrowDown" ? lineEnd + 1 : lineStart;
+          replaceTextareaRange(insertPos, insertPos, text, nextStart, nextStart + block.length);
+          return;
+        }
+        if (ev.key === "ArrowUp") {
+          if (lineStart === 0) return;
+          const prevLineStart = val.lastIndexOf("\n", lineStart - 2) + 1;
+          const prevLine = val.slice(prevLineStart, lineStart - 1);
+          const replacement = block + "\n" + prevLine;
+          const shift = prevLine.length + 1;
+          replaceTextareaRange(prevLineStart, lineEnd, replacement, start - shift, end - shift);
+        } else {
+          if (lineEnd >= val.length) return;
+          let nextLineEnd = val.indexOf("\n", lineEnd + 1);
+          if (nextLineEnd === -1) nextLineEnd = val.length;
+          const nextLine = val.slice(lineEnd + 1, nextLineEnd);
+          const replacement = nextLine + "\n" + block;
+          const shift = nextLine.length + 1;
+          replaceTextareaRange(lineStart, nextLineEnd, replacement, start + shift, end + shift);
+        }
+        return;
+      }
+      // Cmd/Ctrl+Shift+D 复制当前行/选区
+      if (mod && ev.shiftKey && lowKey === "d") {
+        ev.preventDefault();
+        const val = ta.value;
+        const start = ta.selectionStart;
+        const end = ta.selectionEnd;
+        if (start !== end) {
+          const sel = val.slice(start, end);
+          replaceTextareaRange(end, end, sel, end, end + sel.length);
+        } else {
+          const { lineStart, lineEnd } = getLineBounds(val, start, end);
+          const block = val.slice(lineStart, lineEnd);
+          const offsetInLine = start - lineStart;
+          replaceTextareaRange(lineEnd, lineEnd, "\n" + block, lineEnd + 1 + offsetInLine, lineEnd + 1 + offsetInLine);
+        }
+        return;
+      }
+      // Cmd/Ctrl+Shift+K 删除当前行/选区所在行
+      if (mod && ev.shiftKey && lowKey === "k") {
+        ev.preventDefault();
+        const val = ta.value;
+        const { lineStart, lineEnd } = getLineBounds(val, ta.selectionStart, ta.selectionEnd);
+        let delStart = lineStart;
+        let delEnd = lineEnd;
+        if (delEnd < val.length) delEnd += 1;
+        else if (delStart > 0) delStart -= 1;
+        replaceTextareaRange(delStart, delEnd, "", delStart, delStart);
+        return;
+      }
+      // Cmd/Ctrl+Enter 在下方插入新行；Cmd/Ctrl+Shift+Enter 在上方插入新行
+      if (mod && ev.key === "Enter") {
+        ev.preventDefault();
+        const val = ta.value;
+        const { lineStart, lineEnd } = getLineBounds(val, ta.selectionStart, ta.selectionEnd);
+        const curLine = val.slice(lineStart, lineEnd);
+        const baseIndent = curLine.match(/^\s*/)?.[0] || "";
+        if (ev.shiftKey) {
+          const ins = baseIndent + "\n";
+          replaceTextareaRange(lineStart, lineStart, ins, lineStart + baseIndent.length, lineStart + baseIndent.length);
+        } else {
+          const codePart = curLine.split("#")[0].trimEnd();
+          const nextIndent = codePart.endsWith(":") ? baseIndent + "    " : baseIndent;
+          const ins = "\n" + nextIndent;
+          replaceTextareaRange(lineEnd, lineEnd, ins, lineEnd + ins.length, lineEnd + ins.length);
+        }
+        return;
+      }
+      // Cmd/Ctrl+D 选中光标所在单词
+      if (mod && !ev.shiftKey && lowKey === "d") {
+        ev.preventDefault();
+        const val = ta.value;
+        if (ta.selectionStart === ta.selectionEnd) {
+          let s = ta.selectionStart;
+          let e = s;
+          while (s > 0 && /[A-Za-z0-9_\u4e00-\u9fff]/.test(val[s - 1])) s -= 1;
+          while (e < val.length && /[A-Za-z0-9_\u4e00-\u9fff]/.test(val[e])) e += 1;
+          if (e > s) {
+            ta.setSelectionRange(s, e);
+            syncCodeEditorVisuals();
+          }
+        }
+        return;
+      }
+      // 自动闭合括号与引号 / 跳过闭合字符 / 选中包裹
+      if (!mod && !ev.altKey && ev.key.length === 1) {
+        const start = ta.selectionStart;
+        const end = ta.selectionEnd;
+        const val = ta.value;
+        const nextCh = val[end] || "";
+        const prevCh = start > 0 ? val[start - 1] : "";
+        if (start === end && CLOSING_CHARS.has(ev.key) && nextCh === ev.key) {
+          ev.preventDefault();
+          ta.setSelectionRange(start + 1, start + 1);
+          syncCodeEditorVisuals({ scrollIntoView: true });
+          return;
+        }
+        if (AUTO_PAIRS[ev.key]) {
+          const closeCh = AUTO_PAIRS[ev.key];
+          if (start !== end) {
+            ev.preventDefault();
+            const wrapped = ev.key + val.slice(start, end) + closeCh;
+            replaceTextareaRange(start, end, wrapped, start + 1, end + 1);
+            return;
+          }
+          const isQuote = ev.key === "'" || ev.key === '"';
+          const allowAfterPrev =
+            !isQuote ||
+            !prevCh ||
+            !/[A-Za-z0-9_]/.test(prevCh) ||
+            ((prevCh === "f" || prevCh === "F") && !(start >= 2 && /[A-Za-z0-9_]/.test(val[start - 2])));
+          const allowBeforeNext = !nextCh || /[\s)\]},.:;]/.test(nextCh);
+          if (allowAfterPrev && allowBeforeNext) {
+            ev.preventDefault();
+            replaceTextareaRange(start, end, ev.key + closeCh, start + 1, start + 1);
+            return;
+          }
+        }
+      }
+      // 智能 Backspace：成对删除空括号/引号，或整格退缩 4 空格
+      if (ev.key === "Backspace" && !mod && !ev.altKey && ta.selectionStart === ta.selectionEnd) {
+        const pos = ta.selectionStart;
+        const val = ta.value;
+        if (pos > 0 && AUTO_PAIRS[val[pos - 1]] && AUTO_PAIRS[val[pos - 1]] === val[pos]) {
+          ev.preventDefault();
+          replaceTextareaRange(pos - 1, pos + 1, "", pos - 1, pos - 1);
+          return;
+        }
+        const lineStart = val.lastIndexOf("\n", pos - 1) + 1;
+        const beforeOnLine = val.slice(lineStart, pos);
+        if (beforeOnLine.length >= 4 && /^ +$/.test(beforeOnLine)) {
+          ev.preventDefault();
+          const removeCount = beforeOnLine.length % 4 || 4;
+          replaceTextareaRange(pos - removeCount, pos, "", pos - removeCount, pos - removeCount);
+          return;
+        }
+      }
+      // 回车智能缩进（冒号后自动 +4 空格）
       if (ev.key === "Enter") {
         ev.preventDefault();
         const start = ta.selectionStart;
@@ -2662,11 +3525,7 @@
         const codePart = curLine.split("#")[0].trimEnd();
         const nextIndent = codePart.endsWith(":") ? baseIndent + "    " : baseIndent;
         const insertion = "\n" + nextIndent;
-        ta.value = ta.value.slice(0, start) + insertion + ta.value.slice(end);
-        const nextPos = start + insertion.length;
-        ta.setSelectionRange(nextPos, nextPos);
-        syncCodeEditorVisuals({ scrollIntoView: true });
-        scheduleLiveValidate(false);
+        replaceTextareaRange(start, end, insertion, start + insertion.length, start + insertion.length);
       }
     });
 
@@ -2742,6 +3601,10 @@
         }
       }
       if (ev.key === "Escape") {
+        if (state.cmdBar.open) {
+          closeCommandBar({ refocusEditor: true });
+          return;
+        }
         if (!$("#drawer-docs").classList.contains("hidden")) closeDocsDrawer();
         closeModal("modal-remote");
         closeModal("modal-task-config");

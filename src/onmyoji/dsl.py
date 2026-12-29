@@ -4640,6 +4640,91 @@ def _get_high_level_completions(
     return col - len(prefix), _filter_items(pool, prefix)
 
 
+def _get_string_context(line_before: str) -> str:
+    """Classify cursor context on a single line: 'code', 'comment', 'plain_string', or 'fstring_expr'."""
+    in_quote: Optional[str] = None
+    is_fstring = False
+    brace_depth = 0
+    in_format_spec = False
+    i = 0
+    n = len(line_before)
+    while i < n:
+        ch = line_before[i]
+        if in_quote is None:
+            if ch == "#":
+                return "comment"
+            if ch in ("'", '"'):
+                in_quote = ch
+                is_fstring = (
+                    i > 0
+                    and line_before[i - 1] in ("f", "F")
+                    and (i == 1 or not (line_before[i - 2].isalnum() or line_before[i - 2] == "_"))
+                )
+                brace_depth = 0
+                in_format_spec = False
+            i += 1
+            continue
+
+        if ch == "\\" and brace_depth == 0:
+            i += 2
+            continue
+
+        if not is_fstring:
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+
+        if brace_depth == 0:
+            if ch == in_quote:
+                in_quote = None
+                is_fstring = False
+                i += 1
+                continue
+            if ch == "{":
+                if i + 1 < n and line_before[i + 1] == "{":
+                    i += 2
+                    continue
+                brace_depth = 1
+                in_format_spec = False
+                i += 1
+                continue
+            if ch == "}" and i + 1 < n and line_before[i + 1] == "}":
+                i += 2
+                continue
+            i += 1
+            continue
+
+        if ch == "{":
+            brace_depth += 1
+            i += 1
+            continue
+        if ch == "}":
+            brace_depth -= 1
+            if brace_depth == 0:
+                in_format_spec = False
+            i += 1
+            continue
+        if ch == ":" and brace_depth == 1:
+            in_format_spec = True
+            i += 1
+            continue
+        if ch == in_quote:
+            in_quote = None
+            is_fstring = False
+            brace_depth = 0
+            in_format_spec = False
+            i += 1
+            continue
+        i += 1
+
+    if in_quote is None:
+        return "code"
+    if is_fstring and brace_depth > 0 and not in_format_spec:
+        return "fstring_expr"
+    return "plain_string"
+
+
 def get_completions(
     code: str, row: int, col: int, *, explicit: bool = False
 ) -> tuple[int, list[CompletionItem]]:
@@ -4649,11 +4734,46 @@ def get_completions(
     col = max(0, min(col, len(line)))
     line_before = line[:col]
 
-    # Ignore comments
-    if "#" in line_before:
+    str_ctx = _get_string_context(line_before)
+    if str_ctx == "comment":
         return col, []
 
     preset_types = _infer_preset_types(code)
+
+    # Inside `{...}` of an f-string: allow member access and state/user variable completions
+    if str_ctx == "fstring_expr":
+        member_match = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]*)$", line_before)
+        if member_match:
+            obj_name, prefix = member_match.group(1), member_match.group(2)
+            resolved_obj = preset_types.get(obj_name, obj_name)
+            members = list(_MEMBER_COMPLETIONS.get(resolved_obj, ()))
+            return col - len(prefix), _filter_items(members, prefix)
+        ident_match = re.search(r"([A-Za-z_][A-Za-z0-9_]*)$", line_before)
+        prefix = ident_match.group(1) if ident_match else ""
+        if not prefix and not explicit:
+            return col, []
+        pool = list(_STATE_COMPLETIONS) + _collect_user_symbols(code)
+        return col - len(prefix), _filter_items(pool, prefix)
+
+    # Inside a plain string (or f-string literal text outside `{...}`):
+    # suppress variable/keyword completions; only allow known enum values for `param='...'`
+    if str_ctx == "plain_string":
+        text_before = "\n".join(lines[:row] + [line_before])
+        call_ctx = _find_enclosing_call(text_before)
+        if call_ctx is not None:
+            val_match = re.search(
+                r"([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:\[[^\]]*,\s*|\[)?([A-Za-z0-9_'\"]*)$",
+                line_before,
+            )
+            if val_match:
+                param_name, raw_val = val_match.group(1), val_match.group(2)
+                if param_name in _PARAM_VALUE_COMPLETIONS:
+                    candidates = list(_PARAM_VALUE_COMPLETIONS[param_name])
+                    start_col = col - len(raw_val)
+                    if raw_val or explicit:
+                        return start_col, _filter_items(candidates, raw_val)
+                    return start_col, candidates
+        return col, []
 
     # 1. Member access: `explore.` / `realm_raid.` / `equip_souls.` / `state.` / preset var
     member_match = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]*)$", line_before)

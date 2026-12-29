@@ -114,6 +114,43 @@
     return { row, col: Math.min(i, Math.max(0, n - 1)) };
   }
 
+  function wordEndBackward(lines, row, col, big = false) {
+    let r = row;
+    let c = col - 1;
+    while (r >= 0) {
+      const line = lines[r];
+      if (c < 0) {
+        r -= 1;
+        if (r >= 0) c = lines[r].length - 1;
+        continue;
+      }
+      if (big) {
+        if (c < line.length && !isSpace(line[c])) {
+          if (r === row && col < line.length && !isSpace(line[col])) {
+            while (c >= 0 && !isSpace(line[c])) c--;
+          } else {
+            return { row: r, col: c };
+          }
+        }
+        while (c >= 0 && isSpace(line[c])) c--;
+        if (c >= 0) return { row: r, col: c };
+      } else {
+        if (r === row && col < line.length && !isSpace(line[col])) {
+          if (isWordChar(line[col])) {
+            while (c >= 0 && isWordChar(line[c])) c--;
+          } else {
+            while (c >= 0 && !isSpace(line[c]) && !isWordChar(line[c])) c--;
+          }
+        }
+        while (c >= 0 && isSpace(line[c])) c--;
+        if (c >= 0) return { row: r, col: c };
+      }
+      r -= 1;
+      if (r >= 0) c = lines[r].length - 1;
+    }
+    return { row: 0, col: 0 };
+  }
+
   function bigWordForward(lines, row, col) {
     const line = lines[row];
     const n = line.length;
@@ -152,6 +189,20 @@
     while (i < n && isSpace(line[i])) i++;
     while (i + 1 < n && !isSpace(line[i + 1])) i++;
     return { row, col: Math.min(i, Math.max(0, n - 1)) };
+  }
+
+  function paragraphForward(lines, row) {
+    let r = row + 1;
+    while (r < lines.length && !lines[r].trim()) r++;
+    while (r < lines.length && lines[r].trim()) r++;
+    return { row: Math.min(r, lines.length - 1), col: 0 };
+  }
+
+  function paragraphBackward(lines, row) {
+    let r = row - 1;
+    while (r > 0 && !lines[r].trim()) r--;
+    while (r > 0 && lines[r].trim()) r--;
+    return { row: Math.max(0, r), col: 0 };
   }
 
   function findCharOnLine(lines, row, col, cmd, targetChar, count = 1) {
@@ -222,6 +273,18 @@
     return null;
   }
 
+  function extractWordAt(line, col) {
+    if (!line) return "";
+    let c = Math.min(col, line.length - 1);
+    while (c < line.length && !isWordChar(line[c])) c++;
+    if (c >= line.length) return "";
+    let s = c;
+    let e = c + 1;
+    while (s > 0 && isWordChar(line[s - 1])) s--;
+    while (e < line.length && isWordChar(line[e])) e++;
+    return line.slice(s, e);
+  }
+
   function splitPending(pending) {
     let i = 0;
     while (i < pending.length && /\d/.test(pending[i])) i++;
@@ -241,6 +304,8 @@
       this.register = "";
       this.registerLinewise = false;
       this.lastFind = null;
+      this.lastEdit = null;
+      this._insertSession = null;
       this.visualAnchor = null;
       this.visualHead = null;
       this.visualLinewise = false;
@@ -256,6 +321,7 @@
       this.visualAnchor = null;
       this.visualHead = null;
       this.visualLinewise = false;
+      this._insertSession = null;
       this._clearInsertJ();
       this.undoStack = [];
       this.redoStack = [];
@@ -269,6 +335,7 @@
       this.visualAnchor = null;
       this.visualHead = null;
       this.visualLinewise = false;
+      this._insertSession = null;
       this._clearInsertJ();
       this.mode = this.enabled ? "NORMAL" : "INSERT";
       if (this.mode === "NORMAL") {
@@ -281,6 +348,16 @@
 
     setMode(mode) {
       const prev = this.mode;
+      if (prev === "INSERT" && mode !== "INSERT" && this._insertSession) {
+        const sess = this._insertSession;
+        this._insertSession = null;
+        const curPos = this.ta.selectionStart || 0;
+        const inserted =
+          curPos >= sess.startPos ? this.ta.value.slice(sess.startPos, curPos) : "";
+        if (sess.spec) {
+          this.lastEdit = { ...sess.spec, insertedText: inserted };
+        }
+      }
       this.mode = mode;
       this.pending = "";
       this._clearInsertJ();
@@ -298,6 +375,13 @@
       }
     }
 
+    _beginInsertSession(spec) {
+      this._insertSession = {
+        spec,
+        startPos: this.ta.selectionStart || 0,
+      };
+    }
+
     _notifyMode() {
       this.cb.onModeChange?.({
         enabled: this.enabled,
@@ -310,6 +394,10 @@
     _clearInsertJ() {
       this.insertJTime = 0;
       this.insertJPos = -1;
+    }
+
+    pushUndo() {
+      this._pushUndo();
     }
 
     _pushUndo() {
@@ -337,7 +425,7 @@
         this.ta.value = prev.value;
         const lines = getLines(this.ta.value);
         const loc = posToRowCol(this.ta.value, prev.pos);
-        this._setCursor(clampLoc(lines, loc.row, loc.col, false));
+        this._setCursor(clampLoc(lines, loc.row, loc.col, !this.enabled));
         this._emitChange();
       }
     }
@@ -351,7 +439,7 @@
         this.ta.value = next.value;
         const lines = getLines(this.ta.value);
         const loc = posToRowCol(this.ta.value, next.pos);
-        this._setCursor(clampLoc(lines, loc.row, loc.col, false));
+        this._setCursor(clampLoc(lines, loc.row, loc.col, !this.enabled));
         this._emitChange();
       }
     }
@@ -365,6 +453,29 @@
       const pos = rowColToPos(lines, loc.row, loc.col);
       this.ta.setSelectionRange(pos, pos);
       this.cb.onCursorMove?.();
+    }
+
+    jumpToLine(lineNumber) {
+      const lines = getLines(this.ta.value);
+      const row = Math.max(0, Math.min(lines.length - 1, (Number(lineNumber) || 1) - 1));
+      const line = lines[row] || "";
+      const first = line.length - line.trimStart().length;
+      const col = Math.min(first, Math.max(0, line.length - 1));
+      this._setCursor({ row, col });
+      this.cb.onCenterCursor?.();
+    }
+
+    _visibleLineRange() {
+      const style = getComputedStyle(this.ta);
+      const padTop = parseFloat(style.paddingTop) || 6;
+      const fontSize = parseFloat(style.fontSize) || 13;
+      const computedLh = parseFloat(style.lineHeight);
+      const lh = Number.isFinite(computedLh) ? computedLh : fontSize * 1.65;
+      const total = getLines(this.ta.value).length;
+      const first = Math.max(0, Math.floor(Math.max(0, this.ta.scrollTop - padTop) / lh));
+      const visibleCount = Math.max(1, Math.floor(this.ta.clientHeight / lh));
+      const last = Math.min(total - 1, first + visibleCount - 1);
+      return { first, last, visibleCount };
     }
 
     _updateVisualSelection() {
@@ -474,17 +585,98 @@
       this._moveTo(sr, Math.min(firstNonBlank, Math.max(0, firstLine.length - 1)));
     }
 
-    _applyOperator(op, start, end, linewise = false) {
+    toggleCommentLines(startRow, endRow) {
+      const lines = getLines(this.ta.value);
+      if (!lines.length) return;
+      const sr = Math.max(0, Math.min(startRow, lines.length - 1));
+      const er = Math.max(sr, Math.min(endRow, lines.length - 1));
+      const slice = lines.slice(sr, er + 1);
+      const nonEmpty = slice.filter((l) => l.trim().length > 0);
+      const allCommented = nonEmpty.length > 0 && nonEmpty.every((l) => /^\s*#/.test(l));
+
+      let minIndent = Infinity;
+      for (const l of nonEmpty) {
+        const ind = l.length - l.trimStart().length;
+        if (ind < minIndent) minIndent = ind;
+      }
+      if (!Number.isFinite(minIndent)) minIndent = 0;
+
+      const next = slice.map((line) => {
+        if (!line.trim()) return line;
+        if (allCommented) {
+          return line.replace(/^(\s*)#\s?/, "$1");
+        }
+        return line.slice(0, minIndent) + "# " + line.slice(minIndent);
+      });
+
+      if (next.join("\n") !== slice.join("\n")) {
+        this._replaceRange(
+          next.join("\n"),
+          { row: sr, col: 0 },
+          { row: er, col: lines[er].length }
+        );
+      }
+      const firstLine = next[0];
+      const firstNonBlank = firstLine.length - firstLine.trimStart().length;
+      this._setCursor({ row: sr, col: Math.min(firstNonBlank, Math.max(0, firstLine.length - 1)) });
+    }
+
+    _adjustNumber(delta) {
+      const lines = getLines(this.ta.value);
+      const { row, col } = this._cursorLoc();
+      const line = lines[row] || "";
+      const numRe = /-?\d+/g;
+      let match = null;
+      let m;
+      while ((m = numRe.exec(line)) !== null) {
+        const s = m.index;
+        const e = s + m[0].length;
+        if (e > col) {
+          match = { s, e, raw: m[0] };
+          break;
+        }
+      }
+      if (!match) return false;
+      const nextVal = String(parseInt(match.raw, 10) + delta);
+      this._replaceRange(nextVal, { row, col: match.s }, { row, col: match.e });
+      this._moveTo(row, match.s + nextVal.length - 1);
+      return true;
+    }
+
+    _transformCaseRange(start, end, mode) {
+      const lines = getLines(this.ta.value);
+      const [s, e] = sortLocs(start, end);
+      if (cmpLoc(s, e) === 0) return;
+      const selected = this._extractText(lines, s, e);
+      const next = mode === "lower" ? selected.toLowerCase() : selected.toUpperCase();
+      if (next !== selected) {
+        this._replaceRange(next, s, e);
+      }
+      this._moveTo(s.row, s.col);
+    }
+
+    _applyOperator(op, start, end, linewise = false, editSpec = null) {
       const lines = getLines(this.ta.value);
       if (linewise) {
         const sr = Math.max(0, Math.min(Math.min(start.row, end.row), lines.length - 1));
         const er = Math.max(sr, Math.min(Math.max(start.row, end.row), lines.length - 1));
         if (op === ">") {
           this._indentLines(sr, er, 1);
+          if (editSpec) this.lastEdit = editSpec;
           return;
         }
         if (op === "<") {
           this._indentLines(sr, er, -1);
+          if (editSpec) this.lastEdit = editSpec;
+          return;
+        }
+        if (op === "gu" || op === "gU") {
+          this._transformCaseRange(
+            { row: sr, col: 0 },
+            { row: er, col: lines[er].length },
+            op === "gu" ? "lower" : "upper"
+          );
+          if (editSpec) this.lastEdit = editSpec;
           return;
         }
         if (op === "y") {
@@ -494,6 +686,7 @@
         }
         if (op === "d") {
           this._deleteLines(sr, er);
+          if (editSpec) this.lastEdit = editSpec;
           return;
         }
         if (op === "c") {
@@ -503,6 +696,7 @@
           this._replaceRange(indent, { row: sr, col: 0 }, { row: er, col: lines[er].length });
           this._setCursor({ row: sr, col: indent.length });
           this.setMode("INSERT");
+          if (editSpec) this._beginInsertSession(editSpec);
           return;
         }
         return;
@@ -512,12 +706,22 @@
         const sr = Math.min(start.row, end.row);
         const er = Math.max(start.row, end.row);
         this._indentLines(sr, er, op === ">" ? 1 : -1);
+        if (editSpec) this.lastEdit = editSpec;
+        return;
+      }
+
+      if (op === "gu" || op === "gU") {
+        this._transformCaseRange(start, end, op === "gu" ? "lower" : "upper");
+        if (editSpec) this.lastEdit = editSpec;
         return;
       }
 
       const [s, e] = sortLocs(start, end);
       if (cmpLoc(s, e) === 0) {
-        if (op === "c") this.setMode("INSERT");
+        if (op === "c") {
+          this.setMode("INSERT");
+          if (editSpec) this._beginInsertSession(editSpec);
+        }
         return;
       }
 
@@ -532,8 +736,219 @@
         this.setMode("INSERT");
         const nextLines = getLines(this.ta.value);
         this._setCursor(clampLoc(nextLines, s.row, s.col, true));
+        if (editSpec) this._beginInsertSession(editSpec);
       } else {
         this._moveTo(s.row, s.col);
+        if (editSpec) this.lastEdit = editSpec;
+      }
+    }
+
+    _repeatLastEdit(overrideCount = null) {
+      const edit = this.lastEdit;
+      if (!edit) return;
+      const count = overrideCount ?? edit.count ?? 1;
+      const lines = getLines(this.ta.value);
+      const { row, col } = this._cursorLoc();
+      const line = lines[row] || "";
+
+      if (edit.type === "opLine") {
+        const endRow = Math.min(row + count - 1, lines.length - 1);
+        this._applyOperator(edit.op, { row, col: 0 }, { row: endRow, col: 0 }, true);
+        if (edit.op === "c" && edit.insertedText) {
+          this._insertTextAtCursor(edit.insertedText);
+          this.setMode("NORMAL");
+          const loc = this._cursorLoc();
+          this._moveTo(loc.row, Math.max(0, loc.col - 1));
+        }
+        return;
+      }
+      if (edit.type === "opObj") {
+        const obj = this._resolveTextObject(lines, row, col, edit.objChar, edit.inner);
+        if (obj) {
+          this._applyOperator(edit.op, obj[0], obj[1], false);
+          if (edit.op === "c" && edit.insertedText) {
+            this._insertTextAtCursor(edit.insertedText);
+            this.setMode("NORMAL");
+            const loc = this._cursorLoc();
+            this._moveTo(loc.row, Math.max(0, loc.col - 1));
+          }
+        }
+        return;
+      }
+      if (edit.type === "opMotion") {
+        const resolved = this._resolveOperatorMotion(lines, edit.op, edit.motion, row, col, count);
+        if (resolved) {
+          this._applyOperator(edit.op, resolved[0], resolved[1], resolved[2]);
+          if (edit.op === "c" && edit.insertedText) {
+            this._insertTextAtCursor(edit.insertedText);
+            this.setMode("NORMAL");
+            const loc = this._cursorLoc();
+            this._moveTo(loc.row, Math.max(0, loc.col - 1));
+          }
+        }
+        return;
+      }
+      if (edit.type === "comment") {
+        const endRow = Math.min(row + count - 1, lines.length - 1);
+        this.toggleCommentLines(row, endRow);
+        return;
+      }
+      if (edit.type === "replaceChar") {
+        if (col < line.length) {
+          const endCol = Math.min(line.length, col + count);
+          this._replaceRange(edit.ch.repeat(endCol - col), { row, col }, { row, col: endCol });
+          this._moveTo(row, Math.max(col, endCol - 1));
+        }
+        return;
+      }
+      if (edit.type === "x") {
+        if (col < line.length) {
+          const endCol = Math.min(line.length, col + count);
+          this.register = line.slice(col, endCol);
+          this.registerLinewise = false;
+          this._replaceRange("", { row, col }, { row, col: endCol });
+          this._moveTo(row, col);
+        }
+        return;
+      }
+      if (edit.type === "X") {
+        if (col > 0) {
+          const startCol = Math.max(0, col - count);
+          this.register = line.slice(startCol, col);
+          this.registerLinewise = false;
+          this._replaceRange("", { row, col: startCol }, { row, col });
+          this._moveTo(row, startCol);
+        }
+        return;
+      }
+      if (edit.type === "D") {
+        this.register = line.slice(col);
+        this.registerLinewise = false;
+        this._replaceRange("", { row, col }, { row, col: line.length });
+        this._moveTo(row, Math.max(0, col - 1));
+        return;
+      }
+      if (edit.type === "tilde") {
+        if (col < line.length) {
+          const endCol = Math.min(line.length, col + count);
+          const swapped = line
+            .slice(col, endCol)
+            .split("")
+            .map((c) => (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase()))
+            .join("");
+          this._replaceRange(swapped, { row, col }, { row, col: endCol });
+          this._moveTo(row, Math.min(endCol, Math.max(0, line.length - 1)));
+        }
+        return;
+      }
+      if (edit.type === "adjustNum") {
+        this._adjustNumber(edit.sign * count);
+        return;
+      }
+      if (edit.type === "J") {
+        this._joinLines(count);
+        return;
+      }
+      if (edit.type === "paste") {
+        this._paste(edit.after, count);
+        return;
+      }
+      if (edit.type === "insert" && edit.insertedText) {
+        const text = edit.insertedText;
+        this._pushUndo();
+        if (edit.cmd === "o") {
+          const indent = indentAfterLine(line);
+          this._replaceRange("\n" + indent + text, { row, col: line.length }, { row, col: line.length }, false);
+          this._moveTo(row + 1, Math.max(0, indent.length + text.length - 1));
+        } else if (edit.cmd === "O") {
+          const indent = leadingSpaces(line);
+          this._replaceRange(indent + text + "\n", { row, col: 0 }, { row, col: 0 }, false);
+          this._moveTo(row, Math.max(0, indent.length + text.length - 1));
+        } else if (edit.cmd === "A") {
+          this._replaceRange(text, { row, col: line.length }, { row, col: line.length }, false);
+          this._moveTo(row, Math.max(0, line.length + text.length - 1));
+        } else if (edit.cmd === "I") {
+          const first = line.length - line.trimStart().length;
+          this._replaceRange(text, { row, col: first }, { row, col: first }, false);
+          this._moveTo(row, Math.max(0, first + text.length - 1));
+        } else if (edit.cmd === "a") {
+          const insCol = Math.min(col + 1, line.length);
+          this._replaceRange(text, { row, col: insCol }, { row, col: insCol }, false);
+          this._moveTo(row, Math.max(0, insCol + text.length - 1));
+        } else if (edit.cmd === "C") {
+          this._replaceRange(text, { row, col }, { row, col: line.length }, false);
+          this._moveTo(row, Math.max(0, col + text.length - 1));
+        } else if (edit.cmd === "s") {
+          const endCol = Math.min(line.length, col + count);
+          this._replaceRange(text, { row, col }, { row, col: endCol }, false);
+          this._moveTo(row, Math.max(0, col + text.length - 1));
+        } else {
+          this._replaceRange(text, { row, col }, { row, col }, false);
+          this._moveTo(row, Math.max(0, col + text.length - 1));
+        }
+      }
+    }
+
+    _insertTextAtCursor(text) {
+      const pos = this.ta.selectionStart || 0;
+      this.ta.value = this.ta.value.slice(0, pos) + text + this.ta.value.slice(pos);
+      this.ta.setSelectionRange(pos + text.length, pos + text.length);
+      this._emitChange();
+    }
+
+    _joinLines(count = 1) {
+      this._pushUndo();
+      for (let k = 0; k < count; k++) {
+        const curLines = getLines(this.ta.value);
+        const curR = this._cursorLoc().row;
+        if (curR + 1 >= curLines.length) break;
+        const curLine = curLines[curR];
+        const nextTrimmed = curLines[curR + 1].trimStart();
+        const sep = curLine && nextTrimmed ? " " : "";
+        this._replaceRange(
+          sep + nextTrimmed,
+          { row: curR, col: curLine.length },
+          { row: curR + 1, col: curLines[curR + 1].length },
+          false
+        );
+      }
+    }
+
+    _paste(after = true, count = 1) {
+      if (!this.register) return;
+      this._pushUndo();
+      for (let k = 0; k < count; k++) {
+        const curLines = getLines(this.ta.value);
+        const curLoc = this._cursorLoc();
+        const curLine = curLines[curLoc.row];
+        if (this.registerLinewise) {
+          if (after) {
+            this._replaceRange(
+              "\n" + this.register,
+              { row: curLoc.row, col: curLine.length },
+              { row: curLoc.row, col: curLine.length },
+              false
+            );
+            this._moveTo(curLoc.row + 1, 0);
+          } else {
+            this._replaceRange(
+              this.register + "\n",
+              { row: curLoc.row, col: 0 },
+              { row: curLoc.row, col: 0 },
+              false
+            );
+            this._moveTo(curLoc.row, 0);
+          }
+        } else {
+          const insCol = after ? Math.min(curLoc.col + 1, curLine.length) : curLoc.col;
+          this._replaceRange(
+            this.register,
+            { row: curLoc.row, col: insCol },
+            { row: curLoc.row, col: insCol },
+            false
+          );
+          this._moveTo(curLoc.row, after ? insCol + this.register.length - 1 : insCol);
+        }
       }
     }
 
@@ -743,6 +1158,19 @@
         return { row, col: Math.min(first, Math.max(0, line.length - 1)) };
       }
       if (ch === "$") return { row, col: Math.max(0, lines[row].length - 1) };
+      if (ch === "{" || ch === "}") {
+        let loc = { row, col };
+        const fn = ch === "{" ? paragraphBackward : paragraphForward;
+        for (let i = 0; i < count; i++) loc = fn(lines, loc.row);
+        return loc;
+      }
+      if (ch === "H" || ch === "M" || ch === "L") {
+        const { first, last } = this._visibleLineRange();
+        const r = ch === "H" ? first : ch === "L" ? last : Math.floor((first + last) / 2);
+        const line = lines[r] || "";
+        const firstNb = line.length - line.trimStart().length;
+        return { row: r, col: Math.min(firstNb, Math.max(0, line.length - 1)) };
+      }
       if (ch === "w" || ch === "b" || ch === "e" || ch === "W" || ch === "B" || ch === "E") {
         const fnMap = {
           w: wordForward,
@@ -783,13 +1211,20 @@
 
     _resolveOperatorMotion(lines, op, motion, row, col, count) {
       const line = lines[row];
-      if (motion === "j" || motion === "k" || motion === "G") {
-        const endRow =
-          motion === "j"
-            ? Math.min(row + count, lines.length - 1)
-            : motion === "k"
-            ? Math.max(0, row - count)
-            : lines.length - 1;
+      if (motion === "j" || motion === "k" || motion === "G" || motion === "{" || motion === "}") {
+        let endRow = row;
+        if (motion === "j") endRow = Math.min(row + count, lines.length - 1);
+        else if (motion === "k") endRow = Math.max(0, row - count);
+        else if (motion === "G") endRow = lines.length - 1;
+        else if (motion === "}") {
+          let loc = { row, col: 0 };
+          for (let i = 0; i < count; i++) loc = paragraphForward(lines, loc.row);
+          endRow = loc.row;
+        } else if (motion === "{") {
+          let loc = { row, col: 0 };
+          for (let i = 0; i < count; i++) loc = paragraphBackward(lines, loc.row);
+          endRow = loc.row;
+        }
         return [{ row, col: 0 }, { row: endRow, col: 0 }, true];
       }
       if (motion === "w" || motion === "W") {
@@ -862,14 +1297,13 @@
       if (!this.enabled) return false;
       if (ev.isComposing || ev.keyCode === 229) return false;
 
-      // 让保存 / 帮助文档 / Vim 开关 / 补全快捷键走外层
+      // 让保存 / 帮助文档 / Vim 开关 / 补全 / Cmd 快捷键走外层
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s") return false;
       if (ev.key === "F1" || ev.key === "F2") return false;
       if (ev.ctrlKey && ev.code === "Space") {
         if (this.mode !== "INSERT") this.setMode("INSERT");
         return false;
       }
-      // 允许浏览器剪贴板快捷键（Cmd/Ctrl+C/V/X/A）在 INSERT/非拦截场景正常工作
       if (ev.metaKey) return false;
 
       if (this.mode === "INSERT") return this._handleInsertKey(ev);
@@ -934,10 +1368,42 @@
         return false;
       }
 
-      if (ev.ctrlKey && key.toLowerCase() === "r") {
-        ev.preventDefault();
-        this.redo(1);
-        return true;
+      // Ctrl 快捷操作（重做、半页滚动、数字增减）
+      if (ev.ctrlKey && !ev.altKey) {
+        const low = key.toLowerCase();
+        const [preDigits] = splitPending(this.pending);
+        const preCount = preDigits ? parseInt(preDigits, 10) : 1;
+        if (low === "r") {
+          ev.preventDefault();
+          this.pending = "";
+          this._notifyMode();
+          this.redo(preCount);
+          return true;
+        }
+        if (low === "d" || low === "u") {
+          ev.preventDefault();
+          this.pending = "";
+          this._notifyMode();
+          const { visibleCount } = this._visibleLineRange();
+          const half = Math.max(4, Math.floor(visibleCount / 2)) * preCount;
+          const targetRow = low === "d" ? Math.min(lines.length - 1, row + half) : Math.max(0, row - half);
+          const targetLine = lines[targetRow] || "";
+          const firstNb = targetLine.length - targetLine.trimStart().length;
+          this._moveTo(targetRow, Math.min(firstNb, Math.max(0, targetLine.length - 1)));
+          this.cb.onCenterCursor?.();
+          return true;
+        }
+        if (low === "a" || low === "x") {
+          ev.preventDefault();
+          this.pending = "";
+          this._notifyMode();
+          const sign = low === "a" ? 1 : -1;
+          if (this._adjustNumber(sign * preCount)) {
+            this.lastEdit = { type: "adjustNum", sign, count: preCount };
+          }
+          return true;
+        }
+        return false;
       }
 
       if (key === "Escape") {
@@ -947,6 +1413,7 @@
           this._notifyMode();
           return true;
         }
+        this.cb.onClearSearch?.();
         return false;
       }
 
@@ -966,7 +1433,15 @@
             const endCol = Math.min(line.length, col + preCount);
             this._replaceRange(ch.repeat(endCol - col), { row, col }, { row, col: endCol });
             this._moveTo(row, Math.max(col, endCol - 1));
+            this.lastEdit = { type: "replaceChar", ch, count: preCount };
           }
+          return true;
+        }
+
+        if (head === "z") {
+          this.pending = "";
+          this._notifyMode();
+          if (ch === "z") this.cb.onCenterCursor?.();
           return true;
         }
 
@@ -982,12 +1457,96 @@
         }
 
         if (head === "g") {
+          // gc / gcc 注释切换
+          if (tail === "c") {
+            this.pending = "";
+            this._notifyMode();
+            if (ch === "c") {
+              const endRow = Math.min(row + preCount - 1, lines.length - 1);
+              this.toggleCommentLines(row, endRow);
+              this.lastEdit = { type: "comment", count: preCount };
+            }
+            return true;
+          }
+          // gu / gU 大小写操作符
+          if (tail === "u" || tail === "U") {
+            const caseOp = tail === "u" ? "gu" : "gU";
+            if (!ch) {
+              this.pending = "";
+              this._notifyMode();
+              return true;
+            }
+            if (ch === tail) {
+              this.pending = "";
+              this._notifyMode();
+              const endRow = Math.min(row + preCount - 1, lines.length - 1);
+              this._applyOperator(
+                caseOp,
+                { row, col: 0 },
+                { row: endRow, col: 0 },
+                true,
+                { type: "opLine", op: caseOp, count: preCount }
+              );
+              return true;
+            }
+            if (ch === "i" || ch === "a") {
+              this.pending += ch;
+              this._notifyMode();
+              return true;
+            }
+            this.pending = "";
+            this._notifyMode();
+            const resolved = this._resolveOperatorMotion(lines, caseOp, ch, row, col, preCount);
+            if (resolved) {
+              this._applyOperator(caseOp, resolved[0], resolved[1], resolved[2], {
+                type: "opMotion",
+                op: caseOp,
+                motion: ch,
+                count: preCount,
+              });
+            }
+            return true;
+          }
+          if ((tail === "ui" || tail === "ua" || tail === "Ui" || tail === "Ua") && ch) {
+            const caseOp = tail[0] === "u" ? "gu" : "gU";
+            const inner = tail[1] === "i";
+            this.pending = "";
+            this._notifyMode();
+            const obj = this._resolveTextObject(lines, row, col, ch, inner);
+            if (obj) {
+              this._applyOperator(caseOp, obj[0], obj[1], false, {
+                type: "opObj",
+                op: caseOp,
+                objChar: ch,
+                inner,
+              });
+            }
+            return true;
+          }
+
+          if (!tail) {
+            if (ch === "c" || ch === "u" || ch === "U") {
+              this.pending += ch;
+              this._notifyMode();
+              return true;
+            }
+            this.pending = "";
+            this._notifyMode();
+            if (ch === "g") {
+              const targetRow = hasPreCount ? Math.max(0, Math.min(preCount - 1, lines.length - 1)) : 0;
+              this._moveTo(targetRow, 0);
+            } else if (ch === "e" || ch === "E") {
+              let loc = { row, col };
+              for (let i = 0; i < preCount; i++) {
+                loc = wordEndBackward(lines, loc.row, loc.col, ch === "E");
+              }
+              this._moveTo(loc.row, loc.col);
+            }
+            return true;
+          }
+
           this.pending = "";
           this._notifyMode();
-          if (ch === "g") {
-            const targetRow = hasPreCount ? Math.max(0, Math.min(preCount - 1, lines.length - 1)) : 0;
-            this._moveTo(targetRow, 0);
-          }
           return true;
         }
 
@@ -1010,7 +1569,15 @@
             this._notifyMode();
             if ("dcy".includes(op) && ch) {
               const obj = this._resolveTextObject(lines, row, col, ch, mod === "i");
-              if (obj) this._applyOperator(op, obj[0], obj[1], false);
+              if (obj) {
+                this._applyOperator(
+                  op,
+                  obj[0],
+                  obj[1],
+                  false,
+                  op !== "y" ? { type: "opObj", op, objChar: ch, inner: mod === "i" } : null
+                );
+              }
             }
             return true;
           }
@@ -1043,7 +1610,13 @@
             this.pending = "";
             this._notifyMode();
             const endRow = Math.min(row + totalCount - 1, lines.length - 1);
-            this._applyOperator(op, { row, col: 0 }, { row: endRow, col: 0 }, true);
+            this._applyOperator(
+              op,
+              { row, col: 0 },
+              { row: endRow, col: 0 },
+              true,
+              op !== "y" ? { type: "opLine", op, count: totalCount } : null
+            );
             return true;
           }
 
@@ -1063,14 +1636,30 @@
             this.pending = "";
             this._notifyMode();
             const obj = this._resolveSentenceObject(lines, row, col, op === "c");
-            if (obj) this._applyOperator(op, obj[0], obj[1], false);
+            if (obj) {
+              this._applyOperator(
+                op,
+                obj[0],
+                obj[1],
+                false,
+                op !== "y" ? { type: "opObj", op, objChar: "s", inner: op === "c" } : null
+              );
+            }
             return true;
           }
 
           this.pending = "";
           this._notifyMode();
           const resolved = this._resolveOperatorMotion(lines, op, ch, row, col, totalCount);
-          if (resolved) this._applyOperator(op, resolved[0], resolved[1], resolved[2]);
+          if (resolved) {
+            this._applyOperator(
+              op,
+              resolved[0],
+              resolved[1],
+              resolved[2],
+              op !== "y" ? { type: "opMotion", op, motion: ch, count: totalCount } : null
+            );
+          }
           return true;
         }
 
@@ -1088,7 +1677,7 @@
       }
 
       // 3) 进入等待态的操作符/前缀
-      if (ch && "gdyc><fFtTr".includes(ch)) {
+      if (ch && "gzdyc><fFtTr".includes(ch)) {
         ev.preventDefault();
         this.pending += ch;
         this._notifyMode();
@@ -1098,6 +1687,29 @@
       if (hasPreCount) {
         this.pending = "";
         this._notifyMode();
+      }
+
+      // 命令栏与搜索
+      if (ch === ":" || ch === "/" || ch === "?") {
+        ev.preventDefault();
+        this.cb.onOpenCommandBar?.(ch);
+        return true;
+      }
+      if (ch === "n" || ch === "N") {
+        ev.preventDefault();
+        this.cb.onSearchNext?.(ch === "N");
+        return true;
+      }
+      if (ch === "*" || ch === "#") {
+        ev.preventDefault();
+        const word = extractWordAt(line, col);
+        if (word) this.cb.onSearchWord?.(word, ch === "*");
+        return true;
+      }
+      if (ch === ".") {
+        ev.preventDefault();
+        this._repeatLastEdit(hasPreCount ? preCount : null);
+        return true;
       }
 
       if (ch && this._handleMotion(lines, ch, row, col, preCount, hasPreCount)) {
@@ -1126,12 +1738,14 @@
       if (ch === "i") {
         ev.preventDefault();
         this.setMode("INSERT");
+        this._beginInsertSession({ type: "insert", cmd: "i" });
         return true;
       }
       if (ch === "a") {
         ev.preventDefault();
         this.setMode("INSERT");
         this._setCursor({ row, col: Math.min(col + 1, line.length) });
+        this._beginInsertSession({ type: "insert", cmd: "a" });
         return true;
       }
       if (ch === "I") {
@@ -1139,12 +1753,14 @@
         const first = line.length - line.trimStart().length;
         this.setMode("INSERT");
         this._setCursor({ row, col: first });
+        this._beginInsertSession({ type: "insert", cmd: "I" });
         return true;
       }
       if (ch === "A") {
         ev.preventDefault();
         this.setMode("INSERT");
         this._setCursor({ row, col: line.length });
+        this._beginInsertSession({ type: "insert", cmd: "A" });
         return true;
       }
       if (ch === "o") {
@@ -1153,6 +1769,7 @@
         this._replaceRange("\n" + indent, { row, col: line.length }, { row, col: line.length });
         this.setMode("INSERT");
         this._setCursor({ row: row + 1, col: indent.length });
+        this._beginInsertSession({ type: "insert", cmd: "o" });
         return true;
       }
       if (ch === "O") {
@@ -1161,6 +1778,7 @@
         this._replaceRange(indent + "\n", { row, col: 0 }, { row, col: 0 });
         this.setMode("INSERT");
         this._setCursor({ row, col: indent.length });
+        this._beginInsertSession({ type: "insert", cmd: "O" });
         return true;
       }
       if (ch === "s") {
@@ -1172,12 +1790,17 @@
           this._replaceRange("", { row, col }, { row, col: endCol });
         }
         this.setMode("INSERT");
+        this._beginInsertSession({ type: "insert", cmd: "s", count: preCount });
         return true;
       }
       if (ch === "S") {
         ev.preventDefault();
         const endRow = Math.min(row + preCount - 1, lines.length - 1);
-        this._applyOperator("c", { row, col: 0 }, { row: endRow, col: 0 }, true);
+        this._applyOperator("c", { row, col: 0 }, { row: endRow, col: 0 }, true, {
+          type: "opLine",
+          op: "c",
+          count: preCount,
+        });
         return true;
       }
       if (ch === "Y") {
@@ -1192,6 +1815,7 @@
         this.registerLinewise = false;
         this._replaceRange("", { row, col }, { row, col: line.length });
         this.setMode("INSERT");
+        this._beginInsertSession({ type: "insert", cmd: "C" });
         return true;
       }
       if (ch === "D") {
@@ -1200,6 +1824,7 @@
         this.registerLinewise = false;
         this._replaceRange("", { row, col }, { row, col: line.length });
         this._moveTo(row, Math.max(0, col - 1));
+        this.lastEdit = { type: "D" };
         return true;
       }
       if (ch === "x") {
@@ -1210,6 +1835,7 @@
           this.registerLinewise = false;
           this._replaceRange("", { row, col }, { row, col: endCol });
           this._moveTo(row, col);
+          this.lastEdit = { type: "x", count: preCount };
         }
         return true;
       }
@@ -1221,6 +1847,7 @@
           this.registerLinewise = false;
           this._replaceRange("", { row, col: startCol }, { row, col });
           this._moveTo(row, startCol);
+          this.lastEdit = { type: "X", count: preCount };
         }
         return true;
       }
@@ -1235,83 +1862,26 @@
             .join("");
           this._replaceRange(swapped, { row, col }, { row, col: endCol });
           this._moveTo(row, Math.min(endCol, Math.max(0, line.length - 1)));
+          this.lastEdit = { type: "tilde", count: preCount };
         }
         return true;
       }
       if (ch === "p") {
         ev.preventDefault();
-        if (this.register) {
-          this._pushUndo();
-          for (let k = 0; k < preCount; k++) {
-            const curLines = getLines(this.ta.value);
-            const curLoc = this._cursorLoc();
-            const curLine = curLines[curLoc.row];
-            if (this.registerLinewise) {
-              this._replaceRange(
-                "\n" + this.register,
-                { row: curLoc.row, col: curLine.length },
-                { row: curLoc.row, col: curLine.length },
-                false
-              );
-              this._moveTo(curLoc.row + 1, 0);
-            } else {
-              const insCol = Math.min(curLoc.col + 1, curLine.length);
-              this._replaceRange(
-                this.register,
-                { row: curLoc.row, col: insCol },
-                { row: curLoc.row, col: insCol },
-                false
-              );
-              this._moveTo(curLoc.row, insCol + this.register.length - 1);
-            }
-          }
-        }
+        this._paste(true, preCount);
+        this.lastEdit = { type: "paste", after: true, count: preCount };
         return true;
       }
       if (ch === "P") {
         ev.preventDefault();
-        if (this.register) {
-          this._pushUndo();
-          for (let k = 0; k < preCount; k++) {
-            const curLoc = this._cursorLoc();
-            if (this.registerLinewise) {
-              this._replaceRange(
-                this.register + "\n",
-                { row: curLoc.row, col: 0 },
-                { row: curLoc.row, col: 0 },
-                false
-              );
-              this._moveTo(curLoc.row, 0);
-            } else {
-              this._replaceRange(
-                this.register,
-                { row: curLoc.row, col: curLoc.col },
-                { row: curLoc.row, col: curLoc.col },
-                false
-              );
-              this._moveTo(curLoc.row, curLoc.col);
-            }
-          }
-        }
+        this._paste(false, preCount);
+        this.lastEdit = { type: "paste", after: false, count: preCount };
         return true;
       }
       if (ch === "J") {
         ev.preventDefault();
-        this._pushUndo();
-        for (let k = 0; k < preCount; k++) {
-          const curLines = getLines(this.ta.value);
-          const curR = this._cursorLoc().row;
-          if (curR + 1 >= curLines.length) break;
-          const curLine = curLines[curR];
-          const nextTrimmed = curLines[curR + 1].trimStart();
-          const sep = curLine && nextTrimmed ? " " : "";
-          this._replaceRange(
-            sep + nextTrimmed,
-            { row: curR, col: curLine.length },
-            { row: curR + 1, col: curLines[curR + 1].length },
-            false
-          );
-        }
+        this._joinLines(preCount);
+        this.lastEdit = { type: "J", count: preCount };
         return true;
       }
       if (ch === "u") {
@@ -1348,13 +1918,54 @@
         return true;
       }
 
+      // Visual 模式下按 : 打开命令栏
+      if (ch === ":") {
+        ev.preventDefault();
+        this.setMode("NORMAL");
+        this.cb.onOpenCommandBar?.(":");
+        return true;
+      }
+
+      // Visual 模式下交换选区首尾
+      if (ch === "o") {
+        ev.preventDefault();
+        const tmp = this.visualAnchor;
+        this.visualAnchor = this.visualHead;
+        this.visualHead = tmp;
+        this._updateVisualSelection();
+        return true;
+      }
+
       if (this.pending) {
         ev.preventDefault();
         const p = this.pending;
         this.pending = "";
         this._notifyMode();
-        if (p === "g" && ch === "g") {
-          this._moveTo(0, 0);
+        if (p === "g") {
+          if (ch === "g") {
+            this._moveTo(0, 0);
+            return true;
+          }
+          if (ch === "c") {
+            const [s, e] = sortLocs(this.visualAnchor || head, head);
+            this.toggleCommentLines(s.row, e.row);
+            this.setMode("NORMAL");
+            return true;
+          }
+          return true;
+        }
+        if (p === "i" || p === "a") {
+          if (ch) {
+            const obj = this._resolveTextObject(lines, head.row, head.col, ch, p === "i");
+            if (obj && cmpLoc(obj[0], obj[1]) < 0) {
+              this.visualLinewise = false;
+              this.visualAnchor = obj[0];
+              const endRow = obj[1].row;
+              const endCol = Math.max(0, obj[1].col - 1);
+              this.visualHead = { row: endRow, col: endCol };
+              this._updateVisualSelection();
+            }
+          }
           return true;
         }
         if ("fFtT".includes(p) && ch) {
@@ -1366,7 +1977,7 @@
         return true;
       }
 
-      if (ch && "gfFtT".includes(ch)) {
+      if (ch && "gfFtTia".includes(ch)) {
         ev.preventDefault();
         this.pending = ch;
         this._notifyMode();
@@ -1380,6 +1991,15 @@
 
       const [start, end] = sortLocs(this.visualAnchor || head, head);
 
+      if (ch === "J") {
+        ev.preventDefault();
+        const span = Math.max(1, end.row - start.row);
+        this.setMode("NORMAL");
+        this._setCursor({ row: start.row, col: 0 });
+        this._joinLines(span);
+        return true;
+      }
+
       if (this.visualLinewise) {
         if (ch === ">") {
           ev.preventDefault();
@@ -1390,6 +2010,16 @@
         if (ch === "<") {
           ev.preventDefault();
           this._indentLines(start.row, end.row, -1);
+          this.setMode("NORMAL");
+          return true;
+        }
+        if (ch === "u" || ch === "U") {
+          ev.preventDefault();
+          this._transformCaseRange(
+            { row: start.row, col: 0 },
+            { row: end.row, col: lines[end.row].length },
+            ch === "u" ? "lower" : "upper"
+          );
           this.setMode("NORMAL");
           return true;
         }
@@ -1421,6 +2051,12 @@
       if (ch === "<") {
         ev.preventDefault();
         this._indentLines(start.row, end.row, -1);
+        this.setMode("NORMAL");
+        return true;
+      }
+      if (ch === "u" || ch === "U") {
+        ev.preventDefault();
+        this._transformCaseRange(start, endInc, ch === "u" ? "lower" : "upper");
         this.setMode("NORMAL");
         return true;
       }

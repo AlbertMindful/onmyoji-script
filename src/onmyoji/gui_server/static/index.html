@@ -9,7 +9,7 @@
   <title>阴阳师控制台</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/styles.css?v=11" />
+  <link rel="stylesheet" href="/styles.css?v=12" />
 </head>
 <body>
   <!-- 弥散天空渐变底与柔光层 -->
@@ -270,6 +270,20 @@
                 <div id="editor-hover-card" class="editor-hover-card hidden" role="tooltip"></div>
                 <div id="completion-popup" class="completion-popup hidden" role="listbox" aria-label="代码补全建议"></div>
               </div>
+              <div id="editor-cmd-bar" class="editor-cmd-bar hidden" role="dialog" aria-label="编辑器命令栏">
+                <span id="editor-cmd-prefix" class="editor-cmd-prefix mono">:</span>
+                <input
+                  id="editor-cmd-input"
+                  class="editor-cmd-input mono"
+                  type="text"
+                  spellcheck="false"
+                  autocomplete="off"
+                  autocorrect="off"
+                  autocapitalize="off"
+                  placeholder="w 保存 · 12 跳行 · %s/旧/新/g 替换"
+                />
+                <span id="editor-cmd-hint" class="editor-cmd-hint mono"></span>
+              </div>
             </div>
 
             <div id="script-hint-bar" class="editor-statusline">
@@ -397,7 +411,7 @@
     <span id="toast-text"></span>
   </div>
 
-  <script src="/vim.js?v=11"></script>
-  <script src="/app.js?v=11"></script>
+  <script src="/vim.js?v=12"></script>
+  <script src="/app.js?v=12"></script>
 </body>
 </html>
