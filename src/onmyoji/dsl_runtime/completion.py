@@ -1132,31 +1132,45 @@ def get_code_hint(code: str, row: int, col: int) -> str:
 
 
 SCRIPT_API_DOCS = """\
-# 高层 .oas 脚本语法手册
+# .oas 脚本速查手册
 
-## 1. 参数与全局护栏（写在脚本顶部）
+> 刚上手？点击右上角「自然语言」，用一句话描述需求即可自动生成可运行脚本；也可以从下面 4 行模板开始改。
+
+## 1. 最简起步（4 行可运行）
+
+```text
+stop when elapsed >= 30m or spent >= 500 stamina
+
+repeat:
+    explore hard (exp, drop) with "默认/探索" for 2 chapters
+```
+
+- **自然单位**：时长用 `2h` / `90m` / `30s` / `500ms`；数量用 `1000 stamina` / `15 battles` / `2 chapters` / `1 rounds` / `5 tickets`。
+- **常用简写**：`spent`（累计耗体）、`elapsed`（有效活跃时长，扣除休眠/暂停）、`wall_elapsed`（真实墙上总耗时）、`tickets full`、`tickets empty`。
+
+## 2. 全局护栏与托管模式（写在脚本顶部）
 
 ```text
 params:
-    budget   = 1200 stamina    # 体力预算（支持 stamina / battles / chapters / rounds / tickets）
-    reserve  = 300 stamina     # 保底体力
-    duration = 2h              # 时长字面量（支持 2h / 90m / 30s / 500ms）
-    soul     = orochi "悲鸣"   # 御魂副本规格（orochi / himiko / sea / sougenbi）
+    budget   = 1200 stamina    # 可被外部覆盖的参数
+    reserve  = 300 stamina
+    duration = 2h
+    soul     = orochi "悲鸣"   # 御魂规格：orochi / himiko / sea / sougenbi
 
-schedule medium                # 可选：托管模式（light 保守 / medium 标准 / heavy 高强）
+schedule medium                # 可选：light(保守) / medium(标准) / heavy(高强)
 stop when elapsed >= duration or spent >= budget
 keep reserve
 ```
 
-- `schedule <light|medium|heavy>`：切换后台零配置托管模式（同步更新 TUI 与 24h 耗体速率预估；也支持 `保守`/`标准`/`高强`）。
-- `stop when <条件>`：全局停止护栏，条件满足时在每个动作检查点自动收尾；顶层 `or` 分支中的体力上限（如 `spent >= budget`）还会自动换算剩余预算注入 `explore` 与非业原火 `soul_zone` 的 `max_stamina`。
-- `keep <体力值>`：自动为所有耗体任务注入保底体力，并维护 `stamina_low` 状态。
+- `stop when <条件>`：全局停止护栏，每个动作前自动检查；顶层 `or` 分支中的体力上限（如 `spent >= budget`）会自动换算剩余预算注入 `explore` 与非业原火御魂的 `max_stamina`。
+- `keep <体力>`：自动为耗体副本设置保底体力，触底时置位 `stamina_low`。
+- `schedule <light|medium|heavy>`：切换后台托管节奏（也支持 `保守` / `标准` / `高强`），实时生效。
 
-## 2. 响应式守护（`whenever`）与循环（`repeat`）
+## 3. 循环、响应式守卫与局部结束条件
 
 ```text
 whenever tickets full:
-    raid with "默认/结界突破" until tickets == 0
+    raid with "默认/结界突破" until tickets empty
 
 repeat:
     explore hard (exp, drop) with "默认/探索" for 2 chapters
@@ -1164,49 +1178,44 @@ repeat:
         on storage_full -> explore hard (exp, drop) with "默认/探索" until tickets full
 ```
 
-- `whenever <条件>:`：每步动作前自动检查，条件满足即刻插队执行（如满 30 突破券自动清券）。
-- `repeat:` / `repeat 5:` / `repeat until <条件>:` / `repeat while <条件>:`：循环执行，并在触发 `stop when` 或 `on stamina_low:` 时自动退出。
+- `repeat:` / `repeat N:` / `repeat until <条件>:` / `repeat while <条件>:`：主循环；命中 `stop when` 或 `on stamina_low:` 时自动退出。
+- `whenever <条件>:`：响应式守卫，每次动作前检查，命中即插队执行。
+- **重要规则（局部结束条件）**：写在 `whenever`、`if / elif / else` 或 `on <事件> ->` 条件块里的动作，**必须自带局部结束条件**（如 `for 1 rounds`、`until tickets empty`、`while has_stamina`），不能只依赖顶层 `stop when`，确保条件块语义清晰且不会死循环。
 
-## 3. 核心玩法动作（自然短语）
+## 4. 全部玩法动作速查
 
-- **探索副本**（必须显式写终止条件）：`explore [hard|normal] [(exp, drop)] [with "分组/阵容"] [bonus (exp100, coin100)] <for N chapters|battles | until/while 条件>`
-  - Buff 支持 `(exp)`、`(coin)`、`(drop)` 或组合 `(exp, drop)`。
-- **结界突破**：`raid [with "分组/阵容"] [bonus coin100] [attempts N] [leave N tickets] [for N rounds|battles | until/while 条件]`
-  - `attempts N`：同一目标最多重试 N 次；`leave N tickets`：保留 N 张突破券。
+- **探索副本**：`explore [hard|normal] [(exp, drop, coin)] [with "分组/阵容"] [bonus (exp100, coin100)] <for N chapters|battles | until/while 条件>`（在 `repeat:` 内且存在全局 `stop when` 时可省略局部终止子句，自动按单章批处理）。
+- **结界突破**：`raid [with "分组/阵容"] [bonus coin100] [attempts N] [leave N tickets] [for N rounds|battles | until/while 条件]`。
 - **御魂副本**：
-  - `orochi "悲鸣"` / `orochi "神罚"` / `orochi "拾层"`（八岐大蛇）
-  - `himiko "日蚀"` / `himiko "叁层"`（日轮之陨）
+  - `orochi "悲鸣"` / `"神罚"` / `"拾层"`（八岐大蛇）
+  - `himiko "日蚀"` / `"叁层"`（日轮之陨）
   - `sea "肆层"`（永生之海）
   - `sougenbi "痴之阵"`（业原火，不耗体力）
-  - 均支持追加 `with "分组/阵容"`、`bonus soul` / `bonus (soul, coin100)`、`for N battles`、`until <条件>`、`while <条件>`。
-- **觉醒副本**：`awaken [fire|wind|water|thunder] ["拾层"] [with "分组/阵容"] [bonus awakening] [for N battles | until/while 条件]`（也支持 `awakening` 别名及中文属性 `火`/`风`/`水`/`雷`）。
-- **秘闻副本**：`secret ["层数"] [with "分组/阵容"] [for N battles]`。
-- **式神挑战**：`challenge ["章节"] ["式神"] [with "分组/阵容"] [for N battles]`。
-- **悬赏封印**：`wanted [with "分组/阵容"] [for N battles]`。
-- **智能加成管理（`bonus`）**：支持 `awakening` / `soul` / `coin50` / `coin100` / `exp100` / `exp50`；支持弹窗内自动下滑查找，若所选加成当前账号未拥有或已过期会输出警告并继续运行，队列或脚本结束前自动关闭本次开启的所有加成。
-- **自然条件表达**：支持 `tickets [is] full`、`tickets [is] empty`、`tickets [is] not empty`、`stamina [is] empty`、`stamina [is] not empty`、`stamina_low`。
-- **切换御魂**：`equip "分组/阵容"`（已是该阵容时自动跳过）。
-- **调用子任务/脚本**：`run <soul参数 | task名 | 脚本名> [with "分组/阵容"] [for N battles]`。
+  - 均支持 `with "分组/阵容"`、`bonus soul`、`for N battles` / `until` / `while`。
+- **觉醒副本**：`awaken [fire|wind|water|thunder] ["拾层"] [with "分组/阵容"] [bonus awakening] [for N battles | until/while 条件]`（支持中文 `火`/`风`/`水`/`雷`）。
+- **秘闻 / 式神挑战 / 悬赏**：
+  - `secret ["层数"] [with "分组/阵容"] [for N battles]`
+  - `challenge ["章节"] ["式神"] [with "分组/阵容"] [for N battles]`
+  - `wanted [with "分组/阵容"] [for N battles]`
+- **加成与阵容**：`bonus` 支持 `awakening` / `soul` / `coin50` / `coin100` / `exp100` / `exp50`（未拥有会自动跳过，结束自动关）；`equip "分组/阵容"` 切预设；`run <task名|soul参数|脚本名>` 复用任务。
+- **事件与收尾**：
+  - 行内降级：`on storage_full -> <兜底动作>`
+  - 顶层兜底：`on stamina_low:`
+  - 子任务：`task <名称>:`
+  - 收尾块：`finally:`（常用 `log`、`return courtyard`、`shutdown` 关闭模拟器）
+  - 其他指令：`wait 3s`、`log f"耗体 {stamina_spent}"`、`stop "原因"`、`refresh soul`
 
-## 4. 事件处理、子任务与收尾
+## 5. 实时状态与按需探测
 
-- **行内兜底**：在动作下方缩进一行 `on <事件> -> <动作>`（如 `on storage_full -> explore ...`）。
-- **顶层事件**：`on stamina_low:` 体力触及 `keep` 保底线后自动转入低耗/零耗体收尾（如突破、业原火）。
-- **复用子任务**：`task clear_tickets:` 定义子任务，正文中直接写 `clear_tickets` 或 `run clear_tickets`。
-- **收尾块**：`finally:` 脚本结束前始终执行，常用 `log ...`、`return courtyard` 与 `shutdown`。
-- **辅助指令**：`wait 3s`、`log f"耗体 {stamina_spent}"`、`stop "原因"`、`return courtyard`、`shutdown`（或 `shutdown emulator`，关闭模拟器）。
+- **基础状态**：`stamina`、`spent`、`stamina_low`、`tickets`、`ticket_cap`、`tickets full`、`tickets empty`、`has_tickets`、`battles`、`wins`、`losses`、`win_rate`、`elapsed_minutes`、`stamina_spent`。
+- **时钟谓词**：`after 23:30`、`before 08:00`、`between 23:00 and 07:00`（支持跨午夜）、`clock >= 23:30`。
+- **跨场景自动探测**（首次用到且未缓存时自动跳转单帧读取，未用到不跳转）：
+  - 探索地图：`challenge_tickets`（式神挑战券）
+  - 八岐大蛇：`orochi_scales` / `orochi_scales_cap`（紫蛇皮/御魂上限）、`golden_scales`（金蛇皮）
+  - 四麒麟觉醒：`fire_high`/`mid`/`low`、`wind_*`、`water_*`、`thunder_*`、`awakening_*`
+  - 均支持 `<状态> is empty` / `is not empty`，或用 `refresh [soul|fire|challenge_tickets|all]` 主动刷新。
 
-## 5. 常用实时状态与智能按需探测
-
-- **体力、耗时与时钟**：`stamina`、`tickets`、`ticket_cap`、`tickets full`、`tickets empty`、`has_tickets`、`spent`（累计耗体）、`stamina_low`、`elapsed`（有效活跃秒数，自动扣除离线/休眠/暂停，可直接与 `2h`/`90m` 比较）、`wall_elapsed`（真实墙上总秒数，含离线与休眠）、时钟谓词 `after 23:30` / `before 08:00` / `between 23:00 and 07:00`（支持跨午夜）与 `clock >= 23:30`
-- **多场景实时资源**（所有变量在当前场景不可见且尚未缓存时，解释器会自动跳转至对应场景单帧读取并缓存；未被引用的资源不会触发跳转）：
-  - 探索地图：`challenge_tickets`（式神挑战券，同屏顺带读取 `stamina` 和 `tickets`）
-  - 御魂·八岐大蛇：`orochi_scales`（紫蛇皮/御魂上限当前值）、`orochi_scales_cap`（通常 8000）、`golden_scales`（金蛇皮/大蛇的逆鳞）
-  - 觉醒材料（按四麒麟分高/中/低三级）：`fire_high`/`fire_mid`/`fire_low`、`wind_high`/`wind_mid`/`wind_low`、`water_high`/`water_mid`/`water_low`、`thunder_high`/`thunder_mid`/`thunder_low`，以及最近一次觉醒页快捷属性 `awakening_high`/`awakening_mid`/`awakening_low`
-  - 均支持 `<状态> is empty` / `<状态> is not empty` 自然表达，以及 `refresh [soul|fire|wind|water|thunder|challenge_tickets|all]` 主动刷新
-- **战绩与日志**：`battles`、`wins`、`losses`、`win_rate`、`elapsed_minutes`、`stamina_spent`
-
-## 6. 完整示例
+## 6. 完整实战模板
 
 ```text
 params:
@@ -1219,15 +1228,15 @@ stop when elapsed >= duration or spent >= budget
 keep reserve
 
 whenever tickets full:
-    raid with "默认/结界突破" attempts 2 until tickets == 0
+    raid with "默认/结界突破" attempts 2 until tickets empty
 
 repeat:
-    explore hard (exp, drop) with "默认/探索" for 2 chapters
-    run soul with "御魂/魂土" for 15 battles
+    explore hard (exp, drop) with "默认/探索" bonus (exp100, coin100) for 2 chapters
+    run soul with "御魂/魂土" bonus soul for 15 battles
         on storage_full -> explore hard (exp, drop) with "默认/探索" until tickets full
 
 on stamina_low:
-    raid with "默认/结界突破" until tickets == 0
+    raid with "默认/结界突破" until tickets empty
     sougenbi "痴之阵" with "御魂/业原火" for 10 battles
 
 finally:

@@ -1,9 +1,11 @@
-# 外部 DSL 脚本目录 (`configs/scripts/`)
+# 外部 `.oas` 脚本目录 (`configs/scripts/`)
 
-在此目录中直接创建 `*.oas`（或 `*.dsl`）文件即可使用 Neovim 等外部编辑器编写自动化脚本，TUI 控制台会自动扫描并热重载到配置列表与执行队列中。
+把自定义 `.oas`（或 `.dsl`）脚本放在这里，既可以在 Web GUI「脚本工坊」中直接编辑，也可以用 Neovim、VS Code 等外部编辑器维护。
 
-- 文件名（不含后缀）即脚本名称，支持子目录分组，例如：
-  - `configs/scripts/日常一条龙.oas` → 配置名 `日常一条龙`
-  - `configs/scripts/御魂/魂土20s.oas` → 配置名 `御魂/魂土20s`
-- 保存后 TUI 会在 2 秒内自动同步（点击「启动运行」前也会强制同步一次最新文件）。
-- Neovim 加载 `editor/nvim/onmyoji_dsl.lua` 后，打开 `*.oas` 自动启用 Python 语法高亮、实时诊断、智能补全、签名提示与悬停文档。
+- **命名即配置名**：文件名（不含后缀）会直接显示在任务列表中，支持子目录分组：
+  - `configs/scripts/日常一条龙.oas` → `日常一条龙`
+  - `configs/scripts/御魂/魂土20s.oas` → `御魂/魂土20s`
+- **自动热重载**：保存文件后，Web GUI 与 TUI 会在 2 秒内自动同步（点击「启动运行」前也会再强制刷新一次），无需重启服务。
+- **Neovim 支持**：加载 `editor/nvim/onmyoji_dsl.lua` 后，打开 `*.oas` 自动获得语法高亮、实时诊断、代码补全、参数签名与悬停文档（`K`）。
+
+需要学习语法或查阅参数，请参阅 [`docs/dsl_guide.md`](../../docs/dsl_guide.md) 与 [`docs/script_api.md`](../../docs/script_api.md)。
