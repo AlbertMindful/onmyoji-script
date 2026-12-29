@@ -979,10 +979,14 @@ class _Compiler:
         # 1. `explore [hard|normal] [(exp, drop)] [with ...] [bonus ...] <for N chapters|battles | until ... | while ...>`
         if head == "explore":
             if for_count is None and until_cond is None and while_cond is None:
-                raise HighLevelSyntaxError(
-                    f"Line {lineno}: 'explore' requires an explicit stop clause "
-                    "(use 'for N chapters|battles', 'until <cond>', or 'while <cond>')"
-                )
+                if self.stop_conds:
+                    for_count = "1"
+                    for_unit = "chapter"
+                else:
+                    raise HighLevelSyntaxError(
+                        f"Line {lineno}: 'explore' requires an explicit stop clause "
+                        "(use 'for N chapters|battles', 'until <cond>', or 'while <cond>')"
+                    )
             kwargs: list[str] = []
             for p in positional:
                 if p in ("hard", "normal"):

@@ -617,6 +617,13 @@ def test_explore_requires_explicit_stop_clause_and_controls_stop_on_full() -> No
     )
     assert "stop_on_full=False" not in compiled_whenever
 
+    # Global `stop when ...` already bounds `explore` inside `repeat:` -> auto-batches 1 chapter/cycle
+    compiled_global_stop = compile_high_level_dsl(
+        "params:\n    duration = 15m\n\nstop when wall_elapsed >= duration\n\nrepeat:\n    explore with '默认/探索' hard\n"
+    )
+    assert "chapters=1" in compiled_global_stop
+    assert 'preset_team=\'默认/探索\'' in compiled_global_stop or 'preset_team="默认/探索"' in compiled_global_stop
+
 
 
 

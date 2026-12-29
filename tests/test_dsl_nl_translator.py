@@ -362,3 +362,21 @@ def test_inline_residual_zero_false_positives_on_clean_phrases():
     r_raid = translate_natural_language("把结界突破券全清完，留5张券，每个目标最多打3次")
     assert "leave 5" in r_raid["code"] and "attempts 3" in r_raid["code"]
 
+
+def test_secret_wanted_challenge_until_promoted_and_stamina_empty_not_tickets():
+    """secret/wanted/challenge do not support inline until/while; NL translator promotes them to stop when."""
+    cases = [
+        ("刷秘闻直到满券", "stop when tickets full", "secret"),
+        ("刷悬赏直到体力用完", "stop when stamina is empty", "wanted"),
+        ('刷式神挑战"童女"直到紫蛇皮满', "stop when orochi_scales >= orochi_scales_cap", 'challenge "童女"'),
+        ("刷秘闻直到紫蛇皮满", "stop when orochi_scales >= orochi_scales_cap", "secret"),
+    ]
+    for text, expected_stop, expected_cmd in cases:
+        res = translate_natural_language(text)
+        assert res["ok"] is True, f"Failed: {text}"
+        assert expected_stop in res["code"], f"Expected {expected_stop!r} in:\n{res['code']}"
+        assert expected_cmd in res["code"]
+        assert "until " not in res["code"]
+        validate_script(res["code"])
+
+

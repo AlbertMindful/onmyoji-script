@@ -636,7 +636,7 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
             if u_res:
                 until_residuals.append(u_res)
             work = work[: m_until.start()].strip()
-        elif re.search(r"(?:突破券空|券空|清完|清光|用完|打完)", u_raw):
+        elif re.search(r"(?:突破券空|券空|清完|清光|用完|打完)", u_raw) and not re.search(r"(?:体力|挑战券)", u_raw):
             until_en, until_zh = "tickets empty", "突破券清零"
             u_res = _compute_action_residual(u_raw, [r"(?:突破券空|券空|清完|清光|用完|打完)了?"])
             if u_res:
@@ -1388,6 +1388,12 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
         if act is not None:
             if act.residual_text and act.residual_text not in intent.unrecognized_clauses:
                 intent.unrecognized_clauses.append(act.residual_text)
+            # secret / challenge / wanted do not accept inline `until`/`while`; promote to global `stop when`
+            if act.kind in ("secret", "challenge", "wanted") and act.until_cond_en:
+                _upsert_stop(intent, act.until_cond_en, act.until_cond_zh or act.until_cond_en, replace_same_cat=is_correction)
+                mutations.append(("stop", [act.until_cond_en]))
+                act.until_cond_en = None
+                act.until_cond_zh = None
             added_stops = []
             for en_c, zh_c in inline_stops:
                 _upsert_stop(intent, en_c, zh_c, replace_same_cat=is_correction)
