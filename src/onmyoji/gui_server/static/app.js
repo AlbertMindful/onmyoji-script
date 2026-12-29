@@ -151,6 +151,7 @@
     logs: [],
     diagnostics: [],
     hoverTimer: null,
+    hoverKey: "",
     sse: null,
     reconnectTimer: null,
     toastTimer: null,
@@ -1686,8 +1687,15 @@
 
   function hideHoverCard() {
     clearTimeout(state.hoverTimer);
+    state.hoverKey = "";
     const card = $("#editor-hover-card");
     if (card) card.classList.add("hidden");
+  }
+
+  function makeHoverKey(row, info) {
+    if (!info) return "";
+    const diagKey = (info.diags || []).map((d) => `${d.severity}:${d.col}:${d.message}`).join("|");
+    return `${row}:${info.doc?.title || ""}:${diagKey}`;
   }
 
   const HOVER_TYPE_NAMES = new Set([
@@ -1896,10 +1904,11 @@
       .join("");
   }
 
-  function showHoverCard(info, xInStage, yInStage, lineHeight) {
+  function showHoverCard(info, xInStage, yInStage, lineHeight, hoverKey = "") {
     const card = $("#editor-hover-card");
     const stage = card?.parentElement;
     if (!card || !stage) return;
+    state.hoverKey = hoverKey;
 
     const sections = [];
 
@@ -1992,7 +2001,7 @@
     const prefix = line.slice(0, col).replace(/\t/g, "    ");
     const xInStage = padLeft + measureTextWidth(prefix, font) - ta.scrollLeft;
     const yInStage = padTop + row * lineHeight - ta.scrollTop;
-    showHoverCard(info, xInStage, yInStage, lineHeight);
+    showHoverCard(info, xInStage, yInStage, lineHeight, makeHoverKey(row, info));
   }
 
   function jumpToFirstDiagnostic() {
@@ -3466,22 +3475,26 @@
         hideHoverCard();
         return;
       }
-      const x = ev.clientX;
-      const y = ev.clientY;
+      const hit = getRowColFromPointer(ta, ev.clientX, ev.clientY);
+      const info = hit ? lookupHoverAt(hit.row, hit.col) : null;
+      const nextKey = hit && info ? makeHoverKey(hit.row, info) : "";
+      const card = $("#editor-hover-card");
+      const isVisible = Boolean(card && !card.classList.contains("hidden"));
+
+      if (isVisible) {
+        if (!info || nextKey !== state.hoverKey) {
+          hideHoverCard();
+        } else {
+          clearTimeout(state.hoverTimer);
+          return;
+        }
+      }
+
       clearTimeout(state.hoverTimer);
+      if (!hit || !info) return;
       state.hoverTimer = setTimeout(() => {
-        const hit = getRowColFromPointer(ta, x, y);
-        if (!hit) {
-          hideHoverCard();
-          return;
-        }
-        const info = lookupHoverAt(hit.row, hit.col);
-        if (!info) {
-          hideHoverCard();
-          return;
-        }
-        showHoverCard(info, hit.xInStage, hit.yInStage, hit.lineHeight);
-      }, 170);
+        showHoverCard(info, hit.xInStage, hit.yInStage, hit.lineHeight, nextKey);
+      }, 150);
     });
     ta.addEventListener("mouseleave", hideHoverCard);
     ta.addEventListener("click", () => {
@@ -3568,6 +3581,13 @@
     };
 
     ta.addEventListener("keydown", (ev) => {
+      if (
+        ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(
+          ev.key
+        )
+      ) {
+        hideHoverCard();
+      }
       const mod = ev.ctrlKey || ev.metaKey;
       const lowKey = ev.key.toLowerCase();
 
