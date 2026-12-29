@@ -484,10 +484,10 @@ button, input, select, textarea {
 }
 
 .brand-title {
-  font-family: var(--font-serif);
-  font-size: 17px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
+  font-family: ui-serif, "New York", "Iowan Old Style", "Baskerville", Georgia, serif;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 
 .nav-section-label {
