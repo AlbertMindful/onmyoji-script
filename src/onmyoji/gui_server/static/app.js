@@ -134,6 +134,8 @@
     look: "glacier",
     overviewTab: "all",
     snapshot: null,
+    lastQueueRenderKey: "",
+    lastGridRenderKey: "",
     meta: {
       soul_dungeons: DEFAULT_SOUL_DUNGEONS,
       awakening_stages: DEFAULT_AWAKENING_STAGES,
@@ -471,11 +473,24 @@
     return tile;
   }
 
+  function buildGridRenderKey(queuedTasks, isRunning) {
+    return JSON.stringify({
+      isRunning: Boolean(isRunning),
+      presets: state.presets,
+      scripts: state.scripts.map((s) => [s.name, s.code]),
+      tasks: queuedTasks.map((t) => [t.task_type, t.summary, t.config]),
+    });
+  }
+
   function renderTaskGrids(queuedTasks, isRunning) {
     const dailyGrid = $("#grid-daily-tasks");
     const otherGrid = $("#grid-other-tasks");
     const scriptGrid = $("#grid-script-tasks");
     if (!dailyGrid || !otherGrid || !scriptGrid) return;
+
+    const renderKey = buildGridRenderKey(queuedTasks, isRunning);
+    if (renderKey === state.lastGridRenderKey) return;
+    state.lastGridRenderKey = renderKey;
 
     dailyGrid.innerHTML = "";
     otherGrid.innerHTML = "";
@@ -589,11 +604,75 @@
     stopped: "已停止",
   };
 
+  function buildQueueRenderKey(tasks, isRunning) {
+    return JSON.stringify({
+      isRunning: Boolean(isRunning),
+      tasks: tasks.map((t, idx) => [
+        t.id ?? idx,
+        t.task_type,
+        t.label,
+        t.status,
+        t.summary,
+        t.result_summary || "",
+      ]),
+    });
+  }
+
+  function updateQueueRowInPlace(row, task, idx, totalCount, isRunning) {
+    row.className = `queue-item status-${task.status}`;
+    const indexEl = row.querySelector(".queue-index");
+    if (indexEl) indexEl.textContent = String(idx + 1).padStart(2, "0");
+    const titleText = row.querySelector(".queue-title-text");
+    if (titleText) titleText.textContent = task.label;
+    const badge = row.querySelector(".badge");
+    if (badge) {
+      badge.className = `badge ${task.status}`;
+      badge.textContent = STATUS_TEXT[task.status] || task.status;
+    }
+    const summary = row.querySelector(".queue-summary");
+    if (summary) {
+      summary.textContent = task.result_summary
+        ? `${task.summary} · ${task.result_summary}`
+        : task.summary;
+    }
+    const buttons = row.querySelectorAll(".queue-actions button");
+    if (buttons.length >= 5) {
+      buttons[0].disabled = isRunning;
+      buttons[1].disabled = isRunning;
+      buttons[2].disabled = isRunning || idx === 0;
+      buttons[3].disabled = isRunning || idx === totalCount - 1;
+      buttons[4].disabled = isRunning;
+    }
+  }
+
   function renderQueue(tasks, isRunning) {
     const container = $("#queue-list");
+    if (!container) return;
+
+    const renderKey = buildQueueRenderKey(tasks, isRunning);
+    if (renderKey === state.lastQueueRenderKey) return;
+    state.lastQueueRenderKey = renderKey;
+
     if (!tasks.length) {
       container.innerHTML =
         '<div class="queue-empty">暂无已选任务，切回「全部」点击任意玻璃卡片即可加入执行顺序</div>';
+      return;
+    }
+
+    const existingRows = Array.from(container.children);
+    const canPatchInPlace =
+      existingRows.length === tasks.length &&
+      existingRows.every(
+        (el, idx) =>
+          el.classList.contains("queue-item") &&
+          el.dataset.taskId === String(tasks[idx].id ?? idx) &&
+          el.dataset.taskType === String(tasks[idx].task_type || "")
+      );
+
+    if (canPatchInPlace) {
+      tasks.forEach((task, idx) => {
+        updateQueueRowInPlace(existingRows[idx], task, idx, tasks.length, isRunning);
+      });
       return;
     }
 
@@ -601,6 +680,8 @@
     tasks.forEach((task, idx) => {
       const row = document.createElement("div");
       row.className = `queue-item status-${task.status}`;
+      row.dataset.taskId = String(task.id ?? idx);
+      row.dataset.taskType = String(task.task_type || "");
 
       const left = document.createElement("div");
       left.className = "queue-item-left";
@@ -615,6 +696,7 @@
       const title = document.createElement("div");
       title.className = "queue-title";
       const titleText = document.createElement("span");
+      titleText.className = "queue-title-text";
       titleText.textContent = task.label;
       const badge = document.createElement("span");
       badge.className = `badge ${task.status}`;
@@ -639,11 +721,12 @@
       editBtn.textContent = "✎";
       editBtn.disabled = isRunning;
       editBtn.addEventListener("click", () => {
-        if (task.task_type === "custom_script") {
+        const curTask = (state.snapshot?.tasks || [])[idx] || task;
+        if (curTask.task_type === "custom_script") {
           switchView("scripts");
-          selectScript(task.config?.name || "");
+          selectScript(curTask.config?.name || "");
         } else {
-          openTaskConfigModal(task.task_type, idx, task.config || {});
+          openTaskConfigModal(curTask.task_type, idx, curTask.config || {});
         }
       });
 
@@ -652,7 +735,10 @@
       dupBtn.title = "再加一项相同配置";
       dupBtn.textContent = "+";
       dupBtn.disabled = isRunning;
-      dupBtn.addEventListener("click", () => addTaskToQueue(task.task_type, task.config || {}));
+      dupBtn.addEventListener("click", () => {
+        const curTask = (state.snapshot?.tasks || [])[idx] || task;
+        addTaskToQueue(curTask.task_type, curTask.config || {});
+      });
 
       const upBtn = document.createElement("button");
       upBtn.className = "icon-pill";

@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title 阴阳师控制台
+title Onmyoji Script
 set "ROOT=%~dp0"
 if exist "%ROOT%.venv\Scripts\python.exe" (
     "%ROOT%.venv\Scripts\python.exe" "%ROOT%app\scripts\gui.py" --remote --no-tunnel --port 17890

@@ -21,7 +21,7 @@ BUILD_DIR = ROOT / "build" / "installers"
 PACKAGING_DIR = ROOT / "packaging"
 ICONS_DIR = ROOT / "desktop" / "src-tauri" / "icons"
 
-APP_DISPLAY_NAME = "阴阳师控制台"
+APP_DISPLAY_NAME = "Onmyoji Script"
 MACOS_DMG_NAME = f"{APP_DISPLAY_NAME}-macOS-安装包.dmg"
 WINDOWS_ZIP_NAME = f"{APP_DISPLAY_NAME}-Windows-安装包.zip"
 
@@ -71,6 +71,11 @@ def _copy_clean_app(target_dir: Path) -> None:
 
 
 def _build_icns(output_icns: Path) -> bool:
+    prebuilt_icns = ICONS_DIR / "icon.icns"
+    if prebuilt_icns.is_file():
+        shutil.copy2(prebuilt_icns, output_icns)
+        return output_icns.is_file()
+
     src_png = ICONS_DIR / "icon.png"
     if not src_png.is_file() or sys.platform != "darwin":
         return False

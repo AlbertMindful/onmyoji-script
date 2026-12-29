@@ -28,7 +28,7 @@ If IsServerRunning() Then
 End If
 
 If Not FSO.FileExists(PythonW) Then
-    MsgBox "未找到运行环境，请重新运行「安装到电脑.bat」。", vbExclamation, "阴阳师控制台"
+    MsgBox "未找到运行环境，请重新运行「安装到电脑.bat」。", vbExclamation, "Onmyoji Script"
     WScript.Quit 1
 End If
 

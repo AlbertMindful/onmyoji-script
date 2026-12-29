@@ -1,5 +1,5 @@
 /* =========================================================================
-   阴阳师控制台 · 原创高通透液态玻璃外观（5 套主题）
+   Onmyoji Script · 原创高通透液态玻璃外观（5 套主题）
    ========================================================================= */
 
 :root {
@@ -466,14 +466,21 @@ button, input, select, textarea {
 .brand-badge {
   width: 34px;
   height: 34px;
-  border-radius: 12px;
+  border-radius: 10px;
+  overflow: hidden;
   display: grid;
   place-items: center;
-  font-size: 16px;
-  color: var(--accent);
+  flex-shrink: 0;
   background: var(--glass-bg-strong);
   border: 1px solid var(--rim-border);
   box-shadow: var(--rim-inset), var(--shadow-glass);
+}
+
+.brand-badge img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .brand-title {
