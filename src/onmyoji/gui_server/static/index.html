@@ -9,7 +9,7 @@
   <title>阴阳师控制台</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/styles.css?v=9" />
+  <link rel="stylesheet" href="/styles.css?v=10" />
 </head>
 <body>
   <!-- 弥散天空渐变底与柔光层 -->
@@ -238,6 +238,7 @@
             <div class="editor-header-bar">
               <input id="script-name-input" class="editor-name-input" placeholder="脚本名称（如 daily_farm）" />
               <div class="editor-prefs">
+                <button id="btn-insert-template" class="editor-pref-btn" type="button" title="插入 .oas 示例模板">插入示例</button>
                 <select id="editor-font-select" class="editor-pref-select" title="编辑器字体" aria-label="编辑器字体">
                   <option value="jetbrains">JetBrains Mono</option>
                   <option value="sfmono">SF Mono</option>
@@ -254,7 +255,7 @@
             </div>
 
             <div class="code-editor-shell" id="code-editor-shell">
-              <div class="code-gutter mono" id="code-gutter" aria-hidden="true">1</div>
+              <div class="code-gutter mono" id="code-gutter" aria-hidden="true"></div>
               <div class="code-stage">
                 <pre class="code-highlight mono" id="code-highlight" aria-hidden="true"></pre>
                 <textarea
@@ -266,6 +267,7 @@
                   autocapitalize="off"
                   placeholder="编写 .oas 脚本..."
                 ></textarea>
+                <div id="editor-hover-card" class="editor-hover-card hidden" role="tooltip"></div>
                 <div id="completion-popup" class="completion-popup hidden" role="listbox" aria-label="代码补全建议"></div>
               </div>
             </div>
@@ -273,10 +275,9 @@
             <div id="script-hint-bar" class="editor-statusline">
               <div class="statusline-left">
                 <span id="vim-mode-badge" class="vim-badge mode-normal mono">NORMAL</span>
-                <span id="script-hint-text" class="statusline-diag mono">—</span>
+                <button id="script-hint-text" type="button" class="statusline-diag mono" title="点击跳转到首个诊断">—</button>
               </div>
               <div class="statusline-right">
-                <span id="script-context-text" class="statusline-ctx" title=""></span>
                 <span id="editor-cursor-pos" class="statusline-pos mono">Ln 1, Col 1</span>
               </div>
             </div>
@@ -348,14 +349,17 @@
       <div class="docs-head">
         <div class="docs-head-top">
           <h3>.oas 语法参考手册</h3>
+          <input id="docs-search-input" class="glass-input docs-search" placeholder="搜索语法、关键词、状态变量..." />
           <button class="glass-btn sm" id="btn-close-docs">关闭 (Esc)</button>
         </div>
-        <div class="docs-toolbar">
-          <input id="docs-search-input" class="glass-input docs-search" placeholder="搜索语法、关键词、状态变量..." />
-          <div id="docs-toc" class="docs-toc" role="navigation" aria-label="目录跳转"></div>
-        </div>
       </div>
-      <div id="docs-content" class="docs-content"></div>
+      <div class="docs-body">
+        <aside class="docs-sidebar">
+          <div class="docs-sidebar-label">大纲</div>
+          <nav id="docs-toc" class="docs-toc" aria-label="目录跳转"></nav>
+        </aside>
+        <div id="docs-content" class="docs-content"></div>
+      </div>
     </aside>
   </div>
 
@@ -393,7 +397,7 @@
     <span id="toast-text"></span>
   </div>
 
-  <script src="/vim.js?v=9"></script>
-  <script src="/app.js?v=9"></script>
+  <script src="/vim.js?v=10"></script>
+  <script src="/app.js?v=10"></script>
 </body>
 </html>

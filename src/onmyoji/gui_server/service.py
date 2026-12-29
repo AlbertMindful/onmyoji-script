@@ -7,6 +7,7 @@ from dataclasses import asdict
 import logging
 from pathlib import Path
 import queue
+import re
 import threading
 import time
 from typing import Any, Callable, Optional
@@ -22,6 +23,10 @@ from onmyoji.dsl import (
     SCRIPT_API_DOCS,
     ScriptError,
     ScriptStore,
+    _CALL_SIGNATURES,
+    _HL_CLAUSE_HINTS,
+    _PARAM_HINTS,
+    _SYMBOL_HINTS,
     get_code_hint,
     get_completions,
     validate_script,
@@ -273,6 +278,214 @@ def build_task_from_payload(
     )
 
 
+def _build_hover_docs() -> dict[str, dict[str, str]]:
+    """汇总 DSL 语法、动作、状态变量与参数说明，供前端 Hover 弹窗零延迟查询。"""
+    docs: dict[str, dict[str, str]] = {}
+
+    def _put(key: str, kind: str, detail: str) -> None:
+        clean = detail
+        for prefix in ("语法: ", "提示: ", "签名: "):
+            if clean.startswith(prefix):
+                clean = clean[len(prefix) :]
+        docs[key] = {"kind": kind, "title": key, "detail": clean}
+
+    for k, v in _PARAM_HINTS.items():
+        _put(k, "param", v)
+    for k, v in _CALL_SIGNATURES.items():
+        _put(k, "fn", v)
+    for k, v in _SYMBOL_HINTS.items():
+        _put(k, "state", v)
+    for k, v in _HL_CLAUSE_HINTS.items():
+        _put(k, "syntax", v)
+
+    extras = {
+        "hard": ("modifier", "探索副本难度：困难章节"),
+        "normal": ("modifier", "探索副本难度：普通章节"),
+        "exp": ("modifier", "探索目标怪筛选：优先经验加成怪"),
+        "coin": ("modifier", "探索目标怪筛选：优先金币加成怪"),
+        "drop": ("modifier", "探索目标怪筛选：优先掉落加成怪"),
+        "light": ("modifier", "托管节奏：保守模式（更长休整间隔）"),
+        "medium": ("modifier", "托管节奏：标准模式（均衡节奏）"),
+        "heavy": ("modifier", "托管节奏：高强模式（紧凑执行）"),
+        "with": ("keyword", '指定出战阵容，如 with "分组/阵容"'),
+        "bonus": ("keyword", "自动开启指定加成，如 bonus (soul, coin100)，结束后自动关闭"),
+        "for": ("keyword", "限定执行次数，如 for 2 chapters / for 15 battles"),
+        "until": ("keyword", "持续执行直到条件满足，如 until tickets == 0"),
+        "while": ("keyword", "当条件成立时持续执行，如 while stamina >= 300"),
+        "tickets full": ("state", "当前结界突破券已达上限（通常 30/30）"),
+        "tickets empty": ("state", "当前结界突破券为 0"),
+    }
+    for k, (kind, detail) in extras.items():
+        docs.setdefault(k, {"kind": kind, "title": k, "detail": detail})
+    return docs
+
+
+def _strip_comment(line: str) -> str:
+    in_quote: Optional[str] = None
+    escaped = False
+    for idx, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and in_quote is not None:
+            escaped = True
+            continue
+        if in_quote is not None:
+            if ch == in_quote:
+                in_quote = None
+        elif ch in ("'", '"'):
+            in_quote = ch
+        elif ch == "#":
+            return line[:idx]
+    return line
+
+
+def _extract_error_diagnostic(code: str, message: str) -> dict[str, Any]:
+    lines = code.splitlines() or [""]
+    m_line = re.search(r"(?:第\s*(\d+)\s*行|line\s+(\d+)|\bL(\d+)\b)", message, re.IGNORECASE)
+    line_no = 1
+    if m_line:
+        raw = next(g for g in m_line.groups() if g is not None)
+        line_no = max(1, min(len(lines), int(raw)))
+    line_text = lines[line_no - 1]
+    stripped = line_text.lstrip()
+    col = len(line_text) - len(stripped)
+    end_col = max(col + 1, len(line_text.rstrip()))
+    m_col = re.search(r"(?:第\s*(\d+)\s*列|col(?:umn)?\s*(\d+))", message, re.IGNORECASE)
+    if m_col:
+        raw_col = next(g for g in m_col.groups() if g is not None)
+        col = max(0, min(len(line_text), int(raw_col) - 1))
+        end_col = max(col + 1, min(len(line_text), col + 6))
+    return {
+        "severity": "error",
+        "line": line_no,
+        "col": col,
+        "end_col": end_col,
+        "message": message,
+    }
+
+
+def _lint_oas_warnings(code: str) -> list[dict[str, Any]]:
+    """对高层 .oas 脚本执行轻量静态检查，输出非阻断黄线警告。"""
+    warnings: list[dict[str, Any]] = []
+    raw_lines = code.splitlines()
+    clean_lines = [_strip_comment(l) for l in raw_lines]
+
+    has_stop_when = any(
+        re.match(r"^\s*stop\s+when\b", cl) for cl in clean_lines
+    )
+
+    in_params = False
+    params_indent = 0
+    in_finally = False
+    finally_indent = 0
+    declared_params: list[tuple[str, int, int, int]] = []
+    non_param_text_parts: list[str] = []
+    seen_whenever: set[str] = set()
+
+    for idx, cl in enumerate(clean_lines):
+        line_no = idx + 1
+        stripped = cl.strip()
+        if not stripped:
+            continue
+        indent = len(cl) - len(cl.lstrip())
+
+        if in_params and indent <= params_indent:
+            in_params = False
+        if in_finally and indent <= finally_indent:
+            in_finally = False
+
+        if re.match(r"^params\s*:\s*$", stripped):
+            in_params = True
+            params_indent = indent
+            continue
+        if re.match(r"^finally\s*:\s*$", stripped):
+            in_finally = True
+            finally_indent = indent
+            continue
+
+        if in_params:
+            pm = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=", stripped)
+            if pm:
+                name = pm.group(1)
+                declared_params.append((name, line_no, indent, indent + len(name)))
+            continue
+
+        non_param_text_parts.append(cl)
+
+        # 1. 无限 repeat: 缺少 stop when 护栏
+        if not has_stop_when and re.match(r"^repeat\s*:\s*$", stripped):
+            warnings.append(
+                {
+                    "severity": "warning",
+                    "line": line_no,
+                    "col": indent,
+                    "end_col": indent + len("repeat:"),
+                    "message": "未设置 stop when 护栏，无限 repeat: 会持续执行直到手动停止",
+                }
+            )
+
+        # 2. shutdown 未放在 finally: 块中
+        if not in_finally and re.match(r"^shutdown(?:\s+emulator)?\b", stripped):
+            token = "shutdown emulator" if stripped.startswith("shutdown emulator") else "shutdown"
+            warnings.append(
+                {
+                    "severity": "warning",
+                    "line": line_no,
+                    "col": indent,
+                    "end_col": indent + len(token),
+                    "message": "建议将 shutdown 放在 finally: 收尾块中，避免触发护栏或异常时漏执行",
+                }
+            )
+
+        # 3. 重复的 whenever 条件
+        wm = re.match(r"^whenever\s+(.+?)\s*:\s*$", stripped)
+        if wm:
+            norm_cond = re.sub(r"\s+", " ", wm.group(1).strip())
+            if norm_cond in seen_whenever:
+                warnings.append(
+                    {
+                        "severity": "warning",
+                        "line": line_no,
+                        "col": indent,
+                        "end_col": indent + len(stripped),
+                        "message": f"重复的 whenever 条件（{norm_cond}），可能与上方守护块冲突",
+                    }
+                )
+            else:
+                seen_whenever.add(norm_cond)
+
+        # 4. wait 0s / sleep 0 无效等待
+        zm = re.match(r"^(wait|sleep)\s+0(?:\.0+)?(?:ms|s|m|h|min)?\b", stripped)
+        if zm:
+            warnings.append(
+                {
+                    "severity": "warning",
+                    "line": line_no,
+                    "col": indent,
+                    "end_col": indent + len(zm.group(0)),
+                    "message": "等待时长为 0，此语句无实际效果",
+                }
+            )
+
+    # 5. params 中声明但未引用的参数
+    body_text = "\n".join(non_param_text_parts)
+    for name, line_no, col, end_col in declared_params:
+        if not re.search(rf"\b{re.escape(name)}\b", body_text):
+            warnings.append(
+                {
+                    "severity": "warning",
+                    "line": line_no,
+                    "col": col,
+                    "end_col": end_col,
+                    "message": f"参数 '{name}' 已声明但正文未引用",
+                }
+            )
+
+    warnings.sort(key=lambda d: (d["line"], d["col"]))
+    return warnings
+
+
 def build_ui_metadata(*, log_file: Optional[Path] = DEFAULT_LOG_FILE) -> dict[str, Any]:
     """返回前端表单选项、DSL 帮助文档与日志路径等元数据。"""
     return {
@@ -294,6 +507,7 @@ def build_ui_metadata(*, log_file: Optional[Path] = DEFAULT_LOG_FILE) -> dict[st
             {"label": label, "value": val} for label, val in AWAKENING_STAGE_OPTIONS
         ],
         "script_api_docs": SCRIPT_API_DOCS,
+        "hover_docs": _build_hover_docs(),
         "log_file": str(log_file) if log_file is not None else "",
     }
 
@@ -789,13 +1003,17 @@ class GuiBackendService:
 
     def validate_dsl(self, code: str) -> dict[str, Any]:
         if not code.strip():
-            return {"ok": True, "mode": "", "error": None}
+            return {"ok": True, "mode": "", "error": None, "diagnostics": []}
         try:
             validate_script(code)
-            mode = "高层 .oas" if is_high_level_dsl(code) else "底层 IR"
-            return {"ok": True, "mode": mode, "error": None}
+            high_level = is_high_level_dsl(code)
+            mode = "高层 .oas" if high_level else "底层 IR"
+            warnings = _lint_oas_warnings(code) if high_level else []
+            return {"ok": True, "mode": mode, "error": None, "diagnostics": warnings}
         except ScriptError as exc:
-            return {"ok": False, "mode": "", "error": str(exc)}
+            msg = str(exc)
+            diag = _extract_error_diagnostic(code, msg)
+            return {"ok": False, "mode": "", "error": msg, "diagnostics": [diag]}
 
     def complete_dsl(
         self, code: str, row: int, col: int, *, explicit: bool = True

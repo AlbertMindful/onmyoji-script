@@ -5,6 +5,7 @@
   const PRESETS_KEY = "onmyoji_gui_presets";
   const EDITOR_FONT_KEY = "onmyoji_gui_editor_font";
   const EDITOR_SIZE_KEY = "onmyoji_gui_editor_size";
+  const SEEN_TEMPLATE_KEY = "onmyoji_gui_seen_template";
 
   const EDITOR_FONTS = {
     jetbrains: '"JetBrains Mono", "SF Mono", Menlo, monospace',
@@ -137,6 +138,7 @@
       soul_dungeons: DEFAULT_SOUL_DUNGEONS,
       awakening_stages: DEFAULT_AWAKENING_STAGES,
       script_api_docs: "",
+      hover_docs: {},
       log_file: "",
     },
     presets: {},
@@ -147,6 +149,8 @@
     modalTaskType: null,
     modalEditIndex: null,
     logs: [],
+    diagnostics: [],
+    hoverTimer: null,
     sse: null,
     reconnectTimer: null,
     toastTimer: null,
@@ -1112,26 +1116,61 @@
   const OAS_TOKEN_RE =
     /(#[^\n]*)|(f?(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))|\b(stop\s+when|return\s+courtyard|shutdown\s+emulator|tickets\s+full|tickets\s+empty)\b|\b(\d{1,2}:\d{2})\b|\b(\d+(?:\.\d+)?(?:ms|min|s|m|h|x))\b|\b(\d+\.\d+|\d+)\b|(->|>=|<=|==|!=|[+\-*/%<>=])|\b([A-Za-z_][A-Za-z0-9_]*)\b/g;
 
-  function emitSegmentWithCaret(text, startIdx, cls, cursorCol) {
-    const wrap = (s) => (s ? (cls ? `<span class="${cls}">${escapeHtml(s)}</span>` : escapeHtml(s)) : "");
+  function emitSegmentWithDecor(text, startIdx, cls, cursorCol, lineDiags) {
     const endIdx = startIdx + text.length;
-    if (cursorCol < startIdx || cursorCol >= endIdx) return wrap(text);
-    const rel = cursorCol - startIdx;
-    return (
-      wrap(text.slice(0, rel)) +
-      `<span class="vim-block-caret">${escapeHtml(text[rel])}</span>` +
-      wrap(text.slice(rel + 1))
-    );
+    const cuts = new Set([startIdx, endIdx]);
+    if (cursorCol >= startIdx && cursorCol < endIdx) {
+      cuts.add(cursorCol);
+      cuts.add(cursorCol + 1);
+    }
+    if (lineDiags && lineDiags.length) {
+      for (const d of lineDiags) {
+        const ds = Math.max(startIdx, d.col);
+        const de = Math.min(endIdx, Math.max(d.col + 1, d.end_col));
+        if (ds < de) {
+          cuts.add(ds);
+          cuts.add(de);
+        }
+      }
+    }
+    const pts = Array.from(cuts).sort((a, b) => a - b);
+    let html = "";
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      if (a >= b) continue;
+      const chunk = text.slice(a - startIdx, b - startIdx);
+      const classes = [];
+      if (cls) classes.push(cls);
+      if (lineDiags && lineDiags.length) {
+        let hasErr = false;
+        let hasWarn = false;
+        for (const d of lineDiags) {
+          if (a >= d.col && b <= Math.max(d.col + 1, d.end_col)) {
+            if (d.severity === "error") hasErr = true;
+            else hasWarn = true;
+          }
+        }
+        if (hasErr) classes.push("diag-err");
+        else if (hasWarn) classes.push("diag-warn");
+      }
+      if (cursorCol === a && b === a + 1) {
+        classes.push("vim-block-caret");
+      }
+      const esc = escapeHtml(chunk);
+      html += classes.length ? `<span class="${classes.join(" ")}">${esc}</span>` : esc;
+    }
+    return html;
   }
 
-  function highlightOasLine(line, cursorCol = -1) {
+  function highlightOasLine(line, cursorCol = -1, lineDiags = null) {
     let out = "";
     let last = 0;
     OAS_TOKEN_RE.lastIndex = 0;
     let m;
     while ((m = OAS_TOKEN_RE.exec(line)) !== null) {
       if (m.index > last) {
-        out += emitSegmentWithCaret(line.slice(last, m.index), last, "", cursorCol);
+        out += emitSegmentWithDecor(line.slice(last, m.index), last, "", cursorCol, lineDiags);
       }
       const raw = m[0];
       const nextChar = line[m.index + raw.length] || "";
@@ -1154,11 +1193,11 @@
         else if (DSL_MODIFIERS.has(id)) cls = "tok-modifier";
         else if (nextChar === "(") cls = "tok-func";
       }
-      out += emitSegmentWithCaret(raw, m.index, cls, cursorCol);
+      out += emitSegmentWithDecor(raw, m.index, cls, cursorCol, lineDiags);
       last = m.index + raw.length;
     }
     if (last < line.length) {
-      out += emitSegmentWithCaret(line.slice(last), last, "", cursorCol);
+      out += emitSegmentWithDecor(line.slice(last), last, "", cursorCol, lineDiags);
     }
     if (cursorCol === line.length) {
       out += '<span class="vim-block-caret">&nbsp;</span>';
@@ -1166,10 +1205,20 @@
     return out;
   }
 
-  function highlightOasCode(code, cursorRow = -1, cursorCol = -1) {
+  function highlightOasCode(code, cursorRow = -1, cursorCol = -1, diagnostics = null) {
+    const diagByLine = new Map();
+    if (diagnostics && diagnostics.length) {
+      for (const d of diagnostics) {
+        const ln = Number(d.line) || 1;
+        if (!diagByLine.has(ln)) diagByLine.set(ln, []);
+        diagByLine.get(ln).push(d);
+      }
+    }
     return String(code)
       .split("\n")
-      .map((line, idx) => highlightOasLine(line, idx === cursorRow ? cursorCol : -1))
+      .map((line, idx) =>
+        highlightOasLine(line, idx === cursorRow ? cursorCol : -1, diagByLine.get(idx + 1) || null)
+      )
       .join("\n");
   }
 
@@ -1194,11 +1243,32 @@
     const val = ta.value;
     const { row, col } = getCursorRowCol(ta);
     const showBlockCaret = Boolean(state.vim && state.vim.enabled && state.vim.mode === "NORMAL");
-    pre.innerHTML = highlightOasCode(val, showBlockCaret ? row : -1, showBlockCaret ? col : -1) + "\n";
+    pre.innerHTML =
+      highlightOasCode(val, showBlockCaret ? row : -1, showBlockCaret ? col : -1, state.diagnostics) +
+      "\n";
+
+    const severityByLine = new Map();
+    for (const d of state.diagnostics) {
+      const ln = Number(d.line) || 1;
+      const cur = severityByLine.get(ln);
+      if (d.severity === "error" || !cur) severityByLine.set(ln, d.severity);
+    }
+
     const lineCount = Math.max(1, val.split("\n").length);
-    const nums = [];
-    for (let i = 1; i <= lineCount; i++) nums.push(i);
-    gutter.textContent = nums.join("\n") + "\n";
+    const gutterHtml = [];
+    for (let i = 1; i <= lineCount; i++) {
+      const sev = severityByLine.get(i);
+      const cls = sev === "error" ? " has-err" : sev === "warning" ? " has-warn" : "";
+      const dot =
+        sev === "error"
+          ? '<span class="gutter-dot err"></span>'
+          : sev === "warning"
+          ? '<span class="gutter-dot warn"></span>'
+          : "";
+      gutterHtml.push(`<div class="gutter-line${cls}">${dot}<span>${i}</span></div>`);
+    }
+    gutter.innerHTML = gutterHtml.join("");
+
     const posEl = $("#editor-cursor-pos");
     if (posEl) posEl.textContent = `Ln ${row + 1}, Col ${col + 1}`;
     syncCodeScroll();
@@ -1218,6 +1288,195 @@
     const before = ta.value.slice(0, pos);
     const lines = before.split("\n");
     return { row: lines.length - 1, col: lines[lines.length - 1].length, pos };
+  }
+
+  // ------------------------------------------------------------------
+  // Mini-LSP 鼠标悬浮提示与诊断跳转
+  // ------------------------------------------------------------------
+  let _measureCanvasCtx = null;
+  function measureTextWidth(text, font) {
+    if (!_measureCanvasCtx) {
+      const canvas = document.createElement("canvas");
+      _measureCanvasCtx = canvas.getContext("2d");
+    }
+    _measureCanvasCtx.font = font;
+    return _measureCanvasCtx.measureText(text).width;
+  }
+
+  function getRowColFromPointer(ta, clientX, clientY) {
+    const rect = ta.getBoundingClientRect();
+    const style = getComputedStyle(ta);
+    const padTop = parseFloat(style.paddingTop) || 16;
+    const padLeft = parseFloat(style.paddingLeft) || 18;
+    const fontSize = parseFloat(style.fontSize) || 13;
+    const computedLh = parseFloat(style.lineHeight);
+    const lineHeight = Number.isFinite(computedLh) ? computedLh : fontSize * 1.65;
+    const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+
+    const xInStage = clientX - rect.left;
+    const yInStage = clientY - rect.top;
+    const yContent = yInStage + ta.scrollTop - padTop;
+    const xContent = xInStage + ta.scrollLeft - padLeft;
+    if (yContent < 0 || xContent < 0) return null;
+
+    const lines = ta.value.split("\n");
+    const row = Math.floor(yContent / lineHeight);
+    if (row < 0 || row >= lines.length) return null;
+
+    const line = lines[row];
+    if (!line) return null;
+    const lineWidth = measureTextWidth(line, font);
+    if (xContent > lineWidth + 10) return null;
+
+    let col = 0;
+    let acc = 0;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i] === "\t" ? "    " : line[i];
+      const w = measureTextWidth(ch, font);
+      if (xContent < acc + w) {
+        col = i;
+        break;
+      }
+      acc += w;
+      col = i + 1;
+    }
+    if (col >= line.length) col = line.length - 1;
+    return { row, col, xInStage, yInStage, lineHeight };
+  }
+
+  function lookupHoverAt(row, col) {
+    const ta = $("#script-code-input");
+    const lines = ta.value.split("\n");
+    const line = lines[row] || "";
+    const lineNo = row + 1;
+
+    // 1. 诊断信息优先（命中下划线区间，或该行存在语法错误时整行命中）
+    const lineDiags = state.diagnostics.filter((d) => Number(d.line) === lineNo);
+    let matchedDiags = lineDiags.filter((d) => {
+      const s = Number(d.col) || 0;
+      const e = Math.max(s + 1, Number(d.end_col) || s + 1);
+      return col >= s && col < e;
+    });
+    if (!matchedDiags.length && lineDiags.some((d) => d.severity === "error")) {
+      matchedDiags = lineDiags.filter((d) => d.severity === "error");
+    }
+
+    // 2. .oas 语法 / 动作 / 状态变量悬浮文档
+    let doc = null;
+    const docsMap = state.meta.hover_docs || {};
+    const hashIdx = line.indexOf("#");
+    const inComment = hashIdx >= 0 && col >= hashIdx;
+    if (!inComment && line[col] && !/\s/.test(line[col])) {
+      // 先查多词短语
+      const phrases = [
+        "stop when",
+        "return courtyard",
+        "shutdown emulator",
+        "tickets full",
+        "tickets empty",
+      ];
+      for (const ph of phrases) {
+        let idx = line.indexOf(ph);
+        while (idx !== -1) {
+          if (col >= idx && col < idx + ph.length && docsMap[ph]) {
+            doc = docsMap[ph];
+            break;
+          }
+          idx = line.indexOf(ph, idx + 1);
+        }
+        if (doc) break;
+      }
+
+      // 再查完整标识符或 obj.method
+      if (!doc && /[A-Za-z0-9_.]/.test(line[col])) {
+        let start = col;
+        let end = col;
+        while (start > 0 && /[A-Za-z0-9_.]/.test(line[start - 1])) start -= 1;
+        while (end < line.length && /[A-Za-z0-9_.]/.test(line[end])) end += 1;
+        const dotted = line.slice(start, end);
+        if (docsMap[dotted]) {
+          doc = docsMap[dotted];
+        } else {
+          let wStart = col;
+          let wEnd = col;
+          while (wStart > 0 && /[A-Za-z0-9_]/.test(line[wStart - 1])) wStart -= 1;
+          while (wEnd < line.length && /[A-Za-z0-9_]/.test(line[wEnd])) wEnd += 1;
+          const word = line.slice(wStart, wEnd);
+          if (docsMap[word]) doc = docsMap[word];
+        }
+      }
+    }
+
+    if (!matchedDiags.length && !doc) return null;
+    return { diags: matchedDiags, doc };
+  }
+
+  function hideHoverCard() {
+    clearTimeout(state.hoverTimer);
+    const card = $("#editor-hover-card");
+    if (card) card.classList.add("hidden");
+  }
+
+  function showHoverCard(info, xInStage, yInStage, lineHeight) {
+    const card = $("#editor-hover-card");
+    const stage = card?.parentElement;
+    if (!card || !stage) return;
+
+    const parts = [];
+    for (const d of info.diags) {
+      const isErr = d.severity === "error";
+      parts.push(`
+        <div class="hover-diag-item">
+          <span class="hover-badge ${isErr ? "err" : "warn"}">${isErr ? "ERR" : "WARN"}</span>
+          <span>${escapeHtml(d.message)}</span>
+        </div>
+      `);
+    }
+    if (info.doc) {
+      parts.push(`
+        <div class="hover-doc-block">
+          <div style="display:flex;align-items:center;gap:6px">
+            <span class="hover-badge doc">${escapeHtml(info.doc.kind || "doc")}</span>
+            <span class="hover-sig">${escapeHtml(info.doc.title || "")}</span>
+          </div>
+          <div class="hover-desc">${escapeHtml(info.doc.detail || "")}</div>
+        </div>
+      `);
+    }
+    card.innerHTML = parts.join("");
+    card.classList.remove("hidden");
+
+    const stageW = stage.clientWidth;
+    const stageH = stage.clientHeight;
+    const cardW = card.offsetWidth;
+    const cardH = card.offsetHeight;
+
+    let left = Math.max(12, Math.min(xInStage, stageW - cardW - 12));
+    let top = yInStage - cardH - 10;
+    if (top < 8) {
+      top = Math.min(stageH - cardH - 8, yInStage + lineHeight + 6);
+    }
+    card.style.left = `${left}px`;
+    card.style.top = `${Math.max(8, top)}px`;
+  }
+
+  function jumpToFirstDiagnostic() {
+    if (!state.diagnostics.length) return;
+    const first = state.diagnostics.find((d) => d.severity === "error") || state.diagnostics[0];
+    const ta = $("#script-code-input");
+    if (!ta || !first) return;
+    const lines = ta.value.split("\n");
+    const targetRow = Math.max(0, Math.min(lines.length - 1, (Number(first.line) || 1) - 1));
+    const targetCol = Math.max(0, Math.min(lines[targetRow].length, Number(first.col) || 0));
+    let pos = 0;
+    for (let i = 0; i < targetRow; i++) pos += lines[i].length + 1;
+    pos += targetCol;
+    ta.focus();
+    ta.setSelectionRange(pos, pos);
+    const computedLh = parseFloat(getComputedStyle(ta).lineHeight);
+    const lh = Number.isFinite(computedLh) ? computedLh : 21.45;
+    ta.scrollTop = Math.max(0, targetRow * lh - ta.clientHeight / 3);
+    syncCodeEditorVisuals();
   }
 
   // ------------------------------------------------------------------
@@ -1292,10 +1551,10 @@
     hideCompletions();
     syncCodeEditorVisuals();
     scheduleLiveValidate(false);
-    requestCompletions(false, true);
   }
 
   function requestCompletions(explicit = false, hintOnly = false) {
+    if (hintOnly) return;
     clearTimeout(state.completeTimer);
     const ta = $("#script-code-input");
     const run = async () => {
@@ -1307,12 +1566,6 @@
           body: JSON.stringify({ code: ta.value, row, col, explicit }),
         });
         if (seq !== state.completeSeq) return;
-        const ctxEl = $("#script-context-text");
-        if (ctxEl && res.hint !== undefined) {
-          ctxEl.textContent = res.hint || "";
-          ctxEl.title = res.hint || "";
-        }
-        if (hintOnly) return;
         const items = res.items || [];
         if (!items.length) {
           hideCompletions();
@@ -1336,7 +1589,7 @@
     const diag = $("#script-hint-text");
     if (diag) {
       diag.textContent = text;
-      diag.title = text;
+      diag.title = state.diagnostics.length ? "点击跳转到首个诊断" : text;
     }
     if (bar) bar.className = `editor-statusline${kind ? " " + kind : ""}`;
   }
@@ -1346,6 +1599,8 @@
     const code = $("#script-code-input").value;
     if (!code.trim()) {
       state.validateSeq += 1;
+      state.diagnostics = [];
+      syncCodeEditorVisuals();
       setHint("—", "");
       return;
     }
@@ -1357,15 +1612,24 @@
           body: JSON.stringify({ code }),
         });
         if (seq !== state.validateSeq) return;
-        if (res.ok) {
-          setHint("✓ 0 errors", "ok");
+        state.diagnostics = Array.isArray(res.diagnostics) ? res.diagnostics : [];
+        syncCodeEditorVisuals();
+
+        const errCount = state.diagnostics.filter((d) => d.severity === "error").length;
+        const warnCount = state.diagnostics.filter((d) => d.severity === "warning").length;
+        if (!res.ok || errCount > 0) {
+          const n = Math.max(1, errCount);
+          const warnPart = warnCount ? ` · ⚠ ${warnCount}` : "";
+          setHint(`✗ ${n} ${n === 1 ? "error" : "errors"}${warnPart}`, "err");
+        } else if (warnCount > 0) {
+          setHint(`⚠ ${warnCount} ${warnCount === 1 ? "warning" : "warnings"}`, "warn");
         } else {
-          setHint(`✗ ${res.error}`, "err");
+          setHint("✓ 0 errors", "ok");
         }
       } catch {}
     };
     if (immediate) run();
-    else state.validateTimer = setTimeout(run, 300);
+    else state.validateTimer = setTimeout(run, 260);
   }
 
   // ------------------------------------------------------------------
@@ -1409,29 +1673,65 @@
     if (!found) return;
     state.selectedScript = found.name;
     state.isNewScript = false;
+    state.diagnostics = [];
     $("#script-name-input").value = found.name;
     $("#script-code-input").value = found.code || "";
     $("#btn-delete-script").disabled = false;
     hideCompletions();
+    hideHoverCard();
     state.vim?.resetBuffer();
     syncCodeEditorVisuals();
     renderScriptsList();
     scheduleLiveValidate(true);
-    requestCompletions(false, true);
   }
 
   function startNewScript() {
     state.isNewScript = true;
     state.selectedScript = null;
+    state.diagnostics = [];
     $("#script-name-input").value = "";
-    $("#script-code-input").value = state.defaultTemplate || "";
+    const firstTime = state.scripts.length === 0 && !localStorage.getItem(SEEN_TEMPLATE_KEY);
+    if (firstTime && state.defaultTemplate) {
+      $("#script-code-input").value = state.defaultTemplate;
+      localStorage.setItem(SEEN_TEMPLATE_KEY, "1");
+    } else {
+      $("#script-code-input").value = "";
+    }
     $("#btn-delete-script").disabled = true;
     hideCompletions();
+    hideHoverCard();
     state.vim?.resetBuffer();
     syncCodeEditorVisuals();
     renderScriptsList();
     scheduleLiveValidate(true);
     $("#script-name-input").focus();
+  }
+
+  function insertDefaultTemplate() {
+    const tpl = state.defaultTemplate || "";
+    if (!tpl) {
+      showToast("暂无可用示例模板");
+      return;
+    }
+    const ta = $("#script-code-input");
+    if (!ta) return;
+    if (!ta.value.trim()) {
+      ta.value = tpl;
+      ta.setSelectionRange(0, 0);
+    } else {
+      const pos = ta.selectionStart ?? ta.value.length;
+      const prefix = pos > 0 && ta.value[pos - 1] !== "\n" ? "\n\n" : "";
+      const suffix = pos < ta.value.length && ta.value[pos] !== "\n" ? "\n" : "";
+      ta.value = ta.value.slice(0, pos) + prefix + tpl + suffix + ta.value.slice(pos);
+      const nextPos = pos + prefix.length + tpl.length;
+      ta.setSelectionRange(nextPos, nextPos);
+    }
+    localStorage.setItem(SEEN_TEMPLATE_KEY, "1");
+    hideHoverCard();
+    syncCodeEditorVisuals();
+    scheduleLiveValidate(true);
+    ta.focus();
+    showToast("已插入 .oas 示例模板");
   }
 
   async function saveCurrentScript() {
@@ -1547,7 +1847,7 @@
     const sections = [];
     let current = null;
     for (const line of lines) {
-      if (line.startsWith("# ") && !current) continue;
+      if (!current && (line.startsWith("# ") || !line.trim())) continue;
       if (line.startsWith("## ")) {
         current = { title: line.slice(3).trim(), lines: [] };
         sections.push(current);
@@ -1569,15 +1869,20 @@
         )
       : sections;
 
+    const setActiveToc = (activeIdx) => {
+      toc.querySelectorAll(".docs-toc-btn").forEach((b, i) => {
+        b.classList.toggle("active", i === activeIdx);
+      });
+    };
+
     toc.innerHTML = "";
     sections.forEach((sec, idx) => {
       const shortTitle = sec.title
         .replace(/^\d+\.\s*/, "")
-        .replace(/（[^）]*）/g, "")
-        .slice(0, 8);
+        .replace(/（[^）]*）/g, "");
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "docs-toc-btn";
+      btn.className = `docs-toc-btn${idx === 0 ? " active" : ""}`;
       btn.textContent = `${idx + 1}. ${shortTitle}`;
       btn.addEventListener("click", () => {
         const search = $("#docs-search-input");
@@ -1585,6 +1890,7 @@
           search.value = "";
           renderDocsDrawer("");
         }
+        setActiveToc(idx);
         const target = document.getElementById(`doc-sec-${idx}`);
         target?.scrollIntoView({ behavior: "smooth", block: "start" });
       });
@@ -1613,6 +1919,19 @@
         `;
       })
       .join("");
+
+    container.onscroll = () => {
+      if ($("#docs-search-input")?.value) return;
+      const topOffset = container.scrollTop + 28;
+      let activeIdx = 0;
+      sections.forEach((_, idx) => {
+        const el = document.getElementById(`doc-sec-${idx}`);
+        if (el && el.offsetTop - container.offsetTop <= topOffset) {
+          activeIdx = idx;
+        }
+      });
+      setActiveToc(activeIdx);
+    };
 
     container.querySelectorAll("[data-doc-copy]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -2107,6 +2426,8 @@
 
     // 脚本工坊与 Vim 模式
     $("#btn-new-script").addEventListener("click", startNewScript);
+    $("#btn-insert-template")?.addEventListener("click", insertDefaultTemplate);
+    $("#script-hint-text")?.addEventListener("click", jumpToFirstDiagnostic);
 
     const ta = $("#script-code-input");
     const syncVimUi = ({ enabled, mode, pending, visualLinewise }) => {
@@ -2160,12 +2481,12 @@
           syncCodeEditorVisuals();
         },
         onChange: () => {
+          hideHoverCard();
           syncCodeEditorVisuals();
           scheduleLiveValidate(false);
         },
         onCursorMove: () => {
           syncCodeEditorVisuals();
-          requestCompletions(false, true);
         },
         onValidate: (immediate) => scheduleLiveValidate(Boolean(immediate)),
         onHideCompletions: hideCompletions,
@@ -2183,29 +2504,56 @@
     $("#btn-toggle-vim")?.addEventListener("click", toggleVimMode);
 
     ta.addEventListener("input", () => {
+      hideHoverCard();
       syncCodeEditorVisuals();
       scheduleLiveValidate(false);
       if (!state.vim || !state.vim.enabled || state.vim.mode === "INSERT") {
         requestCompletions(false, false);
       }
     });
-    ta.addEventListener("scroll", syncCodeScroll);
+    ta.addEventListener("scroll", () => {
+      hideHoverCard();
+      syncCodeScroll();
+    });
+    ta.addEventListener("mousemove", (ev) => {
+      if (state.completions.open) {
+        hideHoverCard();
+        return;
+      }
+      const x = ev.clientX;
+      const y = ev.clientY;
+      clearTimeout(state.hoverTimer);
+      state.hoverTimer = setTimeout(() => {
+        const hit = getRowColFromPointer(ta, x, y);
+        if (!hit) {
+          hideHoverCard();
+          return;
+        }
+        const info = lookupHoverAt(hit.row, hit.col);
+        if (!info) {
+          hideHoverCard();
+          return;
+        }
+        showHoverCard(info, hit.xInStage, hit.yInStage, hit.lineHeight);
+      }, 170);
+    });
+    ta.addEventListener("mouseleave", hideHoverCard);
     ta.addEventListener("click", () => {
       hideCompletions();
+      hideHoverCard();
       if (state.vim && state.vim.enabled && state.vim.mode === "VISUAL") {
         state.vim.setMode("NORMAL");
       }
       syncCodeEditorVisuals();
-      requestCompletions(false, true);
     });
     ta.addEventListener("keyup", (ev) => {
       if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(ev.key)) {
         syncCodeEditorVisuals();
-        requestCompletions(false, true);
       }
     });
     ta.addEventListener("focus", syncCodeEditorVisuals);
     ta.addEventListener("blur", () => {
+      hideHoverCard();
       syncCodeEditorVisuals();
       setTimeout(hideCompletions, 120);
     });
