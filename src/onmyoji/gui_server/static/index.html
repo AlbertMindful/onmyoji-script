@@ -9,7 +9,7 @@
   <title>阴阳师控制台</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/styles.css?v=7" />
+  <link rel="stylesheet" href="/styles.css?v=8" />
 </head>
 <body>
   <!-- 弥散天空渐变底与柔光层 -->
@@ -235,11 +235,21 @@
           </div>
 
           <div class="glass-panel scripts-editor-card">
-            <div class="editor-top-row">
-              <input id="script-name-input" class="glass-input editor-name-input" placeholder="脚本名称（如 daily_farm）" />
-              <div id="script-context-bar" class="context-bar">
-                <span class="context-icon" aria-hidden="true">⌘</span>
-                <span id="script-context-text">Ctrl+Space 补全 · F1 文档 · F2 切换 Vim</span>
+            <div class="editor-header-bar">
+              <input id="script-name-input" class="editor-name-input" placeholder="脚本名称（如 daily_farm）" />
+              <div class="editor-prefs">
+                <select id="editor-font-select" class="editor-pref-select" title="编辑器字体" aria-label="编辑器字体">
+                  <option value="jetbrains">JetBrains Mono</option>
+                  <option value="sfmono">SF Mono</option>
+                  <option value="menlo">Menlo</option>
+                  <option value="firacode">Fira Code</option>
+                  <option value="monaco">Monaco</option>
+                </select>
+                <div class="editor-size-group" role="group" aria-label="字体大小">
+                  <button id="btn-font-dec" class="editor-size-btn" type="button" title="减小字号">A-</button>
+                  <span id="editor-size-label" class="editor-size-label mono">13px</span>
+                  <button id="btn-font-inc" class="editor-size-btn" type="button" title="增大字号">A+</button>
+                </div>
               </div>
             </div>
 
@@ -260,10 +270,15 @@
               </div>
             </div>
 
-            <div id="script-hint-bar" class="hint-bar">
-              <span id="vim-mode-badge" class="vim-badge mode-normal mono">NORMAL</span>
-              <span class="hint-dot"></span>
-              <span id="script-hint-text">待输入脚本内容</span>
+            <div id="script-hint-bar" class="editor-statusline">
+              <div class="statusline-left">
+                <span id="vim-mode-badge" class="vim-badge mode-normal mono">NORMAL</span>
+                <span id="script-hint-text" class="statusline-diag mono">—</span>
+              </div>
+              <div class="statusline-right">
+                <span id="script-context-text" class="statusline-ctx" title=""></span>
+                <span id="editor-cursor-pos" class="statusline-pos mono">Ln 1, Col 1</span>
+              </div>
             </div>
           </div>
         </div>
@@ -372,7 +387,7 @@
     <span id="toast-text"></span>
   </div>
 
-  <script src="/vim.js?v=7"></script>
-  <script src="/app.js?v=7"></script>
+  <script src="/vim.js?v=8"></script>
+  <script src="/app.js?v=8"></script>
 </body>
 </html>

@@ -3,6 +3,16 @@
   const LOOK_KEY = "onmyoji_gui_look";
   const VIM_KEY = "onmyoji_gui_vim";
   const PRESETS_KEY = "onmyoji_gui_presets";
+  const EDITOR_FONT_KEY = "onmyoji_gui_editor_font";
+  const EDITOR_SIZE_KEY = "onmyoji_gui_editor_size";
+
+  const EDITOR_FONTS = {
+    jetbrains: '"JetBrains Mono", "SF Mono", Menlo, monospace',
+    sfmono: '"SF Mono", ui-monospace, Menlo, monospace',
+    menlo: 'Menlo, Monaco, Consolas, monospace',
+    firacode: '"Fira Code", "Cascadia Code", "SF Mono", monospace',
+    monaco: 'Monaco, Menlo, Consolas, monospace',
+  };
 
   const LOOKS = {
     glacier: { label: "冰川晴空", scheme: "light", themeColor: "#9fd0f6" },
@@ -1102,13 +1112,27 @@
   const OAS_TOKEN_RE =
     /(#[^\n]*)|(f?(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))|\b(stop\s+when|return\s+courtyard|shutdown\s+emulator|tickets\s+full|tickets\s+empty)\b|\b(\d{1,2}:\d{2})\b|\b(\d+(?:\.\d+)?(?:ms|min|s|m|h|x))\b|\b(\d+\.\d+|\d+)\b|(->|>=|<=|==|!=|[+\-*/%<>=])|\b([A-Za-z_][A-Za-z0-9_]*)\b/g;
 
-  function highlightOasLine(line) {
+  function emitSegmentWithCaret(text, startIdx, cls, cursorCol) {
+    const wrap = (s) => (s ? (cls ? `<span class="${cls}">${escapeHtml(s)}</span>` : escapeHtml(s)) : "");
+    const endIdx = startIdx + text.length;
+    if (cursorCol < startIdx || cursorCol >= endIdx) return wrap(text);
+    const rel = cursorCol - startIdx;
+    return (
+      wrap(text.slice(0, rel)) +
+      `<span class="vim-block-caret">${escapeHtml(text[rel])}</span>` +
+      wrap(text.slice(rel + 1))
+    );
+  }
+
+  function highlightOasLine(line, cursorCol = -1) {
     let out = "";
     let last = 0;
     OAS_TOKEN_RE.lastIndex = 0;
     let m;
     while ((m = OAS_TOKEN_RE.exec(line)) !== null) {
-      if (m.index > last) out += escapeHtml(line.slice(last, m.index));
+      if (m.index > last) {
+        out += emitSegmentWithCaret(line.slice(last, m.index), last, "", cursorCol);
+      }
       const raw = m[0];
       const nextChar = line[m.index + raw.length] || "";
       let cls = "";
@@ -1130,15 +1154,37 @@
         else if (DSL_MODIFIERS.has(id)) cls = "tok-modifier";
         else if (nextChar === "(") cls = "tok-func";
       }
-      out += cls ? `<span class="${cls}">${escapeHtml(raw)}</span>` : escapeHtml(raw);
+      out += emitSegmentWithCaret(raw, m.index, cls, cursorCol);
       last = m.index + raw.length;
     }
-    if (last < line.length) out += escapeHtml(line.slice(last));
+    if (last < line.length) {
+      out += emitSegmentWithCaret(line.slice(last), last, "", cursorCol);
+    }
+    if (cursorCol === line.length) {
+      out += '<span class="vim-block-caret">&nbsp;</span>';
+    }
     return out;
   }
 
-  function highlightOasCode(code) {
-    return String(code).split("\n").map(highlightOasLine).join("\n");
+  function highlightOasCode(code, cursorRow = -1, cursorCol = -1) {
+    return String(code)
+      .split("\n")
+      .map((line, idx) => highlightOasLine(line, idx === cursorRow ? cursorCol : -1))
+      .join("\n");
+  }
+
+  function applyEditorTypography() {
+    const card = $(".scripts-editor-card");
+    if (!card) return;
+    const fontKey = localStorage.getItem(EDITOR_FONT_KEY) || "jetbrains";
+    const fontStack = EDITOR_FONTS[fontKey] || EDITOR_FONTS.jetbrains;
+    const size = Math.min(22, Math.max(11, Number(localStorage.getItem(EDITOR_SIZE_KEY)) || 13));
+    card.style.setProperty("--editor-font", fontStack);
+    card.style.setProperty("--editor-font-size", `${size}px`);
+    const sel = $("#editor-font-select");
+    if (sel && EDITOR_FONTS[fontKey]) sel.value = fontKey;
+    const lbl = $("#editor-size-label");
+    if (lbl) lbl.textContent = `${size}px`;
   }
 
   function syncCodeEditorVisuals() {
@@ -1146,11 +1192,15 @@
     const pre = $("#code-highlight");
     const gutter = $("#code-gutter");
     const val = ta.value;
-    pre.innerHTML = highlightOasCode(val) + "\n";
+    const { row, col } = getCursorRowCol(ta);
+    const showBlockCaret = Boolean(state.vim && state.vim.enabled && state.vim.mode === "NORMAL");
+    pre.innerHTML = highlightOasCode(val, showBlockCaret ? row : -1, showBlockCaret ? col : -1) + "\n";
     const lineCount = Math.max(1, val.split("\n").length);
     const nums = [];
     for (let i = 1; i <= lineCount; i++) nums.push(i);
     gutter.textContent = nums.join("\n") + "\n";
+    const posEl = $("#editor-cursor-pos");
+    if (posEl) posEl.textContent = `Ln ${row + 1}, Col ${col + 1}`;
     syncCodeScroll();
   }
 
@@ -1210,8 +1260,9 @@
 
     const ta = $("#script-code-input");
     const { row } = getCursorRowCol(ta);
-    const lineHeight = 21.45;
-    const rawTop = 14 + (row + 1) * lineHeight - ta.scrollTop + 4;
+    const computedLh = parseFloat(getComputedStyle(ta).lineHeight);
+    const lineHeight = Number.isFinite(computedLh) ? computedLh : 21.45;
+    const rawTop = 16 + (row + 1) * lineHeight - ta.scrollTop + 4;
     const maxTop = Math.max(12, ta.clientHeight - 180);
     popup.style.top = `${Math.max(12, Math.min(rawTop, maxTop))}px`;
     popup.classList.remove("hidden");
@@ -1256,7 +1307,11 @@
           body: JSON.stringify({ code: ta.value, row, col, explicit }),
         });
         if (seq !== state.completeSeq) return;
-        if (res.hint) $("#script-context-text").textContent = res.hint;
+        const ctxEl = $("#script-context-text");
+        if (ctxEl && res.hint !== undefined) {
+          ctxEl.textContent = res.hint || "";
+          ctxEl.title = res.hint || "";
+        }
         if (hintOnly) return;
         const items = res.items || [];
         if (!items.length) {
@@ -1278,8 +1333,12 @@
 
   function setHint(text, kind) {
     const bar = $("#script-hint-bar");
-    $("#script-hint-text").textContent = text;
-    bar.className = `hint-bar${kind ? " " + kind : ""}`;
+    const diag = $("#script-hint-text");
+    if (diag) {
+      diag.textContent = text;
+      diag.title = text;
+    }
+    if (bar) bar.className = `editor-statusline${kind ? " " + kind : ""}`;
   }
 
   function scheduleLiveValidate(immediate = false) {
@@ -1287,7 +1346,7 @@
     const code = $("#script-code-input").value;
     if (!code.trim()) {
       state.validateSeq += 1;
-      setHint("待输入脚本内容", "");
+      setHint("—", "");
       return;
     }
     const run = async () => {
@@ -1299,10 +1358,9 @@
         });
         if (seq !== state.validateSeq) return;
         if (res.ok) {
-          const mode = res.mode ? `${res.mode} ` : "";
-          setHint(`${mode}语法正常`, "ok");
+          setHint("✓ 0 errors", "ok");
         } else {
-          setHint(`语法错误：${res.error}`, "err");
+          setHint(`✗ ${res.error}`, "err");
         }
       } catch {}
     };
@@ -1902,15 +1960,39 @@
       }
     };
 
+    $("#editor-font-select")?.addEventListener("change", (ev) => {
+      localStorage.setItem(EDITOR_FONT_KEY, ev.target.value);
+      applyEditorTypography();
+      syncCodeEditorVisuals();
+    });
+    $("#btn-font-dec")?.addEventListener("click", () => {
+      const cur = Number(localStorage.getItem(EDITOR_SIZE_KEY)) || 13;
+      localStorage.setItem(EDITOR_SIZE_KEY, String(Math.max(11, cur - 1)));
+      applyEditorTypography();
+      syncCodeEditorVisuals();
+    });
+    $("#btn-font-inc")?.addEventListener("click", () => {
+      const cur = Number(localStorage.getItem(EDITOR_SIZE_KEY)) || 13;
+      localStorage.setItem(EDITOR_SIZE_KEY, String(Math.min(22, cur + 1)));
+      applyEditorTypography();
+      syncCodeEditorVisuals();
+    });
+
     if (window.OnmyojiVim) {
       state.vim = new window.OnmyojiVim.VimController(ta, {
         enabled: localStorage.getItem(VIM_KEY) !== "off",
-        onModeChange: syncVimUi,
+        onModeChange: (info) => {
+          syncVimUi(info);
+          syncCodeEditorVisuals();
+        },
         onChange: () => {
           syncCodeEditorVisuals();
           scheduleLiveValidate(false);
         },
-        onCursorMove: () => requestCompletions(false, true),
+        onCursorMove: () => {
+          syncCodeEditorVisuals();
+          requestCompletions(false, true);
+        },
         onValidate: (immediate) => scheduleLiveValidate(Boolean(immediate)),
         onHideCompletions: hideCompletions,
       });
@@ -1921,6 +2003,7 @@
       const next = !state.vim.enabled;
       state.vim.setEnabled(next);
       localStorage.setItem(VIM_KEY, next ? "on" : "off");
+      syncCodeEditorVisuals();
       showToast(next ? "已开启 Vim 模式" : "已切换为常规编辑模式");
     };
     $("#btn-toggle-vim")?.addEventListener("click", toggleVimMode);
@@ -1938,14 +2021,20 @@
       if (state.vim && state.vim.enabled && state.vim.mode === "VISUAL") {
         state.vim.setMode("NORMAL");
       }
+      syncCodeEditorVisuals();
       requestCompletions(false, true);
     });
     ta.addEventListener("keyup", (ev) => {
-      if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(ev.key)) {
+      if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(ev.key)) {
+        syncCodeEditorVisuals();
         requestCompletions(false, true);
       }
     });
-    ta.addEventListener("blur", () => setTimeout(hideCompletions, 120));
+    ta.addEventListener("focus", syncCodeEditorVisuals);
+    ta.addEventListener("blur", () => {
+      syncCodeEditorVisuals();
+      setTimeout(hideCompletions, 120);
+    });
 
     ta.addEventListener("keydown", (ev) => {
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s") {
@@ -2105,6 +2194,7 @@
     initToken();
     loadPresets();
     applyLook(localStorage.getItem(LOOK_KEY) || "glacier");
+    applyEditorTypography();
     bindEvents();
     syncNavIndicator();
     renderTaskGrids([], false);
