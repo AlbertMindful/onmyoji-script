@@ -512,6 +512,93 @@ def wait_android_boot_completed(
         sleep_fn(poll_interval)
 
 
+_POPUP_ACCESSIBILITY_WARNED = False
+
+_MUMU_MACOS_POPUP_APPLESCRIPT = r'''
+tell application "System Events"
+    repeat with proc in (every application process whose background only is false)
+        try
+            set pname to name of proc
+            if pname contains "MuMu" or pname contains "mumu" or pname contains "MUMU" then
+                repeat with win in windows of proc
+                    try
+                        repeat with elem in entire contents of win
+                            try
+                                if class of elem is button then
+                                    set btitle to ""
+                                    try
+                                        set btitle to (title of elem) as text
+                                    end try
+                                    if btitle is "" then
+                                        try
+                                            set btitle to (name of elem) as text
+                                        end try
+                                    end if
+                                    if btitle is "" then
+                                        try
+                                            set btitle to (description of elem) as text
+                                        end try
+                                    end if
+                                    if (btitle contains "知道了" or btitle contains "继续") and (btitle does not contain "退出") then
+                                        click elem
+                                        return "CLICKED:" & btitle
+                                    end if
+                                end if
+                            end try
+                        end repeat
+                    end try
+                end repeat
+            end if
+        end try
+    end repeat
+end tell
+return "NONE"
+'''
+
+
+def dismiss_mumu_startup_popup(
+    *,
+    run_cmd: Callable[..., Any] = subprocess.run,
+    platform: Optional[str] = None,
+) -> bool:
+    """在 macOS 上自动检测并点击 MuMu 启动时的提示弹窗（「知道了，继续」）；若未弹出则静默返回 False。"""
+    global _POPUP_ACCESSIBILITY_WARNED
+    plat = sys.platform if platform is None else platform
+    if plat != "darwin":
+        return False
+    try:
+        res = run_cmd(
+            ["osascript", "-e", _MUMU_MACOS_POPUP_APPLESCRIPT],
+            capture_output=True,
+            text=True,
+            timeout=2.5,
+            check=False,
+        )
+    except Exception as exc:
+        logger.debug("检测 MuMu 启动弹窗失败: %s", exc)
+        return False
+
+    stdout = (getattr(res, "stdout", "") or "").strip()
+    stderr = (getattr(res, "stderr", "") or "").strip()
+    if getattr(res, "returncode", 1) == 0 and stdout.startswith("CLICKED:"):
+        btn_label = stdout.split(":", 1)[1].strip() or "知道了，继续"
+        logger.info("检测到 MuMu 启动提示弹窗，已自动点击「%s」", btn_label)
+        return True
+
+    if stderr and (
+        "not allowed assistive access" in stderr.lower()
+        or "assistive" in stderr.lower()
+        or "1002" in stderr
+    ):
+        if not _POPUP_ACCESSIBILITY_WARNED:
+            _POPUP_ACCESSIBILITY_WARNED = True
+            logger.warning(
+                "无法自动检测/点击 MuMu 启动弹窗（缺少 macOS 辅助功能权限）；"
+                "若屏幕上出现「知道了，继续」弹窗请手动点击，或在「系统设置 -> 隐私与安全性 -> 辅助功能」中授权当前终端"
+            )
+    return False
+
+
 def connect_adb_device(
     *,
     adb_client: Any = None,
@@ -528,6 +615,7 @@ def connect_adb_device(
     emulator_launch_timeout: float = 90.0,
     android_boot_timeout: float = 60.0,
     start_emulator_fn: Optional[Callable[[], bool]] = None,
+    dismiss_popup_fn: Optional[Callable[[], bool]] = None,
 ) -> adbutils.AdbDevice:
     """获取可用 ADB 设备；若当前未连接，则自动探测并连接 MuMu 模拟器（可选自动拉起模拟器与安卓）。"""
     ensure_adb_executable()
@@ -620,8 +708,29 @@ def connect_adb_device(
             start_ts = time_fn()
             deadline = start_ts + max(0.0, emulator_launch_timeout)
             retried_boot = False
+            popup_dismissed = False
+            last_popup_check = start_ts - 2.0
+            # 仅在真实启动流程（或显式注入）时轮询检测 macOS 启动提示弹窗，未弹出时无副作用
+            popup_checker = (
+                dismiss_popup_fn
+                if dismiss_popup_fn is not None
+                else (dismiss_mumu_startup_popup if start_emulator_fn is None and sys.platform == "darwin" else None)
+            )
             while time_fn() < deadline:
                 sleep_fn(max(poll_interval, 1.0))
+                now_ts = time_fn()
+                if (
+                    popup_checker is not None
+                    and not popup_dismissed
+                    and (now_ts - start_ts) <= 30.0
+                    and (now_ts - last_popup_check) >= 2.0
+                ):
+                    last_popup_check = now_ts
+                    try:
+                        if popup_checker():
+                            popup_dismissed = True
+                    except Exception:
+                        pass
                 device, last_error = _try_connect_once()
                 if device is not None:
                     logger.info("模拟器 ADB 已就绪，正在等待安卓系统启动完成...")

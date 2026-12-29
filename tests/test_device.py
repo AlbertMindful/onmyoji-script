@@ -629,3 +629,39 @@ def test_game_boot_intro_skip_single_tap_and_impatient_rage_click() -> None:
     assert Scene.COURTYARD in bot_rage.navigated
 
 
+
+
+def test_dismiss_mumu_startup_popup_handles_present_absent_and_permission_denied() -> None:
+    from types import SimpleNamespace
+    import onmyoji.device as dev_mod
+    from onmyoji.device import dismiss_mumu_startup_popup
+
+    # 1) 弹窗出现 -> 自动点击并返回 True
+    clicked = dismiss_mumu_startup_popup(
+        platform="darwin",
+        run_cmd=lambda *a, **kw: SimpleNamespace(returncode=0, stdout="CLICKED:知道了，继续\n", stderr=""),
+    )
+    assert clicked is True
+
+    # 2) 弹窗未出现 -> 静默返回 False
+    absent = dismiss_mumu_startup_popup(
+        platform="darwin",
+        run_cmd=lambda *a, **kw: SimpleNamespace(returncode=0, stdout="NONE\n", stderr=""),
+    )
+    assert absent is False
+
+    # 3) 非 macOS 平台 -> 直接跳过不调用命令
+    called = []
+    assert dismiss_mumu_startup_popup(platform="win32", run_cmd=lambda *a, **kw: called.append(a)) is False
+    assert not called
+
+    # 4) 缺少辅助功能权限 -> 优雅返回 False 不抛异常
+    dev_mod._POPUP_ACCESSIBILITY_WARNED = False
+    denied = dismiss_mumu_startup_popup(
+        platform="darwin",
+        run_cmd=lambda *a, **kw: SimpleNamespace(
+            returncode=1, stdout="", stderr="osascript is not allowed assistive access. (-1719)"
+        ),
+    )
+    assert denied is False
+    assert dev_mod._POPUP_ACCESSIBILITY_WARNED is True
