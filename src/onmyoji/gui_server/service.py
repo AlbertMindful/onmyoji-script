@@ -81,8 +81,8 @@ from onmyoji.tui.runner import (
 logger = get_logger("gui_server.service")
 
 
-def _default_bot_factory() -> Bot:
-    device = connect_adb_device(auto_launch_emulator=True)
+def _default_bot_factory(*, sleep_fn: Callable[[float], None] = time.sleep) -> Bot:
+    device = connect_adb_device(auto_launch_emulator=True, sleep_fn=sleep_fn)
     return Bot(ADBCapturer(device), create_controller(device))
 
 
@@ -826,7 +826,9 @@ class GuiBackendService:
 
     def _on_worker_snapshot(self, snapshot: RuntimeSnapshot) -> None:
         with self._lock:
-            if self._controller.is_paused and snapshot.run_state is RunState.RUNNING:
+            if self._controller.is_stopped and snapshot.run_state is RunState.RUNNING:
+                snapshot.run_state = RunState.STOPPING
+            elif self._controller.is_paused and snapshot.run_state is RunState.RUNNING:
                 snapshot.run_state = RunState.PAUSED
             self._snapshot = snapshot
             state = self.get_state()

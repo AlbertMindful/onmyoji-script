@@ -633,7 +633,10 @@ class QueueExecutor:
                     in_mail_claim = False
 
         try:
-            raw_bot = self._bot_factory()
+            if _supports_kwarg(self._bot_factory, "sleep_fn"):
+                raw_bot = self._bot_factory(sleep_fn=self.controller.sleep)
+            else:
+                raw_bot = self._bot_factory()
             raw_bot_ref.append(raw_bot)
             reconnect_prev_progress: list[str] = [""]
 

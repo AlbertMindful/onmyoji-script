@@ -166,10 +166,10 @@ def _install_textual_cjk_overlay_fix() -> None:
 _install_textual_cjk_overlay_fix()
 
 
-def _default_bot_factory() -> Bot:
+def _default_bot_factory(*, sleep_fn: Callable[[float], None] = time.sleep) -> Bot:
     from onmyoji.device import connect_adb_device
 
-    device = connect_adb_device(auto_launch_emulator=True)
+    device = connect_adb_device(auto_launch_emulator=True, sleep_fn=sleep_fn)
     return Bot(ADBCapturer(device), create_controller(device))
 
 
