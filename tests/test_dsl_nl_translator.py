@@ -307,3 +307,58 @@ def test_discourse_self_correction_overrides_and_retractions():
     assert r21["ok"] is True and r21["questions"] == []
     assert 'orochi "神罚" for 30 battles' in r21["code"]
     validate_script(r21["code"])
+
+
+def test_inline_residual_text_never_silently_dropped():
+    """Glued-on unparsed requirements inside matched clauses must trigger required popups."""
+    glued_cases = [
+        ("刷20场魂土如果翻车就停", "如果翻车就停"),
+        ("刷两小时困28遇到宝箱就点", "遇到宝箱就点"),
+        ("刷20场神罚记得帮我截个图", "记得帮我截个图"),
+        ("刷20场魂土顺便把蓝票抽了", "顺便把蓝票抽了"),
+        ("结束后回庭院顺便领一下邮件", "顺便领一下邮件"),
+        ("刷困28，满券就清突破顺便领个奖励", "顺便领个奖励"),
+        ("刷困28，挂2小时或者遇到宝箱就停", "遇到宝箱就停"),
+        ("刷困28，留500体力记得帮我截个图", "记得帮我截个图"),
+        ("刷困28直到满券顺便领奖励", "顺便领奖励"),
+    ]
+    for text, expected_residual in glued_cases:
+        res = translate_natural_language(text)
+        assert res["ok"] is True, f"Failed to parse main intent for: {text}"
+        assert res["ready"] is False, f"Must block ready until residual confirmed: {text}"
+        assert expected_residual in res["unrecognized"], f"Expected {expected_residual!r} in {res['unrecognized']!r}"
+        req_qs = [q for q in res["questions"] if q["id"].startswith("unrecognized_") and q["severity"] == "required"]
+        assert req_qs, f"Expected required popup for residual in: {text}"
+        # Confirming 'Yes' on all popups keeps residual as a comment and unblocks ready
+        ans = {q["id"]: q["options"][0]["value"] for q in res["questions"]}
+        confirmed = translate_natural_language(text, answers=ans)
+        assert confirmed["ready"] is True
+        assert f"# 未自动执行的要求: {expected_residual}" in confirmed["code"]
+        validate_script(confirmed["code"])
+
+
+def test_inline_residual_zero_false_positives_on_clean_phrases():
+    """Normal colloquial and shorthand phrases must not trigger spurious residual popups."""
+    clean_cases = [
+        "业原火痴30把",
+        "业原火贪20把",
+        "火觉醒10层 20把",
+        "困28 只打经验 23:30停",
+        "困28 2h 留500体 回庭院 关模拟器",
+        "用默认里的探索阵容，刷两小时困28",
+        "阵容用默认分组里中的探索，刷十小时困28",
+        "刷20场魂土，开御魂加成，结束后回庭院关模拟器",
+        "把结界突破券全清完，留5张券，每个目标最多打3次",
+        '打秘闻"第10层"，然后做悬赏封印',
+        "刷20场魂土，算了不用魂土了，换成神罚",
+    ]
+    for text in clean_cases:
+        res = translate_natural_language(text)
+        assert res["ok"] is True, f"Should parse cleanly: {text}"
+        assert res["unrecognized"] == [], f"Unexpected residual {res['unrecognized']!r} for: {text}"
+        validate_script(res["code"])
+
+    # Also verify standalone raid modifiers actually bound onto the raid action
+    r_raid = translate_natural_language("把结界突破券全清完，留5张券，每个目标最多打3次")
+    assert "leave 5" in r_raid["code"] and "attempts 3" in r_raid["code"]
+

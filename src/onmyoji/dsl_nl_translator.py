@@ -202,6 +202,7 @@ class ActionIntent:
     log_message: Optional[str] = None
     clear_all_tickets: bool = False
     needs_soul_choice: bool = False
+    residual_text: str = ""
 
 
 @dataclass
@@ -427,9 +428,10 @@ def _extract_explore_buffs(text: str) -> tuple[str, list[str]]:
     return text, buffs
 
 
-def _parse_stop_conditions(clause: str) -> list[tuple[str, str]]:
-    """Extract global stop conditions from a clause -> list of (en_expr, zh_expr)."""
+def _parse_stop_conditions_with_residual(clause: str) -> tuple[list[tuple[str, str]], list[str]]:
+    """Extract global stop conditions and any unmatched sub-clauses from a stop clause."""
     results: list[tuple[str, str]] = []
+    unmatched: list[str] = []
     # Split internal "或者/或"
     subparts = [p.strip() for p in re.split(r"\s*(?:或者|或是|或)\s*", clause) if p.strip()]
     for sub in subparts:
@@ -495,14 +497,31 @@ def _parse_stop_conditions(clause: str) -> list[tuple[str, str]]:
         # Resource state stops: 紫蛇皮满 / 挑战券用完 / 体力用完
         if re.search(r"(?:紫蛇皮满|蛇皮满|御魂满仓|御魂上限)", s):
             results.append(("orochi_scales >= orochi_scales_cap", "紫蛇皮满"))
+            res = _compute_action_residual(s, [r"(?:紫蛇皮满|蛇皮满|御魂满仓|御魂上限)了?"])
+            if res:
+                unmatched.append(res)
             continue
         if re.search(r"(?:挑战券用完|挑战券空|没挑战券|无挑战券)", s):
             results.append(("challenge_tickets is empty", "挑战券用完"))
+            res = _compute_action_residual(s, [r"(?:挑战券用完|挑战券空|没挑战券|无挑战券)了?"])
+            if res:
+                unmatched.append(res)
             continue
         if re.search(r"(?:体力用完|体力耗尽|体力空|没体力)", s):
             results.append(("stamina is empty", "体力用完"))
+            res = _compute_action_residual(s, [r"(?:体力用完|体力耗尽|体力空|没体力)了?"])
+            if res:
+                unmatched.append(res)
             continue
 
+        unmatched.append(sub)
+
+    return results, unmatched
+
+
+def _parse_stop_conditions(clause: str) -> list[tuple[str, str]]:
+    """Extract global stop conditions from a clause -> list of (en_expr, zh_expr)."""
+    results, _ = _parse_stop_conditions_with_residual(clause)
     return results
 
 
@@ -548,6 +567,35 @@ def _extract_inline_stop_conditions(clause: str) -> tuple[str, list[tuple[str, s
     return work.strip(), stops
 
 
+_ACTION_GLUE_RE = re.compile(
+    r"(?:"
+    r"帮我|麻烦|顺便|自动|一直|循环|反复|持续|不断|每次|每轮|每遍|每天"
+    r"|先去|再去|就去|然后|接着|之后|随后|最后|并且|而且|还有|以及|另外"
+    r"|刷满|打满|清完|清光|清掉|打完|打光|全打|全清|挂机|来点|刷点|打点|刷下|打下|挂下"
+    r"|困难|普通|副本|模式|关卡|御魂|结界|突破|任务|封印|挑战|章节|一下|一会儿|一会|一轮|一遍|一次"
+    r"|而已|就行|即可|就好|好了"
+    r"|[请去来再先就并且和与跟刷打挂跑清做开用带切换上搞整全券张怪层阵之章场把次轮遍局把将给的地得了着过吧呀啊呢嘛哦哈啦呐]"
+    r"|[，,。\.；;：:！!？\?、\(\)（）「」『』\"'~\-\s]+"
+    r")"
+)
+
+
+def _compute_action_residual(work: str, consumed_patterns: list[str]) -> str:
+    """Return meaningful unconsumed text left in an action clause, or '' if fully covered."""
+    rem = work
+    for pat in consumed_patterns:
+        rem = re.sub(pat, " ", rem)
+    kept_chunks: list[str] = []
+    for raw_chunk in re.split(r"\s+", rem):
+        chunk = raw_chunk.strip(" ，,。；;：:！!？?、()（）\"'")
+        if not chunk:
+            continue
+        probe = _ACTION_GLUE_RE.sub("", chunk)
+        if len(re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", probe)) >= 2:
+            kept_chunks.append(chunk)
+    return " ".join(kept_chunks).strip()
+
+
 def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
     """Conservatively parse a single gameplay action from a clause."""
     work = clause.strip()
@@ -557,9 +605,11 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
 
     # Simple utility actions
     if re.search(r"(?:回庭院|返回庭院|回到庭院|回主页)", work):
-        return ActionIntent(kind="return_courtyard", raw_clause=clause)
+        res = _compute_action_residual(work, [r"(?:回庭院|返回庭院|回到庭院|回主页)"])
+        return ActionIntent(kind="return_courtyard", raw_clause=clause, residual_text=res)
     if re.search(r"(?:关模拟器|关闭模拟器|退模拟器|退出模拟器|关掉模拟器)", work):
-        return ActionIntent(kind="shutdown", raw_clause=clause)
+        res = _compute_action_residual(work, [r"(?:关模拟器|关闭模拟器|退模拟器|退出模拟器|关掉模拟器)"])
+        return ActionIntent(kind="shutdown", raw_clause=clause, residual_text=res)
 
     m_wait = re.match(r"^(?:等待|等|休息|暂停)\s*(\d+(?:\.\d+)?)\s*(小时|分钟|分|秒钟|秒|h|m|s|min)$", work)
     if m_wait:
@@ -576,21 +626,33 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
     # Extract modifiers first
     until_en: Optional[str] = None
     until_zh: Optional[str] = None
+    until_residuals: list[str] = []
     m_until = re.search(r"(?:直到|刷到|打到)\s*(.+)$", work)
     if m_until:
         u_raw = m_until.group(1).strip()
         if re.search(r"(?:突破券满|券满|满券|30张券)", u_raw):
             until_en, until_zh = "tickets full", "突破券满了"
+            u_res = _compute_action_residual(u_raw, [r"(?:突破券满|券满|满券|30张券)了?"])
+            if u_res:
+                until_residuals.append(u_res)
             work = work[: m_until.start()].strip()
         elif re.search(r"(?:突破券空|券空|清完|清光|用完|打完)", u_raw):
             until_en, until_zh = "tickets empty", "突破券清零"
+            u_res = _compute_action_residual(u_raw, [r"(?:突破券空|券空|清完|清光|用完|打完)了?"])
+            if u_res:
+                until_residuals.append(u_res)
             work = work[: m_until.start()].strip()
         else:
-            stops = _parse_stop_conditions(u_raw)
+            stops, stop_unmatched = _parse_stop_conditions_with_residual(u_raw)
             if stops:
                 until_en = " or ".join(en for en, _ in stops)
                 until_zh = "或者".join(zh for _, zh in stops)
+                until_residuals.extend(stop_unmatched)
                 work = work[: m_until.start()].strip()
+
+    def _join_residual(main_res: str) -> str:
+        parts = [p for p in [main_res, *until_residuals] if p]
+        return " ".join(parts).strip()
 
     work, bonuses = _extract_bonuses(work)
     work, team = _extract_team(work)
@@ -613,7 +675,13 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
     # 1. Exploration
     if re.search(r"(?:探索|狗粮|困28|困难28|普通28|困二十八)", work):
         diff = "normal" if "普通" in work else "hard"
-        _, buffs = _extract_explore_buffs(work)
+        work_after_buffs, buffs = _extract_explore_buffs(work)
+        res = _join_residual(
+            _compute_action_residual(
+                work_after_buffs,
+                [r"(?:探索|狗粮|困难?28|普通28|困二十八|(?:28|二十八)章?)"],
+            )
+        )
         return ActionIntent(
             kind="explore",
             raw_clause=clause,
@@ -625,6 +693,7 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
             count_unit="chapters" if c_unit == "rounds" else c_unit,
             until_cond_en=until_en,
             until_cond_zh=until_zh,
+            residual_text=res,
         )
 
     # 2. Realm Raid
@@ -633,6 +702,12 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
             c_num is None
             and until_en is None
             and re.search(r"(?:清完|清光|清掉|清|打完|全打|打光)", work)
+        )
+        res = _join_residual(
+            _compute_action_residual(
+                work,
+                [r"(?:结界突破|清突破|打突破|刷突破|突破券|突破|个突|清突|结界|清光券|清完券|清券|把券清|把券打|券清完|券打完)"],
+            )
         )
         return ActionIntent(
             kind="raid",
@@ -646,6 +721,7 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
             leave_tickets=leave_tickets,
             attempts=attempts,
             clear_all_tickets=clear_all,
+            residual_text=res,
         )
 
     # 3. Soul zones
@@ -677,9 +753,20 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
     for zh_name, cmd, default_stage in soul_shortcuts:
         if zh_name in work:
             stage = default_stage
+            consumed = [
+                re.escape(zh_name),
+                r"(?:八岐大蛇|大蛇|魂土|挖土|刷土|神罚|魂王|魂十[一二]?|魂1[012]|日轮之陨|卑弥呼|日蚀|日轮|永生之海|业原火|贪之阵|嗔之阵|痴之阵)",
+            ]
             m_layer = re.search(r"([壹贰叁肆伍陆柒捌玖拾一二三四五六七八九十\d]+层|悲鸣|神罚|贪之阵|嗔之阵|痴之阵)", work)
             if m_layer:
                 stage = m_layer.group(1)
+                consumed.append(re.escape(m_layer.group(0)))
+            elif cmd == "sougenbi":
+                m_short_s = re.search(r"([贪嗔痴])(?:之阵)?", work)
+                if m_short_s:
+                    stage = f"{m_short_s.group(1)}之阵"
+                    consumed.append(re.escape(m_short_s.group(0)))
+            res = _join_residual(_compute_action_residual(work, consumed))
             return ActionIntent(
                 kind=cmd,
                 raw_clause=clause,
@@ -690,10 +777,12 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
                 count_unit="battles" if c_num is not None else None,
                 until_cond_en=until_en,
                 until_cond_zh=until_zh,
+                residual_text=res,
             )
 
     # Bare "御魂" (ambiguous dungeon/stage -> flag for clarification!)
     if "御魂" in work and not re.search(r"(?:换御魂|装备御魂|御魂满|御魂加成)", work):
+        res = _join_residual(_compute_action_residual(work, [r"御魂"]))
         return ActionIntent(
             kind="orochi",
             raw_clause=clause,
@@ -705,19 +794,24 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
             until_cond_en=until_en,
             until_cond_zh=until_zh,
             needs_soul_choice=True,
+            residual_text=res,
         )
 
     # 4. Awakening
     if re.search(r"(?:觉醒|火麒麟|风麒麟|水麒麟|雷麒麟)", work):
         elem = None
+        consumed = [r"(?:觉醒|火麒麟|风麒麟|水麒麟|雷麒麟)"]
         for zh_el, en_el in _ELEMENT_MAP.items():
             if zh_el in work:
                 elem = en_el
+                consumed.append(re.escape(zh_el))
                 break
         stage = None
         m_layer = re.search(r"([壹贰叁肆伍陆柒捌玖拾一二三四五六七八九十\d]+层)", work)
         if m_layer:
             stage = m_layer.group(1)
+            consumed.append(re.escape(m_layer.group(0)))
+        res = _join_residual(_compute_action_residual(work, consumed))
         return ActionIntent(
             kind="awaken",
             raw_clause=clause,
@@ -729,16 +823,22 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
             count_unit="battles" if c_num is not None else None,
             until_cond_en=until_en,
             until_cond_zh=until_zh,
+            residual_text=res,
         )
 
     # 5. Secret zone
     if "秘闻" in work:
+        consumed = [r"秘闻"]
         m_q = re.search(r'(["\'])(.+?)\1', work)
         stage = m_q.group(2).strip() if m_q else None
+        if m_q:
+            consumed.append(re.escape(m_q.group(0)))
         if not stage:
             m_layer = re.search(r"(第?[壹贰叁肆伍陆柒捌玖拾一二三四五六七八九十\d]+层)", work)
             if m_layer:
                 stage = m_layer.group(1)
+                consumed.append(re.escape(m_layer.group(0)))
+        res = _join_residual(_compute_action_residual(work, consumed))
         return ActionIntent(
             kind="secret",
             raw_clause=clause,
@@ -749,10 +849,12 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
             count_unit="battles" if c_num is not None else None,
             until_cond_en=until_en,
             until_cond_zh=until_zh,
+            residual_text=res,
         )
 
     # 6. Wanted quests
     if "悬赏" in work:
+        res = _join_residual(_compute_action_residual(work, [r"悬赏(?:封印)?"]))
         return ActionIntent(
             kind="wanted",
             raw_clause=clause,
@@ -762,11 +864,13 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
             count_unit="battles" if c_num is not None else None,
             until_cond_en=until_en,
             until_cond_zh=until_zh,
+            residual_text=res,
         )
 
     # 7. Shikigami challenge
     if "式神挑战" in work:
         quoted = [m.group(2).strip() for m in re.finditer(r'(["\'])(.+?)\1', work)]
+        res = _join_residual(_compute_action_residual(work, [r"式神挑战", r'(["\'])(.+?)\1']))
         return ActionIntent(
             kind="challenge",
             raw_clause=clause,
@@ -777,11 +881,13 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
             count_unit="battles" if c_num is not None else None,
             until_cond_en=until_en,
             until_cond_zh=until_zh,
+            residual_text=res,
         )
 
     # 8. Equip souls / switch team explicitly
     if re.search(r"(?:换御魂|装备御魂|切换阵容|换阵容)", work) and team:
-        return ActionIntent(kind="equip", raw_clause=clause, team=team)
+        res = _join_residual(_compute_action_residual(work, [r"(?:换御魂|装备御魂|切换阵容|换阵容)"]))
+        return ActionIntent(kind="equip", raw_clause=clause, team=team, residual_text=res)
 
     return None
 
@@ -1099,6 +1205,7 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
                 rem = (c_core[: m_keep.start()] + " " + c_core[m_keep.end() :]).strip(" ，,。")
                 if not rem or _FILLER_ONLY_RE.match(rem):
                     continue
+                c_core = rem
 
         # Whenever / event-triggered rules: "突破券满了就去清突破" / "体力不够就停" / "御魂满了就回庭院"
         m_when = re.match(
@@ -1122,17 +1229,22 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
             if added_stops:
                 mutations.append(("stop", added_stops))
             if act is None and "券" in trig_raw and re.search(r"(?:清完|清光|清掉|打完|全打|打光)", body_raw):
-                _, raid_team = _extract_team(body_raw)
+                raid_rest, raid_team = _extract_team(body_raw)
+                raid_res = _compute_action_residual(raid_rest, [r"(?:清完|清光|清掉|打完|全打|打光)"])
                 act = ActionIntent(
                     kind="raid",
                     team=raid_team,
                     until_cond_en="tickets empty",
                     until_cond_zh="券空",
                     raw_clause=c,
+                    residual_text=raid_res,
                 )
             if act is None and re.search(r"(?:停|停止|结束|收工)", body_raw):
-                act = ActionIntent(kind="stop", raw_clause=c)
+                stop_res = _compute_action_residual(body_raw, [r"(?:停止|停下来|结束|收工|停)"])
+                act = ActionIntent(kind="stop", raw_clause=c, residual_text=stop_res)
             if act is not None:
+                if act.residual_text and act.residual_text not in intent.unrecognized_clauses:
+                    intent.unrecognized_clauses.append(act.residual_text)
                 if "券" in trig_raw:
                     rule = RuleIntent(
                         trigger_en="tickets full",
@@ -1160,17 +1272,29 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
             in_finally_tail = True
             tail = m_fin.group(1).strip()
             added_fin: list[ActionIntent] = []
+            matched_util = False
             if re.search(r"(?:回庭院|返回庭院|回到庭院|回主页)", tail) and not intent.forbid_return_courtyard:
                 fa = ActionIntent(kind="return_courtyard", raw_clause=c)
                 intent.finally_actions.append(fa)
                 added_fin.append(fa)
+                matched_util = True
             if re.search(r"(?:关模拟器|关闭模拟器|退模拟器|退出模拟器|关掉模拟器)", tail) and not intent.forbid_shutdown:
                 fa = ActionIntent(kind="shutdown", raw_clause=c)
                 intent.finally_actions.append(fa)
                 added_fin.append(fa)
+                matched_util = True
+            if matched_util:
+                fin_res = _compute_action_residual(
+                    tail,
+                    [r"(?:回庭院|返回庭院|回到庭院|回主页|关模拟器|关闭模拟器|退模拟器|退出模拟器|关掉模拟器)"],
+                )
+                if fin_res and fin_res not in intent.unrecognized_clauses:
+                    intent.unrecognized_clauses.append(fin_res)
             if not added_fin:
                 act = _parse_action_from_clause(tail)
                 if act is not None:
+                    if act.residual_text and act.residual_text not in intent.unrecognized_clauses:
+                        intent.unrecognized_clauses.append(act.residual_text)
                     intent.finally_actions.append(act)
                     added_fin.append(act)
             if added_fin:
@@ -1189,6 +1313,12 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
                 intent.finally_actions.append(fa)
                 added_fin.append(fa)
             if added_fin:
+                fin_res = _compute_action_residual(
+                    c_core,
+                    [r"(?:回庭院|返回庭院|回到庭院|回主页|关模拟器|关闭模拟器|退模拟器|退出模拟器|关掉模拟器)"],
+                )
+                if fin_res and fin_res not in intent.unrecognized_clauses:
+                    intent.unrecognized_clauses.append(fin_res)
                 mutations.append(("finally", added_fin))
                 continue
 
@@ -1215,7 +1345,7 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
             r"(?:探索|狗粮|困28|困难28|普通28|困二十八|突破|个突|清突|结界|魂土|挖土|刷土|魂11|魂十一|神罚|魂王|魂12|魂十二|魂十|魂10|八岐大蛇|大蛇|日轮|卑弥呼|日蚀|永生之海|业原火|觉醒|秘闻|悬赏|式神挑战)",
             c_core,
         ):
-            stops = _parse_stop_conditions(c_core)
+            stops, unmatched_stops = _parse_stop_conditions_with_residual(c_core)
             if stops:
                 added_stops = []
                 for en_c, zh_c in stops:
@@ -1223,6 +1353,9 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
                     added_stops.append(en_c)
                 if added_stops:
                     mutations.append(("stop", added_stops))
+                for u_stop in unmatched_stops:
+                    if u_stop and u_stop not in intent.unrecognized_clauses:
+                        intent.unrecognized_clauses.append(u_stop)
                 continue
 
         # Standalone team clause FIRST (handles both original and correction like "算了还是换成常用/快刷队")
@@ -1253,6 +1386,8 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
             act = _parse_action_from_clause(c_core)
             inline_stops = []
         if act is not None:
+            if act.residual_text and act.residual_text not in intent.unrecognized_clauses:
+                intent.unrecognized_clauses.append(act.residual_text)
             added_stops = []
             for en_c, zh_c in inline_stops:
                 _upsert_stop(intent, en_c, zh_c, replace_same_cat=is_correction)
@@ -1298,15 +1433,18 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
             continue
 
         # Standalone team clause fallback
-        _, orphan_team = _extract_team(c_core)
+        team_rem, orphan_team = _extract_team(c_core)
         if orphan_team:
             ot = (orphan_team, c)
             intent.orphan_teams.append(ot)
             mutations.append(("team_orphan", ot))
+            team_res = _compute_action_residual(team_rem, [])
+            if team_res and team_res not in intent.unrecognized_clauses:
+                intent.unrecognized_clauses.append(team_res)
             continue
 
         # Standalone bonus clause attached to previous action if unambiguous
-        _, orphan_bonuses = _extract_bonuses(c_core)
+        bonus_rem, orphan_bonuses = _extract_bonuses(c_core)
         if orphan_bonuses and len(intent.main_actions) >= 1:
             target = intent.main_actions[-1]
             prev_b = list(target.bonuses)
@@ -1314,20 +1452,53 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
                 if b not in target.bonuses:
                     target.bonuses.append(b)
             mutations.append(("bonuses", (target, prev_b)))
+            bonus_res = _compute_action_residual(bonus_rem, [])
+            if bonus_res and bonus_res not in intent.unrecognized_clauses:
+                intent.unrecognized_clauses.append(bonus_res)
             continue
 
         # Standalone explore buff filter attached to single explore action
-        _, orphan_buffs = _extract_explore_buffs(c_core)
+        buff_rem, orphan_buffs = _extract_explore_buffs(c_core)
         if orphan_buffs:
             explore_acts = [a for a in intent.main_actions if a.kind == "explore"]
             if len(explore_acts) == 1:
                 prev_bf = list(explore_acts[0].buffs)
                 explore_acts[0].buffs = orphan_buffs
                 mutations.append(("buffs", (explore_acts[0], prev_bf)))
+                buff_res = _compute_action_residual(buff_rem, [])
+                if buff_res and buff_res not in intent.unrecognized_clauses:
+                    intent.unrecognized_clauses.append(buff_res)
+                continue
+
+        # Standalone raid modifiers ("留5张券" / "每个目标最多打3次") attached to latest raid action
+        m_leave_only = re.search(r"(?:留|保留)\s*(\d+)\s*张?(?:突破)?券", c_core)
+        m_att_only = re.search(r"(?:每个(?:目标)?(?:最多)?(?:打|重试|尝试)|重试|最多打|尝试)\s*(\d+)\s*次", c_core)
+        if m_leave_only or m_att_only:
+            raid_acts = [a for a in intent.main_actions if a.kind == "raid"] + [
+                r.action for r in intent.whenever_rules if r.action.kind == "raid"
+            ]
+            if raid_acts:
+                target_raid = raid_acts[-1]
+                raid_mod_rem = c_core
+                if m_leave_only:
+                    target_raid.leave_tickets = int(m_leave_only.group(1))
+                    raid_mod_rem = re.sub(r"(?:留|保留)\s*\d+\s*张?(?:突破)?券", " ", raid_mod_rem)
+                if m_att_only:
+                    target_raid.attempts = int(m_att_only.group(1))
+                    raid_mod_rem = re.sub(
+                        r"(?:每个(?:目标)?(?:最多)?(?:打|重试|尝试)|重试|最多打|尝试)\s*\d+\s*次",
+                        " ",
+                        raid_mod_rem,
+                    )
+                mod_res = _compute_action_residual(raid_mod_rem, [])
+                if mod_res and mod_res not in intent.unrecognized_clauses:
+                    intent.unrecognized_clauses.append(mod_res)
                 continue
 
         # Anything else: keep conservatively as unrecognized fragment!
-        intent.unrecognized_clauses.append(c)
+        unrec_frag = c_core.strip(" ，,。；;：:") or c
+        if unrec_frag not in intent.unrecognized_clauses:
+            intent.unrecognized_clauses.append(unrec_frag)
 
     # Deduplicate finally actions preserving order
     seen_fin: set[str] = set()
