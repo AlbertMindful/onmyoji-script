@@ -1307,33 +1307,33 @@ def _render_script(intent: ParsedIntent, should_loop: bool, output_style: str) -
 
 def _build_summary_items(intent: ParsedIntent, should_loop: bool) -> list[dict[str, str]]:
     items: list[dict[str, str]] = []
+    if intent.main_actions:
+        acts_str = "、".join(_render_action_zh(a) for a in intent.main_actions)
+        suffix = "（循环执行）" if should_loop else "（执行 1 次）"
+        items.append({"label": "执行任务", "value": f"{acts_str}{suffix}"})
+    if intent.whenever_rules:
+        rules_str = "；".join(
+            f"{r.trigger_zh}时{_render_action_zh(r.action)}" for r in intent.whenever_rules
+        )
+        items.append({"label": "条件插队", "value": rules_str})
     if intent.stop_conditions_zh:
-        items.append({"label": "总停止条件", "value": " / ".join(intent.stop_conditions_zh)})
+        items.append({"label": "停止条件", "value": " 或 ".join(intent.stop_conditions_zh)})
     meta_parts: list[str] = []
     if intent.keep_stamina is not None:
-        meta_parts.append(f"至少留 {intent.keep_stamina} 体力")
+        meta_parts.append(f"保留 {intent.keep_stamina} 体力")
     if intent.schedule_zh:
         meta_parts.append(f"{intent.schedule_zh}节奏")
     if meta_parts:
-        items.append({"label": "体力与节奏", "value": " · ".join(meta_parts)})
-    if intent.main_actions:
-        mode_str = "循环执行" if should_loop else "顺序执行 1 轮"
-        acts_str = " → ".join(_render_action_zh(a) for a in intent.main_actions)
-        items.append({"label": f"主流程（{mode_str}）", "value": acts_str})
-    if intent.whenever_rules:
-        rules_str = "；".join(
-            f"{r.trigger_zh} → {_render_action_zh(r.action)}" for r in intent.whenever_rules
-        )
-        items.append({"label": "自动触发", "value": rules_str})
+        items.append({"label": "体力 / 节奏", "value": " · ".join(meta_parts)})
     if intent.on_stamina_low:
         low_str = "、".join(_render_action_zh(a) for a in intent.on_stamina_low)
-        items.append({"label": "体力不足时", "value": low_str})
+        items.append({"label": "体力不足", "value": low_str})
     if intent.on_storage_full:
         sf_str = "、".join(_render_action_zh(a) for a in intent.on_storage_full)
-        items.append({"label": "御魂满仓时", "value": sf_str})
+        items.append({"label": "御魂已满", "value": sf_str})
     if intent.finally_actions:
         fin_str = "、".join(_render_action_zh(a) for a in intent.finally_actions)
-        items.append({"label": "结束后收尾", "value": fin_str})
+        items.append({"label": "结束后", "value": fin_str})
     return items
 
 

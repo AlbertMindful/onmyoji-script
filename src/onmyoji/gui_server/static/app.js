@@ -3421,6 +3421,7 @@
     const nlSummaryStrip = $("#nl-summary-strip");
     const nlSummaryList = $("#nl-summary-list");
     const nlStatusText = $("#nl-status-text");
+    const nlStatusDot = $("#nl-status-dot");
     const nlFloatCounter = $("#nl-float-counter");
     const btnNlBack = $("#btn-nl-back");
     const btnNlAnalyze = $("#btn-nl-analyze");
@@ -3569,7 +3570,12 @@
         nlSummaryStrip?.classList.add("hidden");
         nlFloatOverlay?.classList.add("hidden");
         nlFloatCounter?.classList.add("hidden");
-        if (nlStatusText) nlStatusText.textContent = nlInput?.value.trim() ? "待解析" : "就绪";
+        if (nlStatusDot) nlStatusDot.className = "nl-status-dot";
+        if (nlStatusText) {
+          nlStatusText.textContent = nlInput?.value.trim()
+            ? "内容已修改，点击右上角「解析」检查"
+            : "输入任务内容后，点击右上角「解析」";
+        }
         if (btnNlSaveOnly) btnNlSaveOnly.disabled = true;
         if (btnNlSaveQueue) btnNlSaveQueue.disabled = true;
         return;
@@ -3596,11 +3602,16 @@
 
       if (nlStatusText) {
         if (!res?.ok || res?.validation_error) {
-          nlStatusText.textContent = res?.validation_error || "未识别到有效指令";
+          if (nlStatusDot) nlStatusDot.className = "nl-status-dot warn";
+          nlStatusText.textContent = res?.validation_error
+            ? `${res.validation_error}，请写明具体副本或动作`
+            : "未识别到可执行任务，请写明具体副本或动作";
         } else if (!res?.ready) {
-          nlStatusText.textContent = "仍有必选项待确认";
+          if (nlStatusDot) nlStatusDot.className = "nl-status-dot warn";
+          nlStatusText.textContent = "尚有必需项未确认，点击右侧按钮继续";
         } else {
-          nlStatusText.textContent = "已就绪";
+          if (nlStatusDot) nlStatusDot.className = "nl-status-dot ready";
+          nlStatusText.textContent = "解析完成，可点击右上角「保存」或「保存并加入队列」";
         }
       }
 

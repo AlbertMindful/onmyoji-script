@@ -2985,33 +2985,53 @@ button:disabled {
 }
 
 .nl-summary-strip {
-  padding: 8px 16px;
+  padding: 12px 22px;
   border-top: 1px solid var(--hairline);
-  background: var(--glass-well);
+  background: color-mix(in srgb, var(--glass-well) 65%, transparent);
 }
 
 .nl-summary-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 12px;
-  align-items: center;
+  gap: 8px 20px;
+  align-items: baseline;
 }
 
 .nl-summary-item {
   display: inline-flex;
   align-items: baseline;
-  gap: 5px;
-  font-size: 12px;
-  line-height: 1.4;
+  gap: 7px;
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .nl-summary-label {
   color: var(--text-muted);
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 550;
 }
 
 .nl-summary-val {
   color: var(--text);
+  font-weight: 550;
+}
+
+.nl-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  opacity: 0.45;
+  flex-shrink: 0;
+  transition: background-color 180ms ease, opacity 180ms ease;
+}
+.nl-status-dot.ready {
+  background: #34c759;
+  opacity: 1;
+}
+.nl-status-dot.warn {
+  background: var(--accent);
+  opacity: 1;
 }
 
 @media (prefers-reduced-motion: reduce) {
