@@ -5,12 +5,13 @@
   const PRESETS_KEY = "onmyoji_gui_presets";
 
   const LOOKS = {
-    sky: { label: "晴空渐变", scheme: "light", themeColor: "#b0cef3" },
-    night: { label: "夜色渐变", scheme: "dark", themeColor: "#0a1731" },
-    light: { label: "纯白", scheme: "light", themeColor: "#f5f7fc" },
-    dark: { label: "纯黑", scheme: "dark", themeColor: "#000000" },
+    seiran: { label: "和风晴岚", scheme: "light", themeColor: "#c8e0ec" },
+    heian: { label: "平安夜色", scheme: "dark", themeColor: "#11182c" },
+    washi: { label: "宣纸素白", scheme: "light", themeColor: "#f7f5f0" },
+    sumi: { label: "墨韵玄黑", scheme: "dark", themeColor: "#0c0d10" },
   };
-  const LOOK_ORDER = ["sky", "night", "light", "dark"];
+  const LOOK_ORDER = ["seiran", "heian", "washi", "sumi"];
+  const LEGACY_LOOK_MAP = { sky: "seiran", night: "heian", light: "washi", dark: "sumi" };
 
   const DEFAULT_SOUL_DUNGEONS = [
     {
@@ -106,7 +107,7 @@
 
   const state = {
     token: "",
-    look: "sky",
+    look: "seiran",
     overviewTab: "all",
     snapshot: null,
     meta: {
@@ -195,7 +196,8 @@
   }
 
   function applyLook(lookKey) {
-    const key = LOOKS[lookKey] ? lookKey : "sky";
+    const mapped = LEGACY_LOOK_MAP[lookKey] || lookKey;
+    const key = LOOKS[mapped] ? mapped : "seiran";
     const meta = LOOKS[key];
     state.look = key;
     document.documentElement.setAttribute("data-look", key);
@@ -2089,7 +2091,7 @@
   async function bootstrap() {
     initToken();
     loadPresets();
-    applyLook(localStorage.getItem(LOOK_KEY) || "sky");
+    applyLook(localStorage.getItem(LOOK_KEY) || "seiran");
     bindEvents();
     syncNavIndicator();
     renderTaskGrids([], false);

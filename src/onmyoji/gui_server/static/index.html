@@ -1,15 +1,15 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-look="sky" data-scheme="light">
+<html lang="zh-CN" data-look="seiran" data-scheme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#b0cef3" />
+  <meta name="theme-color" content="#c8e0ec" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>阴阳师控制台</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/styles.css?v=4" />
+  <link rel="stylesheet" href="/styles.css?v=5" />
 </head>
 <body>
   <!-- 弥散天空渐变底与柔光层 -->
@@ -59,24 +59,24 @@
         <div class="look-picker-wrap">
           <button id="btn-look-picker" class="glass-btn full-width" aria-haspopup="true" aria-expanded="false">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-            <span id="look-label">晴空渐变</span>
+            <span id="look-label">和风晴岚</span>
           </button>
           <div id="look-popover" class="look-popover hidden" role="menu" aria-label="选择外观">
-            <button class="look-option" data-look-set="sky" role="menuitem">
-              <span class="look-swatch swatch-sky"></span>
-              <span>晴空渐变</span>
+            <button class="look-option" data-look-set="seiran" role="menuitem">
+              <span class="look-swatch swatch-seiran"></span>
+              <span>和风晴岚</span>
             </button>
-            <button class="look-option" data-look-set="night" role="menuitem">
-              <span class="look-swatch swatch-night"></span>
-              <span>夜色渐变</span>
+            <button class="look-option" data-look-set="heian" role="menuitem">
+              <span class="look-swatch swatch-heian"></span>
+              <span>平安夜色</span>
             </button>
-            <button class="look-option" data-look-set="light" role="menuitem">
-              <span class="look-swatch swatch-light"></span>
-              <span>纯白</span>
+            <button class="look-option" data-look-set="washi" role="menuitem">
+              <span class="look-swatch swatch-washi"></span>
+              <span>宣纸素白</span>
             </button>
-            <button class="look-option" data-look-set="dark" role="menuitem">
-              <span class="look-swatch swatch-dark"></span>
-              <span>纯黑</span>
+            <button class="look-option" data-look-set="sumi" role="menuitem">
+              <span class="look-swatch swatch-sumi"></span>
+              <span>墨韵玄黑</span>
             </button>
           </div>
         </div>
@@ -368,7 +368,7 @@
     <span id="toast-text"></span>
   </div>
 
-  <script src="/vim.js?v=4"></script>
-  <script src="/app.js?v=4"></script>
+  <script src="/vim.js?v=5"></script>
+  <script src="/app.js?v=5"></script>
 </body>
 </html>

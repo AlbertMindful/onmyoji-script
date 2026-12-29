@@ -1,5 +1,5 @@
 /* =========================================================================
-   阴阳师控制台 · Liquid Glass 外观体系（4 套主题：晴空渐变 / 夜色渐变 / 纯白 / 纯黑）
+   阴阳师控制台 · 原创和风液态玻璃外观（和风晴岚 / 平安夜色 / 宣纸素白 / 墨韵玄黑）
    ========================================================================= */
 
 :root {
@@ -16,139 +16,139 @@
   --radius-control: 16px;
 }
 
-/* ---------- 1. 晴空渐变（默认） ---------- */
-:root[data-look="sky"] {
-  --bg-base: linear-gradient(168deg, #8db8ec 0%, #b0cef3 30%, #d3e2f6 56%, #eef0f1 80%, #fbeedd 100%);
-  --glow-1: radial-gradient(ellipse at 82% 8%, rgba(255, 253, 244, 0.90), transparent 60%);
-  --glow-2: radial-gradient(ellipse at 8% 55%, rgba(127, 180, 238, 0.45), transparent 58%);
-  --glow-3: radial-gradient(ellipse at 88% 96%, rgba(255, 211, 160, 0.56), transparent 60%);
-  --glow-4: radial-gradient(ellipse at 44% 76%, rgba(195, 212, 248, 0.40), transparent 58%);
+/* ---------- 1. 和风晴岚（默认：青岚晨雾 + 淡樱微霞） ---------- */
+:root[data-look="seiran"] {
+  --bg-base: linear-gradient(154deg, #b6d6e2 0%, #d2e4ec 34%, #eaeff2 64%, #f6ebea 86%, #f8efe4 100%);
+  --glow-1: radial-gradient(ellipse at 84% 12%, rgba(255, 226, 230, 0.72), transparent 58%);
+  --glow-2: radial-gradient(ellipse at 12% 48%, rgba(146, 202, 212, 0.38), transparent 56%);
+  --glow-3: radial-gradient(ellipse at 80% 92%, rgba(246, 218, 184, 0.48), transparent 58%);
+  --glow-4: radial-gradient(ellipse at 36% 84%, rgba(212, 224, 240, 0.36), transparent 54%);
 
-  --text: #171a24;
-  --text-secondary: #3d445a;
-  --text-muted: #58607a;
+  --text: #1c1e24;
+  --text-secondary: #434957;
+  --text-muted: #606778;
 
-  --glass-bg: rgba(255, 255, 255, 0.50);
-  --glass-bg-strong: rgba(255, 255, 255, 0.72);
-  --glass-bg-hover: rgba(255, 255, 255, 0.78);
-  --glass-tile-lit: rgba(255, 255, 255, 0.84);
-  --glass-well: rgba(255, 255, 255, 0.44);
-  --glass-popover: rgba(248, 250, 255, 0.92);
-  --glass-control: rgba(255, 255, 255, 0.64);
-  --glass-control-hover: rgba(255, 255, 255, 0.92);
+  --glass-bg: rgba(255, 253, 250, 0.52);
+  --glass-bg-strong: rgba(255, 254, 252, 0.74);
+  --glass-bg-hover: rgba(255, 254, 252, 0.80);
+  --glass-tile-lit: rgba(255, 254, 252, 0.88);
+  --glass-well: rgba(252, 250, 248, 0.46);
+  --glass-popover: rgba(252, 251, 249, 0.93);
+  --glass-control: rgba(255, 254, 252, 0.66);
+  --glass-control-hover: rgba(255, 255, 255, 0.94);
 
-  --rim-border: rgba(255, 255, 255, 0.72);
-  --rim-inset: inset 1px 1px 0 rgba(255, 255, 255, 0.92), inset -1px -1px 0 rgba(255, 255, 255, 0.42), inset 0 10px 24px rgba(255, 255, 255, 0.24);
-  --hairline: rgba(52, 62, 112, 0.12);
-  --shadow-glass: 0 12px 32px rgba(60, 70, 130, 0.11), 0 2px 8px rgba(60, 70, 130, 0.06);
-  --shadow-lift: 0 18px 40px rgba(60, 70, 130, 0.16), 0 4px 12px rgba(60, 70, 130, 0.08);
-  --shadow-modal: 0 28px 72px rgba(36, 46, 96, 0.24);
+  --rim-border: rgba(255, 255, 255, 0.76);
+  --rim-inset: inset 1px 1px 0 rgba(255, 255, 255, 0.94), inset -1px -1px 0 rgba(255, 255, 255, 0.42), inset 0 10px 24px rgba(255, 255, 255, 0.22);
+  --hairline: rgba(46, 62, 82, 0.11);
+  --shadow-glass: 0 12px 30px rgba(46, 68, 92, 0.10), 0 2px 8px rgba(46, 68, 92, 0.05);
+  --shadow-lift: 0 18px 38px rgba(46, 68, 92, 0.15), 0 4px 12px rgba(46, 68, 92, 0.07);
+  --shadow-modal: 0 28px 72px rgba(32, 46, 68, 0.22);
 
-  --tile-tint: rgba(58, 70, 140, 0.10);
-  --icon-disc-off: rgba(58, 70, 140, 0.11);
-  --icon-fg-off: #353d56;
-  --icon-disc-on: #1a1d26;
+  --tile-tint: rgba(46, 68, 96, 0.09);
+  --icon-disc-off: rgba(46, 68, 96, 0.10);
+  --icon-fg-off: #384456;
+  --icon-disc-on: #1e232c;
   --icon-fg-on: #ffffff;
-  --check-bg: #4f5dc4;
+  --check-bg: #3b5f8f;
   --check-fg: #ffffff;
 
-  --pill-bg: linear-gradient(180deg, #23262f 0%, #14161c 100%);
+  --pill-bg: linear-gradient(180deg, #272c36 0%, #171a22 100%);
   --pill-fg: #ffffff;
 
-  --go-bg: linear-gradient(180deg, #5a68cf 0%, #4553b6 100%);
-  --go-hover: #5a68cf;
+  --go-bg: linear-gradient(180deg, #476ea3 0%, #335584 100%);
+  --go-hover: #476ea3;
   --go-fg: #ffffff;
-  --go-shadow: 0 8px 22px rgba(79, 93, 196, 0.34);
+  --go-shadow: 0 8px 22px rgba(59, 95, 143, 0.32);
 
-  --accent: #4f5dc4;
-  --accent-soft: rgba(79, 93, 196, 0.13);
-  --gold: #b47318;
-  --ok: #1d6943;
-  --ok-soft: rgba(52, 160, 104, 0.15);
-  --warn: #9a4d09;
-  --warn-soft: rgba(217, 119, 6, 0.15);
-  --danger: #b5322a;
-  --danger-soft: rgba(214, 84, 70, 0.14);
+  --accent: #3b5f8f;
+  --accent-soft: rgba(59, 95, 143, 0.13);
+  --gold: #a96d24;
+  --ok: #1f7354;
+  --ok-soft: rgba(40, 148, 108, 0.14);
+  --warn: #9a5214;
+  --warn-soft: rgba(212, 124, 24, 0.14);
+  --danger: #b83b36;
+  --danger-soft: rgba(204, 72, 66, 0.14);
 
-  --switch-track: rgba(40, 48, 90, 0.18);
-  --switch-on: #4f5dc4;
+  --switch-track: rgba(46, 62, 84, 0.18);
+  --switch-on: #3b5f8f;
   --switch-knob: #ffffff;
-  --scrim: rgba(34, 42, 78, 0.34);
+  --scrim: rgba(28, 38, 56, 0.32);
 
-  --tok-comment: #7d8aa4;
-  --tok-string: #157347;
-  --tok-keyword: #6d28d9;
-  --tok-cond: #c2410c;
-  --tok-repeat: #be123c;
-  --tok-action: #2563eb;
-  --tok-state: #0f766e;
-  --tok-modifier: #b45309;
-  --tok-number: #c2410c;
-  --tok-op: #0284c7;
-  --tok-class: #7e22ce;
-  --tok-func: #4338ca;
+  --tok-comment: #7d889c;
+  --tok-string: #1b734e;
+  --tok-keyword: #6a3ab8;
+  --tok-cond: #bc4b1a;
+  --tok-repeat: #b8294a;
+  --tok-action: #295eb8;
+  --tok-state: #14746f;
+  --tok-modifier: #a65a17;
+  --tok-number: #bc4b1a;
+  --tok-op: #0e77a8;
+  --tok-class: #7c2fb5;
+  --tok-func: #3c46b2;
 }
 
-/* ---------- 2. 夜色渐变 ---------- */
-:root[data-look="night"] {
-  --bg-base: linear-gradient(168deg, #050916 0%, #0a1731 30%, #12294e 56%, #22436b 80%, #3f668f 100%);
-  --glow-1: radial-gradient(ellipse at 82% 8%, rgba(185, 204, 244, 0.24), transparent 58%);
-  --glow-2: radial-gradient(ellipse at 8% 55%, rgba(23, 128, 154, 0.24), transparent 56%);
-  --glow-3: radial-gradient(ellipse at 88% 96%, rgba(243, 210, 172, 0.22), transparent 58%);
-  --glow-4: radial-gradient(ellipse at 44% 76%, rgba(63, 95, 180, 0.20), transparent 56%);
+/* ---------- 2. 平安夜色（京夜墨蓝 + 灯火微朱） ---------- */
+:root[data-look="heian"] {
+  --bg-base: linear-gradient(154deg, #090c18 0%, #11182c 36%, #1b2440 68%, #282c4a 100%);
+  --glow-1: radial-gradient(ellipse at 82% 14%, rgba(168, 196, 232, 0.20), transparent 56%);
+  --glow-2: radial-gradient(ellipse at 14% 72%, rgba(214, 96, 84, 0.16), transparent 54%);
+  --glow-3: radial-gradient(ellipse at 68% 92%, rgba(228, 182, 118, 0.16), transparent 56%);
+  --glow-4: radial-gradient(ellipse at 24% 20%, rgba(74, 108, 168, 0.18), transparent 54%);
 
-  --text: #f5f2eb;
-  --text-secondary: #cfd6e6;
-  --text-muted: #9ea8be;
+  --text: #f3efe8;
+  --text-secondary: #cbcfe0;
+  --text-muted: #989fb6;
 
-  --glass-bg: rgba(18, 28, 54, 0.44);
-  --glass-bg-strong: rgba(24, 38, 70, 0.64);
-  --glass-bg-hover: rgba(34, 52, 92, 0.62);
-  --glass-tile-lit: rgba(255, 248, 232, 0.14);
-  --glass-well: rgba(10, 18, 36, 0.46);
-  --glass-popover: rgba(17, 26, 46, 0.92);
+  --glass-bg: rgba(20, 26, 48, 0.48);
+  --glass-bg-strong: rgba(28, 35, 62, 0.68);
+  --glass-bg-hover: rgba(38, 46, 78, 0.66);
+  --glass-tile-lit: rgba(252, 240, 224, 0.13);
+  --glass-well: rgba(12, 16, 32, 0.50);
+  --glass-popover: rgba(20, 24, 42, 0.93);
   --glass-control: rgba(255, 255, 255, 0.09);
   --glass-control-hover: rgba(255, 255, 255, 0.16);
 
-  --rim-border: rgba(255, 250, 240, 0.16);
-  --rim-inset: inset 1px 1px 0 rgba(255, 250, 240, 0.28), inset -1px -1px 0 rgba(255, 250, 240, 0.09), inset 0 10px 22px rgba(255, 248, 232, 0.05);
+  --rim-border: rgba(252, 242, 230, 0.15);
+  --rim-inset: inset 1px 1px 0 rgba(252, 244, 234, 0.24), inset -1px -1px 0 rgba(252, 244, 234, 0.08), inset 0 10px 22px rgba(252, 240, 224, 0.04);
   --hairline: rgba(255, 255, 255, 0.10);
-  --shadow-glass: 0 14px 36px rgba(2, 6, 18, 0.42), 0 2px 10px rgba(2, 6, 18, 0.24);
-  --shadow-lift: 0 20px 44px rgba(2, 6, 18, 0.56);
-  --shadow-modal: 0 28px 72px rgba(0, 0, 0, 0.64);
+  --shadow-glass: 0 14px 36px rgba(4, 6, 16, 0.46), 0 2px 10px rgba(4, 6, 16, 0.26);
+  --shadow-lift: 0 20px 44px rgba(4, 6, 16, 0.58);
+  --shadow-modal: 0 28px 72px rgba(0, 0, 0, 0.68);
 
-  --tile-tint: rgba(255, 255, 255, 0.12);
-  --icon-disc-off: rgba(255, 255, 255, 0.12);
-  --icon-fg-off: #dce2f0;
-  --icon-disc-on: #fbf8f1;
-  --icon-fg-on: #15181f;
-  --check-bg: #e6c283;
-  --check-fg: #221a0c;
+  --tile-tint: rgba(255, 255, 255, 0.11);
+  --icon-disc-off: rgba(255, 255, 255, 0.11);
+  --icon-fg-off: #d7dce9;
+  --icon-disc-on: #f8f3ea;
+  --icon-fg-on: #181a24;
+  --check-bg: #e2b170;
+  --check-fg: #21160a;
 
-  --pill-bg: linear-gradient(180deg, #fbf8f1 0%, #e9e4d8 100%);
-  --pill-fg: #15181f;
+  --pill-bg: linear-gradient(180deg, #f8f3ea 0%, #e5ddd0 100%);
+  --pill-fg: #181a24;
 
-  --go-bg: linear-gradient(180deg, #f6dfae 0%, #e3bd7b 100%);
-  --go-hover: #f6dfae;
-  --go-fg: #221a0c;
-  --go-shadow: 0 8px 24px rgba(230, 194, 131, 0.28);
+  --go-bg: linear-gradient(180deg, #ebb97a 0%, #d19652 100%);
+  --go-hover: #ebb97a;
+  --go-fg: #211509;
+  --go-shadow: 0 8px 24px rgba(218, 162, 94, 0.28);
 
-  --accent: #f0cd90;
-  --accent-soft: rgba(240, 205, 144, 0.16);
-  --gold: #f0cd90;
-  --ok: #9fd9b4;
-  --ok-soft: rgba(159, 217, 180, 0.16);
-  --warn: #f0cd90;
-  --warn-soft: rgba(240, 205, 144, 0.16);
-  --danger: #ffb0a6;
-  --danger-soft: rgba(244, 161, 150, 0.16);
+  --accent: #e6b87c;
+  --accent-soft: rgba(230, 184, 124, 0.16);
+  --gold: #e6b87c;
+  --ok: #96d4b2;
+  --ok-soft: rgba(150, 212, 178, 0.16);
+  --warn: #ebb97a;
+  --warn-soft: rgba(235, 185, 122, 0.16);
+  --danger: #f5a09a;
+  --danger-soft: rgba(245, 160, 154, 0.16);
 
   --switch-track: rgba(255, 255, 255, 0.18);
-  --switch-on: #e6c283;
-  --switch-knob: #fdfbf6;
-  --scrim: rgba(0, 0, 0, 0.56);
+  --switch-on: #e2b170;
+  --switch-knob: #fcf9f2;
+  --scrim: rgba(4, 6, 14, 0.58);
 
-  --tok-comment: #7d8aa8;
+  --tok-comment: #7f8aa6;
   --tok-string: #a6e3a1;
   --tok-keyword: #c6a0f6;
   --tok-cond: #f5a97f;
@@ -162,136 +162,136 @@
   --tok-func: #b7bdf8;
 }
 
-/* ---------- 3. 纯白 ---------- */
-:root[data-look="light"] {
-  --bg-base: #f5f7fc;
+/* ---------- 3. 宣纸素白 ---------- */
+:root[data-look="washi"] {
+  --bg-base: #f7f5f0;
   --glow-1: none;
   --glow-2: none;
   --glow-3: none;
   --glow-4: none;
 
-  --text: #171a24;
-  --text-secondary: #3d445a;
-  --text-muted: #666e85;
+  --text: #1d1c1a;
+  --text-secondary: #494640;
+  --text-muted: #706b62;
 
-  --glass-bg: rgba(255, 255, 255, 0.88);
-  --glass-bg-strong: #ffffff;
+  --glass-bg: rgba(255, 254, 251, 0.90);
+  --glass-bg-strong: #fffefb;
   --glass-bg-hover: #ffffff;
   --glass-tile-lit: #ffffff;
-  --glass-well: #eef1f8;
-  --glass-popover: #ffffff;
-  --glass-control: #ffffff;
-  --glass-control-hover: #f8faff;
+  --glass-well: #efece5;
+  --glass-popover: #fffefb;
+  --glass-control: #fffefb;
+  --glass-control-hover: #f9f7f2;
 
-  --rim-border: rgba(52, 62, 112, 0.11);
-  --rim-inset: inset 1px 1px 0 rgba(255, 255, 255, 0.95);
-  --hairline: rgba(52, 62, 112, 0.10);
-  --shadow-glass: 0 8px 24px rgba(52, 62, 112, 0.06), 0 1px 3px rgba(52, 62, 112, 0.05);
-  --shadow-lift: 0 14px 32px rgba(52, 62, 112, 0.10);
-  --shadow-modal: 0 24px 60px rgba(24, 32, 72, 0.18);
+  --rim-border: rgba(78, 70, 58, 0.12);
+  --rim-inset: inset 1px 1px 0 rgba(255, 255, 255, 0.96);
+  --hairline: rgba(78, 70, 58, 0.10);
+  --shadow-glass: 0 8px 22px rgba(68, 60, 48, 0.06), 0 1px 3px rgba(68, 60, 48, 0.05);
+  --shadow-lift: 0 14px 30px rgba(68, 60, 48, 0.10);
+  --shadow-modal: 0 24px 60px rgba(42, 36, 28, 0.18);
 
-  --tile-tint: rgba(40, 52, 100, 0.08);
-  --icon-disc-off: rgba(40, 52, 100, 0.09);
-  --icon-fg-off: #3d445a;
-  --icon-disc-on: #1a1d26;
-  --icon-fg-on: #ffffff;
-  --check-bg: #4f5dc4;
+  --tile-tint: rgba(72, 64, 52, 0.08);
+  --icon-disc-off: rgba(72, 64, 52, 0.09);
+  --icon-fg-off: #494640;
+  --icon-disc-on: #23211e;
+  --icon-fg-on: #fffefb;
+  --check-bg: #3d567c;
   --check-fg: #ffffff;
 
-  --pill-bg: linear-gradient(180deg, #23262f 0%, #14161c 100%);
-  --pill-fg: #ffffff;
+  --pill-bg: linear-gradient(180deg, #2b2926 0%, #1a1917 100%);
+  --pill-fg: #fffefb;
 
-  --go-bg: linear-gradient(180deg, #5a68cf 0%, #4553b6 100%);
-  --go-hover: #5a68cf;
+  --go-bg: linear-gradient(180deg, #47648f 0%, #344d73 100%);
+  --go-hover: #47648f;
   --go-fg: #ffffff;
-  --go-shadow: 0 8px 20px rgba(79, 93, 196, 0.28);
+  --go-shadow: 0 8px 20px rgba(61, 86, 124, 0.26);
 
-  --accent: #4f5dc4;
-  --accent-soft: rgba(79, 93, 196, 0.11);
-  --gold: #b47318;
-  --ok: #1d6943;
-  --ok-soft: rgba(52, 160, 104, 0.13);
-  --warn: #8a4306;
-  --warn-soft: rgba(217, 119, 6, 0.13);
-  --danger: #a93227;
-  --danger-soft: rgba(214, 84, 70, 0.12);
+  --accent: #3d567c;
+  --accent-soft: rgba(61, 86, 124, 0.11);
+  --gold: #a36a1f;
+  --ok: #207050;
+  --ok-soft: rgba(40, 148, 108, 0.13);
+  --warn: #8f4b10;
+  --warn-soft: rgba(212, 124, 24, 0.13);
+  --danger: #ad3730;
+  --danger-soft: rgba(204, 72, 66, 0.12);
 
-  --switch-track: rgba(40, 48, 90, 0.18);
-  --switch-on: #4f5dc4;
+  --switch-track: rgba(72, 64, 52, 0.18);
+  --switch-on: #3d567c;
   --switch-knob: #ffffff;
-  --scrim: rgba(24, 30, 56, 0.28);
+  --scrim: rgba(34, 30, 24, 0.28);
 
-  --tok-comment: #94a3b8;
-  --tok-string: #15803d;
-  --tok-keyword: #7c3aed;
-  --tok-cond: #c2410c;
-  --tok-repeat: #be123c;
-  --tok-action: #2563eb;
-  --tok-state: #0f766e;
-  --tok-modifier: #b45309;
-  --tok-number: #d97706;
-  --tok-op: #0284c7;
-  --tok-class: #9333ea;
-  --tok-func: #4338ca;
+  --tok-comment: #8c867c;
+  --tok-string: #1b734e;
+  --tok-keyword: #6a3ab8;
+  --tok-cond: #bc4b1a;
+  --tok-repeat: #b8294a;
+  --tok-action: #295eb8;
+  --tok-state: #14746f;
+  --tok-modifier: #a65a17;
+  --tok-number: #bc4b1a;
+  --tok-op: #0e77a8;
+  --tok-class: #7c2fb5;
+  --tok-func: #3c46b2;
 }
 
-/* ---------- 4. 纯黑 ---------- */
-:root[data-look="dark"] {
-  --bg-base: #000000;
+/* ---------- 4. 墨韵玄黑 ---------- */
+:root[data-look="sumi"] {
+  --bg-base: #0c0d10;
   --glow-1: none;
   --glow-2: none;
   --glow-3: none;
   --glow-4: none;
 
-  --text: #f5f2eb;
-  --text-secondary: #c5ccdc;
-  --text-muted: #8f97aa;
+  --text: #f2efe9;
+  --text-secondary: #c4c7d2;
+  --text-muted: #8d92a2;
 
-  --glass-bg: rgba(24, 26, 32, 0.88);
-  --glass-bg-strong: rgba(34, 36, 44, 0.94);
-  --glass-bg-hover: rgba(44, 47, 58, 0.94);
-  --glass-tile-lit: rgba(52, 54, 66, 0.96);
-  --glass-well: #14161b;
-  --glass-popover: #1c1e26;
+  --glass-bg: rgba(24, 25, 30, 0.90);
+  --glass-bg-strong: rgba(34, 35, 42, 0.95);
+  --glass-bg-hover: rgba(44, 46, 54, 0.96);
+  --glass-tile-lit: rgba(50, 52, 62, 0.96);
+  --glass-well: #15161b;
+  --glass-popover: #1c1d24;
   --glass-control: rgba(255, 255, 255, 0.08);
   --glass-control-hover: rgba(255, 255, 255, 0.14);
 
-  --rim-border: rgba(255, 255, 255, 0.12);
-  --rim-inset: inset 1px 1px 0 rgba(255, 252, 245, 0.16), inset -1px -1px 0 rgba(255, 255, 255, 0.04);
+  --rim-border: rgba(255, 250, 242, 0.12);
+  --rim-inset: inset 1px 1px 0 rgba(255, 250, 242, 0.15), inset -1px -1px 0 rgba(255, 255, 255, 0.04);
   --hairline: rgba(255, 255, 255, 0.09);
-  --shadow-glass: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --shadow-glass: 0 12px 32px rgba(0, 0, 0, 0.56);
   --shadow-lift: 0 18px 42px rgba(0, 0, 0, 0.72);
   --shadow-modal: 0 28px 72px rgba(0, 0, 0, 0.85);
 
   --tile-tint: rgba(255, 255, 255, 0.10);
   --icon-disc-off: rgba(255, 255, 255, 0.10);
-  --icon-fg-off: #c5ccdc;
-  --icon-disc-on: #fbf8f1;
-  --icon-fg-on: #15181f;
-  --check-bg: #e6c283;
-  --check-fg: #221a0c;
+  --icon-fg-off: #c4c7d2;
+  --icon-disc-on: #f5f0e7;
+  --icon-fg-on: #15161c;
+  --check-bg: #dfb070;
+  --check-fg: #211509;
 
-  --pill-bg: linear-gradient(180deg, #fbf8f1 0%, #e9e4d8 100%);
-  --pill-fg: #15181f;
+  --pill-bg: linear-gradient(180deg, #f5f0e7 0%, #e2dacd 100%);
+  --pill-fg: #15161c;
 
-  --go-bg: linear-gradient(180deg, #f6dfae 0%, #e3bd7b 100%);
-  --go-hover: #f6dfae;
-  --go-fg: #221a0c;
-  --go-shadow: 0 8px 22px rgba(230, 194, 131, 0.22);
+  --go-bg: linear-gradient(180deg, #e7b87a 0%, #cd924f 100%);
+  --go-hover: #e7b87a;
+  --go-fg: #211509;
+  --go-shadow: 0 8px 22px rgba(216, 158, 92, 0.24);
 
-  --accent: #f0cd90;
-  --accent-soft: rgba(240, 205, 144, 0.14);
-  --gold: #f0cd90;
-  --ok: #9fd9b4;
-  --ok-soft: rgba(159, 217, 180, 0.15);
-  --warn: #f0cd90;
-  --warn-soft: rgba(240, 205, 144, 0.15);
-  --danger: #ffb0a6;
-  --danger-soft: rgba(244, 161, 150, 0.15);
+  --accent: #e5b77c;
+  --accent-soft: rgba(229, 183, 124, 0.15);
+  --gold: #e5b77c;
+  --ok: #96d4b2;
+  --ok-soft: rgba(150, 212, 178, 0.15);
+  --warn: #e7b87a;
+  --warn-soft: rgba(231, 184, 122, 0.15);
+  --danger: #f5a09a;
+  --danger-soft: rgba(245, 160, 154, 0.15);
 
   --switch-track: rgba(255, 255, 255, 0.16);
-  --switch-on: #e6c283;
-  --switch-knob: #fdfbf6;
+  --switch-on: #dfb070;
+  --switch-knob: #fbf8f2;
   --scrim: rgba(0, 0, 0, 0.72);
 
   --tok-comment: #6b7390;
@@ -563,10 +563,10 @@ button, input, select, textarea {
   border: 1px solid var(--hairline);
   flex-shrink: 0;
 }
-.swatch-sky { background: linear-gradient(145deg, #8db8ec, #fbeedd); }
-.swatch-night { background: linear-gradient(145deg, #0a1731, #3f668f); }
-.swatch-light { background: #ffffff; }
-.swatch-dark { background: #14161c; }
+.swatch-seiran { background: linear-gradient(145deg, #b6d6e2, #f6ebea); }
+.swatch-heian { background: linear-gradient(145deg, #0e1426, #323454); }
+.swatch-washi { background: #f7f5f0; }
+.swatch-sumi { background: #121318; }
 
 /* ---------- 主区域与页头 ---------- */
 .main-area {
