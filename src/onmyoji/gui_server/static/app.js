@@ -419,7 +419,7 @@
   // ------------------------------------------------------------------
   // 三列 Liquid Glass 任务磁贴网格（点卡片勾选，点 > 改参数）
   // ------------------------------------------------------------------
-  function buildTaskTile({ iconHtml, title, desc, selectedCount, onToggle, onConfigure }) {
+  function buildTaskTile({ iconHtml, title, desc, selectedCount, onToggle, onConfigure, contextItems }) {
     const tile = document.createElement("div");
     tile.className = `task-tile${selectedCount > 0 ? " selected" : ""}`;
     tile.setAttribute("role", "button");
@@ -464,7 +464,12 @@
     tile.addEventListener("click", onToggle);
     tile.addEventListener("contextmenu", (ev) => {
       ev.preventDefault();
-      onConfigure();
+      ev.stopPropagation();
+      const menuItems =
+        Array.isArray(contextItems) && contextItems.length
+          ? contextItems
+          : [{ label: "调整参数", onSelect: onConfigure }];
+      openContextMenu(ev.clientX, ev.clientY, menuItems, tile);
     });
     tile.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" || ev.key === " ") {
@@ -541,6 +546,43 @@
             openTaskConfigModal(item.type, null, getTaskPreset(item.type));
           }
         },
+        contextItems: [
+          {
+            label: "调整参数",
+            onSelect: () => {
+              if (matches.length === 1) {
+                openTaskConfigModal(item.type, matches[0].idx, matches[0].task.config || {});
+              } else {
+                openTaskConfigModal(item.type, null, getTaskPreset(item.type));
+              }
+            },
+          },
+          { separator: true },
+          matches.length === 0
+            ? {
+                label: "加入执行队列",
+                disabled: isRunning,
+                onSelect: async () => {
+                  const preset = getTaskPreset(item.type);
+                  if (item.type === "equip_souls" && !preset.team_name) {
+                    openTaskConfigModal(item.type, null, preset);
+                    return;
+                  }
+                  await addTaskToQueue(item.type, preset);
+                },
+              }
+            : matches.length === 1
+              ? {
+                  label: "移出执行队列",
+                  danger: true,
+                  disabled: isRunning,
+                  onSelect: () => deleteTask(matches[0].idx, true),
+                }
+              : {
+                  label: `查看已选队列 (${matches.length})`,
+                  onSelect: () => switchOverviewTab("selected"),
+                },
+        ],
       });
 
       (item.group === "daily" ? dailyGrid : otherGrid).append(tile);
@@ -591,6 +633,33 @@
           switchView("scripts");
           selectScript(script.name);
         },
+        contextItems: [
+          {
+            label: "编辑脚本",
+            onSelect: () => {
+              switchView("scripts");
+              selectScript(script.name);
+            },
+          },
+          { separator: true },
+          matches.length === 0
+            ? {
+                label: "加入执行队列",
+                disabled: isRunning,
+                onSelect: () => addTaskToQueue("custom_script", { name: script.name }),
+              }
+            : matches.length === 1
+              ? {
+                  label: "移出执行队列",
+                  danger: true,
+                  disabled: isRunning,
+                  onSelect: () => deleteTask(matches[0].idx, true),
+                }
+              : {
+                  label: `查看已选队列 (${matches.length})`,
+                  onSelect: () => switchOverviewTab("selected"),
+                },
+        ],
       });
       scriptGrid.append(tile);
     });
@@ -731,7 +800,42 @@
 
       row.addEventListener("contextmenu", (ev) => {
         ev.preventDefault();
-        openRowConfig();
+        ev.stopPropagation();
+        const curTask = (state.snapshot?.tasks || [])[idx] || task;
+        const runningNow = Boolean(state.snapshot?.is_running);
+        openContextMenu(
+          ev.clientX,
+          ev.clientY,
+          [
+            {
+              label: curTask.task_type === "custom_script" ? "编辑脚本" : "编辑参数",
+              onSelect: openRowConfig,
+            },
+            {
+              label: "再加一项相同配置",
+              disabled: runningNow,
+              onSelect: () => addTaskToQueue(curTask.task_type, curTask.config || {}),
+            },
+            {
+              label: "上移",
+              disabled: runningNow || idx === 0,
+              onSelect: () => moveTask(idx, -1),
+            },
+            {
+              label: "下移",
+              disabled: runningNow || idx === tasks.length - 1,
+              onSelect: () => moveTask(idx, 1),
+            },
+            { separator: true },
+            {
+              label: "移出队列",
+              danger: true,
+              disabled: runningNow,
+              onSelect: () => deleteTask(idx, false),
+            },
+          ],
+          row
+        );
       });
 
       const editBtn = document.createElement("button");
@@ -2350,6 +2454,7 @@
       btn.type = "button";
       btn.className = `context-menu-item${item.danger ? " danger" : ""}`;
       btn.setAttribute("role", "menuitem");
+      btn.disabled = Boolean(item.disabled);
       const labelEl = document.createElement("span");
       labelEl.textContent = item.label;
       btn.append(labelEl);
@@ -2361,6 +2466,7 @@
       }
       btn.addEventListener("click", (ev) => {
         ev.stopPropagation();
+        if (btn.disabled) return;
         hideContextMenu();
         item.onSelect?.();
       });

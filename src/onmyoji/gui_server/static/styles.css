@@ -1085,7 +1085,8 @@ button:disabled {
   transition: transform 180ms var(--ease-spring), background-color 200ms ease, box-shadow 200ms ease;
 }
 
-.task-tile:hover {
+.task-tile:hover,
+.task-tile.context-open {
   background: var(--glass-bg-hover);
   box-shadow: var(--rim-inset), var(--shadow-lift);
   transform: translateY(-2px);
@@ -1254,7 +1255,8 @@ button:disabled {
   animation: item-enter 200ms var(--ease-spring) both;
 }
 
-.queue-item:hover {
+.queue-item:hover,
+.queue-item.context-open {
   background: var(--glass-bg-hover);
 }
 
@@ -2552,6 +2554,11 @@ button:disabled {
 
 .context-menu-item:hover:not(:disabled) {
   background: var(--tile-tint);
+}
+
+.context-menu-item:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 
 .context-menu-item.danger {
