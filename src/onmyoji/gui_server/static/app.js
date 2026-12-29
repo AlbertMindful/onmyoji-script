@@ -454,7 +454,7 @@
     const chev = document.createElement("button");
     chev.type = "button";
     chev.className = "tile-chevron";
-    chev.title = "调整参数";
+    chev.title = "设置";
     chev.innerHTML = ICONS.chevron;
     chev.addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -468,7 +468,7 @@
       const menuItems =
         Array.isArray(contextItems) && contextItems.length
           ? contextItems
-          : [{ label: "调整参数", onSelect: onConfigure }];
+          : [{ label: "设置", onSelect: onConfigure }];
       openContextMenu(ev.clientX, ev.clientY, menuItems, tile);
     });
     tile.addEventListener("keydown", (ev) => {
@@ -548,7 +548,7 @@
         },
         contextItems: [
           {
-            label: "调整参数",
+            label: "设置",
             onSelect: () => {
               if (matches.length === 1) {
                 openTaskConfigModal(item.type, matches[0].idx, matches[0].task.config || {});
@@ -560,7 +560,7 @@
           { separator: true },
           matches.length === 0
             ? {
-                label: "加入执行队列",
+                label: "加入队列",
                 disabled: isRunning,
                 onSelect: async () => {
                   const preset = getTaskPreset(item.type);
@@ -573,13 +573,13 @@
               }
             : matches.length === 1
               ? {
-                  label: "移出执行队列",
+                  label: "移出队列",
                   danger: true,
                   disabled: isRunning,
                   onSelect: () => deleteTask(matches[0].idx, true),
                 }
               : {
-                  label: `查看已选队列 (${matches.length})`,
+                  label: `查看已选 (${matches.length})`,
                   onSelect: () => switchOverviewTab("selected"),
                 },
         ],
@@ -635,7 +635,7 @@
         },
         contextItems: [
           {
-            label: "编辑脚本",
+            label: "编辑",
             onSelect: () => {
               switchView("scripts");
               selectScript(script.name);
@@ -644,19 +644,19 @@
           { separator: true },
           matches.length === 0
             ? {
-                label: "加入执行队列",
+                label: "加入队列",
                 disabled: isRunning,
                 onSelect: () => addTaskToQueue("custom_script", { name: script.name }),
               }
             : matches.length === 1
               ? {
-                  label: "移出执行队列",
+                  label: "移出队列",
                   danger: true,
                   disabled: isRunning,
                   onSelect: () => deleteTask(matches[0].idx, true),
                 }
               : {
-                  label: `查看已选队列 (${matches.length})`,
+                  label: `查看已选 (${matches.length})`,
                   onSelect: () => switchOverviewTab("selected"),
                 },
         ],
@@ -808,11 +808,11 @@
           ev.clientY,
           [
             {
-              label: curTask.task_type === "custom_script" ? "编辑脚本" : "编辑参数",
+              label: curTask.task_type === "custom_script" ? "编辑" : "设置",
               onSelect: openRowConfig,
             },
             {
-              label: "再加一项相同配置",
+              label: "复制",
               disabled: runningNow,
               onSelect: () => addTaskToQueue(curTask.task_type, curTask.config || {}),
             },
@@ -828,7 +828,7 @@
             },
             { separator: true },
             {
-              label: "移出队列",
+              label: "移除",
               danger: true,
               disabled: runningNow,
               onSelect: () => deleteTask(idx, false),
@@ -840,14 +840,14 @@
 
       const editBtn = document.createElement("button");
       editBtn.className = "icon-pill";
-      editBtn.title = "编辑参数";
+      editBtn.title = "设置";
       editBtn.textContent = "✎";
       editBtn.disabled = isRunning;
       editBtn.addEventListener("click", openRowConfig);
 
       const dupBtn = document.createElement("button");
       dupBtn.className = "icon-pill";
-      dupBtn.title = "再加一项相同配置";
+      dupBtn.title = "复制";
       dupBtn.textContent = "+";
       dupBtn.disabled = isRunning;
       dupBtn.addEventListener("click", () => {
@@ -2674,11 +2674,12 @@
               },
             },
             {
-              label: "创建副本",
+              label: "复制",
               onSelect: () => duplicateScriptByName(item.name),
             },
             {
-              label: "加入执行队列",
+              label: "加入队列",
+              disabled: Boolean(state.snapshot?.is_running),
               onSelect: () => addTaskToQueue("custom_script", { name: item.name }),
             },
             { separator: true },

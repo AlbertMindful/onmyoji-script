@@ -303,6 +303,7 @@
       this.pending = "";
       this.register = "";
       this.registerLinewise = false;
+      this._lastClipboardSync = null;
       this.lastFind = null;
       this.lastEdit = null;
       this._insertSession = null;
@@ -519,6 +520,17 @@
       this.cb.onChange?.();
     }
 
+    _setRegister(text, linewise = false) {
+      const norm = String(text ?? "");
+      this.register = norm;
+      this.registerLinewise = Boolean(linewise);
+      const clipVal = this.registerLinewise ? norm + "\n" : norm;
+      this._lastClipboardSync = clipVal;
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(clipVal).catch(() => {});
+      }
+    }
+
     _extractText(lines, start, end) {
       const sPos = rowColToPos(lines, start.row, start.col);
       const ePos = rowColToPos(lines, end.row, end.col);
@@ -529,8 +541,7 @@
       const lines = getLines(this.ta.value);
       const sr = Math.max(0, Math.min(startRow, lines.length - 1));
       const er = Math.max(sr, Math.min(endRow, lines.length - 1));
-      this.register = lines.slice(sr, er + 1).join("\n");
-      this.registerLinewise = true;
+      this._setRegister(lines.slice(sr, er + 1).join("\n"), true);
       if (sr === 0 && er === lines.length - 1) {
         this._replaceRange("", { row: 0, col: 0 }, { row: er, col: lines[er].length });
         this._setCursor({ row: 0, col: 0 });
@@ -680,8 +691,7 @@
           return;
         }
         if (op === "y") {
-          this.register = lines.slice(sr, er + 1).join("\n");
-          this.registerLinewise = true;
+          this._setRegister(lines.slice(sr, er + 1).join("\n"), true);
           return;
         }
         if (op === "d") {
@@ -691,8 +701,7 @@
         }
         if (op === "c") {
           const indent = leadingSpaces(lines[sr]);
-          this.register = lines.slice(sr, er + 1).join("\n");
-          this.registerLinewise = true;
+          this._setRegister(lines.slice(sr, er + 1).join("\n"), true);
           this._replaceRange(indent, { row: sr, col: 0 }, { row: er, col: lines[er].length });
           this._setCursor({ row: sr, col: indent.length });
           this.setMode("INSERT");
@@ -725,8 +734,7 @@
         return;
       }
 
-      this.register = this._extractText(lines, s, e);
-      this.registerLinewise = false;
+      this._setRegister(this._extractText(lines, s, e), false);
       if (op === "y") {
         this._moveTo(s.row, s.col);
         return;
@@ -804,8 +812,7 @@
       if (edit.type === "x") {
         if (col < line.length) {
           const endCol = Math.min(line.length, col + count);
-          this.register = line.slice(col, endCol);
-          this.registerLinewise = false;
+          this._setRegister(line.slice(col, endCol), false);
           this._replaceRange("", { row, col }, { row, col: endCol });
           this._moveTo(row, col);
         }
@@ -814,16 +821,14 @@
       if (edit.type === "X") {
         if (col > 0) {
           const startCol = Math.max(0, col - count);
-          this.register = line.slice(startCol, col);
-          this.registerLinewise = false;
+          this._setRegister(line.slice(startCol, col), false);
           this._replaceRange("", { row, col: startCol }, { row, col });
           this._moveTo(row, startCol);
         }
         return;
       }
       if (edit.type === "D") {
-        this.register = line.slice(col);
-        this.registerLinewise = false;
+        this._setRegister(line.slice(col), false);
         this._replaceRange("", { row, col }, { row, col: line.length });
         this._moveTo(row, Math.max(0, col - 1));
         return;
@@ -914,17 +919,54 @@
       }
     }
 
-    _paste(after = true, count = 1) {
-      if (!this.register) return;
+    async _resolvePastePayload() {
+      if (navigator.clipboard?.readText) {
+        try {
+          const clip = await navigator.clipboard.readText();
+          if (typeof clip === "string" && clip.length > 0) {
+            const norm = clip.replace(/\r\n/g, "\n");
+            if (norm === this._lastClipboardSync && this.register) {
+              return { text: this.register, linewise: this.registerLinewise };
+            }
+            const linewise = norm.endsWith("\n");
+            const text = linewise ? norm.slice(0, -1) : norm;
+            if (text.length > 0) {
+              this.register = text;
+              this.registerLinewise = linewise;
+              this._lastClipboardSync = norm;
+              return { text, linewise };
+            }
+          }
+        } catch {
+          // 剪贴板不可读时回退到内部寄存器
+        }
+      }
+      if (!this.register) return null;
+      return { text: this.register, linewise: this.registerLinewise };
+    }
+
+    _pasteWithPayload(text, linewise, after = true, count = 1) {
+      if (!text) return;
       this._pushUndo();
+      if (this.ta.value.length === 0) {
+        const repeated = Array.from({ length: count }, () => text).join(linewise ? "\n" : "");
+        this._replaceRange(repeated, { row: 0, col: 0 }, { row: 0, col: 0 }, false);
+        if (linewise) {
+          this._moveTo(0, 0);
+        } else {
+          const endLoc = posToRowCol(this.ta.value, Math.max(0, repeated.length - 1));
+          this._moveTo(endLoc.row, endLoc.col);
+        }
+        return;
+      }
       for (let k = 0; k < count; k++) {
         const curLines = getLines(this.ta.value);
         const curLoc = this._cursorLoc();
         const curLine = curLines[curLoc.row];
-        if (this.registerLinewise) {
+        if (linewise) {
           if (after) {
             this._replaceRange(
-              "\n" + this.register,
+              "\n" + text,
               { row: curLoc.row, col: curLine.length },
               { row: curLoc.row, col: curLine.length },
               false
@@ -932,7 +974,7 @@
             this._moveTo(curLoc.row + 1, 0);
           } else {
             this._replaceRange(
-              this.register + "\n",
+              text + "\n",
               { row: curLoc.row, col: 0 },
               { row: curLoc.row, col: 0 },
               false
@@ -941,15 +983,52 @@
           }
         } else {
           const insCol = after ? Math.min(curLoc.col + 1, curLine.length) : curLoc.col;
+          const insPos = rowColToPos(curLines, curLoc.row, insCol);
           this._replaceRange(
-            this.register,
+            text,
             { row: curLoc.row, col: insCol },
             { row: curLoc.row, col: insCol },
             false
           );
-          this._moveTo(curLoc.row, after ? insCol + this.register.length - 1 : insCol);
+          const endLoc = posToRowCol(this.ta.value, Math.max(0, insPos + text.length - 1));
+          this._moveTo(endLoc.row, endLoc.col);
         }
       }
+    }
+
+    _paste(after = true, count = 1) {
+      this._resolvePastePayload().then((payload) => {
+        if (!payload || !payload.text) return;
+        this._pasteWithPayload(payload.text, payload.linewise, after, count);
+      });
+    }
+
+    _pasteOverVisual(start, end, visualLinewise) {
+      this._resolvePastePayload().then((payload) => {
+        if (!payload || !payload.text) {
+          this.setMode("NORMAL");
+          return;
+        }
+        const curLines = getLines(this.ta.value);
+        let replaced = "";
+        if (visualLinewise) {
+          const sr = Math.max(0, Math.min(start.row, curLines.length - 1));
+          const er = Math.max(sr, Math.min(end.row, curLines.length - 1));
+          replaced = curLines.slice(sr, er + 1).join("\n");
+          this._replaceRange(payload.text, { row: sr, col: 0 }, { row: er, col: curLines[er].length });
+          this.setMode("NORMAL");
+          this._moveTo(sr, 0);
+          this._setRegister(replaced, true);
+        } else {
+          replaced = this._extractText(curLines, start, end);
+          const insPos = rowColToPos(curLines, start.row, start.col);
+          this._replaceRange(payload.text, start, end);
+          this.setMode("NORMAL");
+          const endLoc = posToRowCol(this.ta.value, Math.max(0, insPos + payload.text.length - 1));
+          this._moveTo(endLoc.row, endLoc.col);
+          this._setRegister(replaced, false);
+        }
+      });
     }
 
     _resolveWordObject(lines, row, col, inner, big = false) {
@@ -2030,6 +2109,11 @@
           this.setMode("NORMAL");
           return true;
         }
+        if (ch === "p" || ch === "P") {
+          ev.preventDefault();
+          this._pasteOverVisual(start, end, true);
+          return true;
+        }
         if ("ydxc".includes(ch) && ch) {
           ev.preventDefault();
           const op = ch === "x" ? "d" : ch;
@@ -2077,6 +2161,11 @@
         this._replaceRange(swapped, start, endInc);
         this.setMode("NORMAL");
         this._moveTo(start.row, start.col);
+        return true;
+      }
+      if (ch === "p" || ch === "P") {
+        ev.preventDefault();
+        this._pasteOverVisual(start, endInc, false);
         return true;
       }
       if ("ydxc".includes(ch) && ch) {
