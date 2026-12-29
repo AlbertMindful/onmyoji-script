@@ -3524,7 +3524,6 @@
           <div class="nl-float-actions">
             <button type="button" class="nl-float-btn primary" data-nl-act="accept" title="Enter">Yes</button>
             <button type="button" class="nl-float-btn" data-nl-act="dismiss" title="Esc">No</button>
-            <button type="button" class="nl-float-custom-link" data-nl-act="toggle-custom">补充</button>
           </div>
         </div>
         <div class="nl-float-custom-box hidden" data-nl-custom-box>

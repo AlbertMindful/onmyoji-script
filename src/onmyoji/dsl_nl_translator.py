@@ -1067,6 +1067,7 @@ def _build_questions_and_apply_answers(
                     "title": "探索按每次刷 2 章执行吗？",
                     "reason": "可以指定章数、场数，或直接写刷多久",
                     "suggestion": {"value": "2_chapters", "label": "每次刷 2 章"},
+                    "no_action": "supplement",
                     "options": [
                         {"value": "2_chapters", "label": "每次刷 2 章"},
                         {"value": "1_chapter", "label": "每次刷 1 章"},
@@ -1132,15 +1133,16 @@ def _build_questions_and_apply_answers(
     for idx, act in enumerate(intent.main_actions):
         if act.needs_soul_choice:
             qid = f"soul_{idx}_stage"
-            sel = answers.get(qid, "orochi_悲鸣")
+            sel = answers.get(qid)
             questions.append(
                 {
                     "id": qid,
-                    "severity": "recommended",
+                    "severity": "required",
                     "highlight": act.raw_clause,
                     "title": "「御魂」指的是八岐大蛇 · 悲鸣（魂土）吗？",
-                    "reason": "如果不是魂土，可以在补充里说明具体副本和层数",
+                    "reason": "如果不是魂土，点 No 直接输入具体副本和层数",
                     "suggestion": {"value": "orochi_悲鸣", "label": "八岐大蛇 · 悲鸣（魂土）"},
+                    "no_action": "supplement",
                     "options": [
                         {"value": "orochi_悲鸣", "label": "八岐大蛇 · 悲鸣（魂土）"},
                         {"value": "orochi_神罚", "label": "八岐大蛇 · 神罚（魂王）"},
@@ -1177,6 +1179,7 @@ def _build_questions_and_apply_answers(
                     "title": f"阵容「{team_name}」给所有任务一起用吗？",
                     "reason": "如果只给某个副本用，可以补充说明",
                     "suggestion": {"value": "all", "label": f"全部使用「{team_name}」"},
+                    "no_action": "supplement",
                     "options": options,
                     "selected": sel,
                 }
