@@ -541,11 +541,32 @@ class QueueExecutor:
                 _sync_schedule_snapshot()
                 self._emit_snapshot(snapshot)
 
+                active_profile = self._schedule_manager.profile
+                woke_early_by_profile_change = False
                 remaining = max(0.0, float(decision.duration_seconds))
                 while remaining > 0.0:
-                    step = min(1.0, remaining)
+                    step = min(0.5, remaining)
                     self.controller.sleep(step)
                     remaining -= step
+                    current_profile = self._schedule_manager.profile
+                    if current_profile is not active_profile:
+                        active_profile = current_profile
+                        new_decision = self._schedule_manager.evaluate_rest()
+                        if not new_decision.should_rest:
+                            logger.info(
+                                "[自动托管] 托管模式已切换为「%s」，当前时段无需休整，立即唤醒恢复运行",
+                                current_profile.label,
+                            )
+                            woke_early_by_profile_change = True
+                            break
+                        decision = new_decision
+                        remaining = max(0.0, float(new_decision.duration_seconds))
+                        snapshot.current_scene = (
+                            "夜间休眠" if decision.kind == "nightly_sleep" else "已离线"
+                        )
+                        snapshot.progress_text = decision.quiet_status
+                        _sync_schedule_snapshot()
+                        self._emit_snapshot(snapshot)
 
                 snapshot.progress_text = "正在重新启动游戏..."
                 self._emit_snapshot(snapshot)
@@ -557,7 +578,10 @@ class QueueExecutor:
                 except Exception as exc:
                     logger.warning("[自动托管] 拉起游戏进程失败: %s", exc)
 
-                self._schedule_manager.mark_rest_completed(decision)
+                if woke_early_by_profile_change:
+                    self._schedule_manager.reset_active_clock()
+                else:
+                    self._schedule_manager.mark_rest_completed(decision)
                 self._human_guard.reset_after_offline()
                 _sync_schedule_snapshot()
                 if live_bot_ref:

@@ -591,3 +591,94 @@ def test_executor_offline_does_not_falsely_trip_stop_when_elapsed(tmp_path: Path
 
     assert mgr.state.current_session_index == 1  # 确实经历了一次 2 小时离线
     assert explore_calls == 3  # 离线后没有被误杀，完整跑满 30 分钟活跃时长
+
+
+def test_switching_schedule_profile_during_nightly_sleep_wakes_immediately(tmp_path) -> None:
+    """运行中处于夜间休眠时切换托管模式（如 保守 -> 高强），应在 1 秒内立即唤醒恢复运行。"""
+    import threading
+    from datetime import datetime
+    from unittest.mock import MagicMock
+    from onmyoji.scheduler import AutoScheduleManager, ScheduleProfile
+    from onmyoji.tasks import ExplorationStats, StopReason
+    from onmyoji.tui.runner import (
+        ExecutionController,
+        QueueExecutor,
+        QueuedTask,
+        TaskType,
+        build_default_exploration_config,
+    )
+    from onmyoji.types.scene import Scene
+
+    # 模拟凌晨 00:05，保守模式已进入夜间休眠（前一日 23:30 ~ 次日 07:30）
+    now_dt = datetime(2026, 12, 30, 0, 5, 0)
+    mgr = AutoScheduleManager(
+        profile=ScheduleProfile.LIGHT,
+        state_path=tmp_path / "sched.json",
+        wall_clock_fn=lambda: now_dt,
+    )
+    mgr._state.sleep_start_iso = datetime(2026, 12, 29, 23, 30, 0).isoformat()
+    mgr._state.sleep_end_iso = datetime(2026, 12, 30, 7, 30, 0).isoformat()
+    assert mgr.evaluate_rest().should_rest is True
+
+    entered_sleep = threading.Event()
+    launched = []
+
+    class _FakeBot:
+        def __init__(self):
+            self.controller = MagicMock()
+            self.capturer = MagicMock()
+
+        def detect_current_scene(self):
+            return Scene.COURTYARD, MagicMock()
+
+        def navigate_to(self, scene):
+            return None
+
+    class _StubExplore:
+        def __init__(self, bot, cfg, sleep_fn=None):
+            pass
+
+        def run(self):
+            return ExplorationStats(
+                chapters_completed=1,
+                battles_completed=1,
+                stamina_consumed=3,
+                stopped_scene=Scene.EXPLORATION_MAP,
+                stop_reason=StopReason.MAX_CHAPTERS_REACHED,
+            )
+
+    def _on_snap(snap):
+        if snap.current_scene == "夜间休眠":
+            entered_sleep.set()
+
+    ctrl = ExecutionController()
+    executor = QueueExecutor(
+        lambda: _FakeBot(),  # type: ignore[arg-type]
+        ctrl,
+        on_snapshot=_on_snap,
+        explore_runner_factory=_StubExplore,
+        schedule_manager=mgr,
+        stop_game_app_fn=lambda dev: "com.netease.onmyoji",
+        launch_game_app_fn=lambda dev, pkg=None: launched.append(pkg),
+        ensure_game_running_fn=lambda dev, *, sleep_fn=None: (False, "com.netease.onmyoji"),
+    )
+
+    result_holder = []
+
+    def _run():
+        result_holder.append(
+            executor.run_queue(
+                [QueuedTask(task_type=TaskType.EXPLORATION, config=build_default_exploration_config(max_chapters=1))]
+            )
+        )
+
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    assert entered_sleep.wait(timeout=3.0), "expected executor to enter nightly_sleep"
+
+    # 切换到高强模式 -> 应立即唤醒并执行完任务，而不是继续睡到早上 7:30
+    mgr.set_profile(ScheduleProfile.EVENT)
+    t.join(timeout=3.0)
+    assert not t.is_alive(), "executor stayed stuck in nightly_sleep after profile switch"
+    assert launched == ["com.netease.onmyoji"]
+    assert result_holder and result_holder[0].completed_tasks == 1
