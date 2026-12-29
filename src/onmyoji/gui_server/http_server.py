@@ -531,6 +531,7 @@ class _GuiRequestHandler(BaseHTTPRequestHandler):
                 {
                     "scripts": svc.list_scripts(),
                     "default_template": svc.get_default_template(),
+                    "chinese_template": svc.get_chinese_template(),
                 }
             )
             return

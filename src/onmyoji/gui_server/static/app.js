@@ -146,6 +146,7 @@
     presets: {},
     scripts: [],
     defaultTemplate: "",
+    chineseTemplate: "",
     selectedScript: null,
     isNewScript: false,
     modalTaskType: null,
@@ -2412,6 +2413,7 @@
       const data = await apiFetch("/api/scripts");
       state.scripts = data.scripts || [];
       state.defaultTemplate = data.default_template || "";
+      state.chineseTemplate = data.chinese_template || "";
       renderScriptsList();
       if (state.snapshot) {
         renderTaskGrids(state.snapshot.tasks || [], Boolean(state.snapshot.is_running));
@@ -2735,8 +2737,9 @@
     $("#script-name-input").focus();
   }
 
-  function insertDefaultTemplate() {
-    const tpl = state.defaultTemplate || "";
+  function insertDefaultTemplate(kind = "en") {
+    const isZh = kind === "zh";
+    const tpl = (isZh ? state.chineseTemplate : state.defaultTemplate) || state.defaultTemplate || "";
     if (!tpl) {
       showToast("暂无可用示例模板");
       return;
@@ -2759,7 +2762,7 @@
     syncCodeEditorVisuals();
     scheduleLiveValidate(true);
     ta.focus();
-    showToast("已插入 .oas 示例模板");
+    showToast(isZh ? "已插入中文脚本示例" : "已插入英文 .oas 示例");
   }
 
   async function saveCurrentScript() {
@@ -3455,7 +3458,28 @@
 
     // 脚本工坊与 Vim 模式
     $("#btn-new-script").addEventListener("click", startNewScript);
-    $("#btn-insert-template")?.addEventListener("click", insertDefaultTemplate);
+    $("#btn-insert-template")?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const btn = ev.currentTarget;
+      const rect = btn.getBoundingClientRect();
+      openContextMenu(
+        rect.left,
+        rect.bottom + 6,
+        [
+          {
+            label: "中文脚本示例",
+            hint: "零基础",
+            onSelect: () => insertDefaultTemplate("zh"),
+          },
+          {
+            label: "英文 .oas 示例",
+            hint: "标准",
+            onSelect: () => insertDefaultTemplate("en"),
+          },
+        ],
+        btn
+      );
+    });
     $("#script-hint-text")?.addEventListener("click", jumpToFirstDiagnostic);
 
     const ta = $("#script-code-input");
@@ -4213,7 +4237,7 @@
           replaceTextareaRange(lineStart, lineStart, ins, lineStart + baseIndent.length, lineStart + baseIndent.length);
         } else {
           const codePart = curLine.split("#")[0].trimEnd();
-          const nextIndent = codePart.endsWith(":") ? baseIndent + "    " : baseIndent;
+          const nextIndent = codePart.endsWith(":") || codePart.endsWith("：") ? baseIndent + "    " : baseIndent;
           const ins = "\n" + nextIndent;
           replaceTextareaRange(lineEnd, lineEnd, ins, lineEnd + ins.length, lineEnd + ins.length);
         }
@@ -4297,7 +4321,7 @@
         const curLine = before.split("\n").pop() || "";
         const baseIndent = curLine.match(/^\s*/)?.[0] || "";
         const codePart = curLine.split("#")[0].trimEnd();
-        const nextIndent = codePart.endsWith(":") ? baseIndent + "    " : baseIndent;
+        const nextIndent = codePart.endsWith(":") || codePart.endsWith("：") ? baseIndent + "    " : baseIndent;
         const insertion = "\n" + nextIndent;
         replaceTextareaRange(start, end, insertion, start + insertion.length, start + insertion.length);
       }
@@ -4429,6 +4453,7 @@
       }
       state.scripts = scriptsData.scripts || [];
       state.defaultTemplate = scriptsData.default_template || "";
+      state.chineseTemplate = scriptsData.chinese_template || "";
       renderState(snap);
       connectSSE();
     } catch {

@@ -166,6 +166,10 @@ def is_high_level_dsl(code: str) -> bool:
     """Fast O(N) check whether `code` uses the high-level declarative DSL frontend."""
     if not code or not code.strip():
         return False
+    from onmyoji.dsl_chinese import is_chinese_dsl
+
+    if is_chinese_dsl(code):
+        return True
     for raw in code.splitlines():
         if not raw or raw[0] in (" ", "\t"):
             continue
@@ -1293,4 +1297,8 @@ class _Compiler:
 @lru_cache(maxsize=128)
 def compile_high_level_dsl(code: str) -> str:
     """Compile high-level declarative `.oas` source into low-level DSL IR (LRU-cached)."""
+    from onmyoji.dsl_chinese import is_chinese_dsl, transpile_chinese_dsl
+
+    if is_chinese_dsl(code):
+        code = transpile_chinese_dsl(code)
     return _Compiler().compile(code)
