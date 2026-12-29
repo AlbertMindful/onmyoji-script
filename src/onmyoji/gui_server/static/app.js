@@ -5,13 +5,26 @@
   const PRESETS_KEY = "onmyoji_gui_presets";
 
   const LOOKS = {
-    seiran: { label: "和风晴岚", scheme: "light", themeColor: "#c8e0ec" },
-    heian: { label: "平安夜色", scheme: "dark", themeColor: "#11182c" },
-    washi: { label: "宣纸素白", scheme: "light", themeColor: "#f7f5f0" },
-    sumi: { label: "墨韵玄黑", scheme: "dark", themeColor: "#0c0d10" },
+    glacier: { label: "冰川晴空", scheme: "light", themeColor: "#9fd0f6" },
+    aurora: { label: "极光深海", scheme: "dark", themeColor: "#091c30" },
+    mint: { label: "晴空薄荷", scheme: "light", themeColor: "#a8e4db" },
+    twilight: { label: "霓虹暮夜", scheme: "dark", themeColor: "#111433" },
+    sakura: { label: "绯樱晴光", scheme: "light", themeColor: "#fbd0de" },
+    moonlit: { label: "墨蓝月夜", scheme: "dark", themeColor: "#0d1834" },
+    "pure-light": { label: "纯净素白", scheme: "light", themeColor: "#f5f7fa" },
+    "pure-dark": { label: "曜石纯黑", scheme: "dark", themeColor: "#090a0d" },
   };
-  const LOOK_ORDER = ["seiran", "heian", "washi", "sumi"];
-  const LEGACY_LOOK_MAP = { sky: "seiran", night: "heian", light: "washi", dark: "sumi" };
+  const LOOK_ORDER = ["glacier", "aurora", "mint", "twilight", "sakura", "moonlit", "pure-light", "pure-dark"];
+  const LEGACY_LOOK_MAP = {
+    sky: "glacier",
+    seiran: "glacier",
+    night: "aurora",
+    heian: "moonlit",
+    light: "pure-light",
+    washi: "pure-light",
+    dark: "pure-dark",
+    sumi: "pure-dark",
+  };
 
   const DEFAULT_SOUL_DUNGEONS = [
     {
@@ -107,7 +120,7 @@
 
   const state = {
     token: "",
-    look: "seiran",
+    look: "glacier",
     overviewTab: "all",
     snapshot: null,
     meta: {
@@ -197,7 +210,7 @@
 
   function applyLook(lookKey) {
     const mapped = LEGACY_LOOK_MAP[lookKey] || lookKey;
-    const key = LOOKS[mapped] ? mapped : "seiran";
+    const key = LOOKS[mapped] ? mapped : "glacier";
     const meta = LOOKS[key];
     state.look = key;
     document.documentElement.setAttribute("data-look", key);
@@ -2091,7 +2104,7 @@
   async function bootstrap() {
     initToken();
     loadPresets();
-    applyLook(localStorage.getItem(LOOK_KEY) || "seiran");
+    applyLook(localStorage.getItem(LOOK_KEY) || "glacier");
     bindEvents();
     syncNavIndicator();
     renderTaskGrids([], false);
