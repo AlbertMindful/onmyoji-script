@@ -83,7 +83,12 @@ def test_unrecognized_fragment_is_highlighted_not_silently_dropped():
     assert any("蓝票" in frag for frag in res["unrecognized"])
     unrec_qs = [q for q in res["questions"] if "蓝票" in q["highlight"]]
     assert len(unrec_qs) == 1
-    assert unrec_qs[0]["suggestion"]["value"] == "ignore"
+    assert unrec_qs[0]["severity"] == "required"
+    assert unrec_qs[0]["suggestion"]["value"] == "keep_note"
+    assert res["ready"] is False
+    res_kept = translate_natural_language(text, answers={unrec_qs[0]["id"]: "keep_note"})
+    assert res_kept["ready"] is True
+    assert "# 未自动执行的要求:" in res_kept["code"]
 
 
 def test_concise_duration_explore_infers_loop_and_asks_anti_detection_time():

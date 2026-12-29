@@ -3518,7 +3518,6 @@
 
       nlVimFloat.innerHTML = `
         <div class="nl-float-bar-main">
-          <span class="nl-float-prefix mono">?</span>
           <div class="nl-float-body">
             <div class="nl-float-title">${escapeHtml(q.title || "请确认")}${stepSuffix}</div>
           </div>
@@ -3696,6 +3695,16 @@
     const dismissActiveNlQuestion = () => {
       const q = getActiveNlQuestion(nlState.result);
       if (!q) return false;
+      if (q.no_action === "supplement") {
+        const customBox = nlVimFloat?.querySelector("[data-nl-custom-box]");
+        const customInput = nlVimFloat?.querySelector("[data-nl-custom-input]");
+        customBox?.classList.remove("hidden");
+        if (customInput) {
+          customInput.placeholder = `补充说明「${q.highlight || ""}」的意思，按 Enter 确认`;
+          customInput.focus();
+        }
+        return true;
+      }
       if (q.no_value !== undefined && q.no_value !== null) {
         nlState.answers[q.id] = q.no_value;
         nlState.dismissed.delete(q.id);

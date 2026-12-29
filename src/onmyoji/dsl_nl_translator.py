@@ -231,6 +231,7 @@ class ParsedIntent:
     forbid_shutdown: bool = False
     orphan_teams: list[tuple[str, str]] = field(default_factory=list)  # (team_name, raw_clause)
     unrecognized_clauses: list[str] = field(default_factory=list)
+    unrecognized_notes: list[str] = field(default_factory=list)
 
 
 def _split_clauses(text: str) -> list[str]:
@@ -810,6 +811,10 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
         if not c or _FILLER_ONLY_RE.match(c):
             continue
 
+        # Pure execution-mode hints already captured globally (e.g. "仅执行1轮", "只跑一次", "一直循环")
+        if (re.fullmatch(r"(?:仅|只)?(?:执行|跑|刷|打)?\s*(?:1|一)\s*(?:轮|次|遍)(?:即可|就行)?", c) or _ONCE_HINT_RE.fullmatch(c) or _LOOP_HINT_RE.fullmatch(c)):
+            continue
+
         # Explicit duration mode preference: net active time vs total time with anti-detection breaks
         if _NET_DURATION_RE.search(c):
             intent.duration_mode_explicit = "net"
@@ -1248,7 +1253,7 @@ def _build_questions_and_apply_answers(
             intent.stop_conditions_en.append("after 23:30")
             intent.stop_conditions_zh.append("到 23:30")
 
-    # 7. Unrecognized fragments -> polite fuzzy guess or skip
+    # 7. Unrecognized fragments -> ALWAYS require explicit confirmation, never silently drop
     for u_idx, frag in enumerate(intent.unrecognized_clauses):
         qid = f"unrecognized_{u_idx}"
         sel = answers.get(qid)
@@ -1259,30 +1264,33 @@ def _build_questions_and_apply_answers(
             suggestion = {"value": g_val, "label": g_label}
             options = [
                 {"value": g_val, "label": g_label},
-                {"value": "ignore", "label": "先略过这句，只执行已识别的任务"},
+                {"value": "keep_note", "label": "暂不执行，保留为备注"},
             ]
         else:
-            title = f"不太确定「{frag}」的意思，先略过这句可以吗？"
-            suggestion = {"value": "ignore", "label": "先略过这句，只执行已识别的任务"}
+            title = f"暂未识别「{frag}」，先记为备注继续吗？"
+            suggestion = {"value": "keep_note", "label": "暂不执行，保留为备注"}
             options = [
-                {"value": "ignore", "label": "先略过这句，只执行已识别的任务"},
+                {"value": "keep_note", "label": "暂不执行，保留为备注"},
                 {"value": "return_courtyard", "label": "视为「结束后返回庭院」"},
                 {"value": "shutdown", "label": "视为「结束后关闭模拟器」"},
             ]
         questions.append(
             {
                 "id": qid,
-                "severity": "recommended",
+                "severity": "required",
                 "highlight": frag,
                 "title": title,
-                "reason": "如果理解不对，可以跳过或补充说明",
+                "reason": "未确认的要求不会被静默忽略",
                 "suggestion": suggestion,
-                "no_value": "ignore",
+                "no_action": "supplement",
                 "options": options,
                 "selected": sel,
             }
         )
-        if sel == "return_courtyard":
+        if sel in ("keep_note", "ignore"):
+            if frag not in intent.unrecognized_notes:
+                intent.unrecognized_notes.append(frag)
+        elif sel == "return_courtyard":
             if not any(a.kind == "return_courtyard" for a in intent.finally_actions):
                 intent.finally_actions.append(ActionIntent(kind="return_courtyard", raw_clause=frag))
         elif sel == "shutdown":
@@ -1507,6 +1515,8 @@ def _render_action_en(act: ActionIntent) -> str:
 
 def _render_script(intent: ParsedIntent, should_loop: bool, output_style: str) -> str:
     lines: list[str] = []
+    for note in intent.unrecognized_notes:
+        lines.append(f"# 未自动执行的要求: {note}")
     if output_style == "en":
         if intent.stop_conditions_en:
             lines.append("stop when " + " or ".join(intent.stop_conditions_en))
