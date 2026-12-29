@@ -2678,7 +2678,7 @@ button:disabled {
   .toast { bottom: calc(78px + env(safe-area-inset-bottom)); }
 }
 
-/* 一句话建任务（零代码自然语言弹窗） */
+/* 自然语言任务工作区与 Vim 浮动建议弹窗 */
 .section-heading-actions {
   display: inline-flex;
   align-items: center;
@@ -2695,29 +2695,30 @@ button:disabled {
   filter: brightness(1.06);
 }
 
-.modal-nl {
-  width: min(620px, 100%);
-}
-
-.nl-body {
+#view-nl.active {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  height: 100%;
+  min-height: 0;
 }
 
-.nl-examples-row {
+.nl-workspace-card {
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.nl-presets-bar {
+  display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
-.nl-examples-label {
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.nl-example-chip {
+.nl-preset-btn {
   border: 1px solid var(--rim-border);
   background: var(--glass-control);
   color: var(--text-secondary);
@@ -2728,156 +2729,176 @@ button:disabled {
   cursor: pointer;
   transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
-.nl-example-chip:hover {
+.nl-preset-btn:hover {
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--accent);
 }
 
-.nl-textarea {
-  resize: vertical;
-  min-height: 86px;
-  line-height: 1.6;
-  font-size: 13.5px;
-}
-
-.nl-result-area {
+.nl-editor-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 260px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
 }
 
-.nl-card {
-  padding: 12px 14px;
-  border-radius: 18px;
-  background: var(--glass-well);
-  border: 1px solid var(--hairline);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.nl-editor-textarea {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 260px;
+  padding: 20px 22px;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.75;
 }
-
-.nl-card-head {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--accent);
-  letter-spacing: 0.02em;
-}
-
-.nl-summary-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.nl-summary-row {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.nl-summary-label {
-  flex-shrink: 0;
-  min-width: 92px;
-  font-size: 12px;
-  font-weight: 650;
+.nl-editor-textarea::placeholder {
   color: var(--text-muted);
 }
 
-.nl-summary-val {
+.nl-vim-float {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  z-index: 35;
+  width: min(360px, calc(100% - 36px));
+  border-radius: 10px;
+  background: var(--glass-popover);
+  border: 1px solid var(--hairline);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22), 0 2px 8px rgba(0, 0, 0, 0.10);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   color: var(--text);
-  font-weight: 500;
+  overflow: hidden;
+  animation: pop-in 110ms var(--ease-spring) both;
 }
 
-.nl-questions-box {
+.nl-vim-float.required {
+  border-color: var(--accent);
+}
+
+.nl-float-section {
+  padding: 9px 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 }
 
-.nl-question-card {
-  padding: 12px 14px;
-  border-radius: 18px;
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--rim-border);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.nl-float-section + .nl-float-section {
+  border-top: 1px solid var(--hairline);
 }
 
-.nl-question-card.required {
-  border-color: var(--warn);
-  background: var(--warn-soft);
-}
-
-.nl-question-top {
+.nl-float-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex-wrap: wrap;
 }
 
-.nl-question-title {
-  font-size: 13px;
+.nl-float-title {
+  font-size: 12.5px;
   font-weight: 650;
   color: var(--text);
 }
 
-.nl-highlight-tag {
-  font-size: 11.5px;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  background: var(--tile-tint);
-  color: var(--text-secondary);
-  max-width: 100%;
+.nl-float-badge {
+  flex: 0 0 auto;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.nl-float-reason {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.nl-float-suggest-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--glass-well);
+}
+
+.nl-float-suggest-text {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.nl-question-reason {
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.nl-options-row {
-  display: flex;
-  flex-wrap: wrap;
+.nl-float-actions {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
+  flex: 0 0 auto;
 }
 
-.nl-option-btn {
+.nl-float-btn {
   border: 1px solid var(--rim-border);
   background: var(--glass-control);
   color: var(--text-secondary);
-  font-size: 12.5px;
-  font-weight: 550;
-  padding: 6px 12px;
-  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 6px;
   cursor: pointer;
-  transition: all 140ms ease;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
-.nl-option-btn:hover {
+.nl-float-btn:hover {
   background: var(--glass-control-hover);
   color: var(--text);
 }
-.nl-option-btn.active {
+.nl-float-btn.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: #ffffff;
-  font-weight: 650;
+}
+.nl-float-btn.primary:hover {
+  filter: brightness(1.06);
 }
 
-.nl-error-box {
-  padding: 10px 14px;
-  border-radius: 14px;
-  background: var(--danger-soft);
-  color: var(--danger);
-  font-size: 12.5px;
-  font-weight: 550;
+.nl-summary-strip {
+  padding: 8px 16px;
+  border-top: 1px solid var(--hairline);
+  background: var(--glass-well);
+}
+
+.nl-summary-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+}
+
+.nl-summary-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.nl-summary-label {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.nl-summary-val {
+  color: var(--text);
 }
 
 @media (prefers-reduced-motion: reduce) {

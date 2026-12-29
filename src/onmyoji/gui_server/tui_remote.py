@@ -10,7 +10,6 @@ import time
 from typing import Any, Callable, Optional
 
 from onmyoji.dsl import (
-    CHINESE_SCRIPT_TEMPLATE,
     DEFAULT_SCRIPT_TEMPLATE,
     ScriptError,
     get_code_hint,
@@ -371,9 +370,6 @@ class TuiRemoteBridge:
     def get_default_template(self) -> str:
         return DEFAULT_SCRIPT_TEMPLATE
 
-    def get_chinese_template(self) -> str:
-        return CHINESE_SCRIPT_TEMPLATE
-
     def save_script(self, name: str, code: str, description: str = "") -> dict[str, Any]:
         del description
         clean_name = name.strip()
@@ -506,7 +502,7 @@ class TuiRemoteBridge:
         text: str,
         *,
         answers: Optional[dict[str, Any]] = None,
-        output_style: str = "zh",
+        output_style: str = "en",
     ) -> dict[str, Any]:
         return translate_natural_language(
             text, answers=answers, output_style=output_style

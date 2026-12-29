@@ -531,7 +531,6 @@ class _GuiRequestHandler(BaseHTTPRequestHandler):
                 {
                     "scripts": svc.list_scripts(),
                     "default_template": svc.get_default_template(),
-                    "chinese_template": svc.get_chinese_template(),
                 }
             )
             return
@@ -646,7 +645,7 @@ class _GuiRequestHandler(BaseHTTPRequestHandler):
                     svc.translate_nl(
                         str(body.get("text", "")),
                         answers=answers,
-                        output_style=str(body.get("output_style", "zh")),
+                        output_style=str(body.get("output_style", "en")),
                     )
                 )
                 return

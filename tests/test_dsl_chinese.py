@@ -1,32 +1,17 @@
-"""Tests for the zero-barrier Chinese natural-language `.oas` DSL."""
+"""Tests for internal Chinese DSL transpiler helpers."""
 
 from __future__ import annotations
 
 import pytest
 
 from onmyoji.dsl import (
-    CHINESE_SCRIPT_TEMPLATE,
     ScriptInterpreter,
     ScriptSyntaxError,
-    get_completions,
     validate_script,
 )
 from onmyoji.dsl_chinese import is_chinese_dsl, transpile_chinese_dsl
-from onmyoji.dsl_frontend import compile_high_level_dsl, is_high_level_dsl
 from onmyoji.tasks.exploration import ExplorationConfig, ExplorationStats
-from onmyoji.tasks.realm_raid import RealmRaidConfig, RealmRaidStats
-
-
-def test_chinese_template_validates_and_compiles() -> None:
-    assert is_chinese_dsl(CHINESE_SCRIPT_TEMPLATE)
-    assert is_high_level_dsl(CHINESE_SCRIPT_TEMPLATE)
-    validate_script(CHINESE_SCRIPT_TEMPLATE)
-    compiled = compile_high_level_dsl(CHINESE_SCRIPT_TEMPLATE)
-    assert "explore.run(" in compiled
-    assert "realm_raid.run_until(" in compiled
-    assert "soul_zone.run(" in compiled
-    assert "return_courtyard()" in compiled
-    assert "shutdown_emulator()" in compiled
+from onmyoji.tasks.realm_raid import RealmRaidStats
 
 
 def test_minimal_five_line_chinese_script_executes() -> None:
@@ -38,6 +23,7 @@ def test_minimal_five_line_chinese_script_executes() -> None:
 
 结束后回庭院，关模拟器
 """
+    assert is_chinese_dsl(code)
     validate_script(code)
     transpiled = transpile_chinese_dsl(code)
     assert "stop when elapsed >= 30m" in transpiled
@@ -94,16 +80,3 @@ def test_chinese_explore_requires_explicit_stop_with_friendly_error() -> None:
 """
     with pytest.raises(ScriptSyntaxError, match="第 2 行.*探索"):
         validate_script(bad_code)
-
-
-def test_chinese_completions_return_natural_phrases() -> None:
-    code = "最多"
-    _, items = get_completions(code, 0, len(code), explicit=True)
-    labels = [it.label for it in items]
-    assert any("最多跑" in lbl for lbl in labels)
-    assert any("最多花" in lbl for lbl in labels)
-
-    code2 = "刷"
-    _, items2 = get_completions(code2, 0, len(code2), explicit=True)
-    labels2 = [it.label for it in items2]
-    assert any("困难探索" in lbl for lbl in labels2)

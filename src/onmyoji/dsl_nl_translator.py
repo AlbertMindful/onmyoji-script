@@ -708,6 +708,15 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
             trig_raw = m_when.group(1)
             body_raw = m_when.group(2).strip()
             act = _parse_action_from_clause(body_raw)
+            if act is None and "券" in trig_raw and re.search(r"(?:清完|清光|清掉|打完|全打|打光)", body_raw):
+                _, raid_team = _extract_team(body_raw)
+                act = ActionIntent(
+                    kind="raid",
+                    team=raid_team,
+                    until_cond_en="tickets empty",
+                    until_cond_zh="券空",
+                    raw_clause=c,
+                )
             if act is None and re.search(r"(?:停|停止|结束|收工)", body_raw):
                 act = ActionIntent(kind="stop", raw_clause=c)
             if act is not None:
@@ -839,12 +848,13 @@ def _build_questions_and_apply_answers(
                     "id": qid,
                     "severity": "required",
                     "highlight": act.raw_clause,
-                    "title": "「探索」还没写每次刷多少",
-                    "reason": "探索需要明确刷几章、打几场，或刷到突破券满，避免一直空转。",
+                    "title": "未指定探索次数",
+                    "reason": "探索需指定章数、场数或停止条件",
+                    "suggestion": {"value": "2_chapters", "label": "每次刷 2 章"},
                     "options": [
-                        {"value": "2_chapters", "label": "每次刷 2 章（推荐）"},
+                        {"value": "2_chapters", "label": "每次刷 2 章"},
                         {"value": "1_chapter", "label": "每次刷 1 章"},
-                        {"value": "until_tickets_full", "label": "一直刷直到突破券满"},
+                        {"value": "until_tickets_full", "label": "刷至突破券满"},
                         {"value": "10_battles", "label": "每次打 10 场"},
                     ],
                     "selected": sel,
@@ -869,8 +879,9 @@ def _build_questions_and_apply_answers(
                     "id": qid,
                     "severity": "recommended",
                     "highlight": act.raw_clause,
-                    "title": "「御魂」具体刷哪一层？",
-                    "reason": "你只写了“御魂”，请确认要刷的副本与层数。",
+                    "title": "未指定御魂副本",
+                    "reason": "请确认具体御魂副本与层数",
+                    "suggestion": {"value": "orochi_悲鸣", "label": "八岐大蛇 · 悲鸣（魂土）"},
                     "options": [
                         {"value": "orochi_悲鸣", "label": "八岐大蛇 · 悲鸣（魂土）"},
                         {"value": "orochi_神罚", "label": "八岐大蛇 · 神罚（魂王）"},
@@ -904,8 +915,9 @@ def _build_questions_and_apply_answers(
                     "id": qid,
                     "severity": "recommended",
                     "highlight": raw_clause,
-                    "title": f"阵容「{team_name}」给哪个任务用？",
-                    "reason": "这句阵容没有紧贴具体副本，请确认归属避免切错队。",
+                    "title": f"未指定阵容「{team_name}」归属",
+                    "reason": "请确认该阵容应用的任务",
+                    "suggestion": {"value": "all", "label": f"全部使用「{team_name}」"},
                     "options": options,
                     "selected": sel,
                 }
@@ -935,11 +947,15 @@ def _build_questions_and_apply_answers(
                     "id": qid,
                     "severity": "recommended",
                     "highlight": "、".join(_action_short_label(a) for a in intent.main_actions[:2]),
-                    "title": "主流程要循环跑，还是只跑一次？",
-                    "reason": "原文没写明“一直循环”还是“只跑一轮”，请确认执行方式。",
+                    "title": "未指定执行方式",
+                    "reason": "未注明循环或单轮执行",
+                    "suggestion": {
+                        "value": "loop" if default_loop else "once",
+                        "label": "循环执行" if default_loop else "仅执行 1 轮",
+                    },
                     "options": [
-                        {"value": "loop", "label": "一直循环，直到触发停止条件"},
-                        {"value": "once", "label": "按顺序只跑 1 轮就结束"},
+                        {"value": "loop", "label": "循环执行"},
+                        {"value": "once", "label": "仅执行 1 轮"},
                     ],
                     "selected": sel,
                 }
@@ -955,13 +971,14 @@ def _build_questions_and_apply_answers(
                 "id": qid,
                 "severity": "recommended",
                 "highlight": "循环执行",
-                "title": "循环挂机还没设总停止条件",
-                "reason": "建议设一个保底停止条件，避免忘关脚本一直刷。",
+                "title": "未设置总停止条件",
+                "reason": "建议设置运行时长或体力上限",
+                "suggestion": {"value": "2h", "label": "最多运行 2 小时"},
                 "options": [
-                    {"value": "2h", "label": "最多跑 2 小时（推荐）"},
-                    {"value": "1500_stamina", "label": "最多花 1500 体力"},
-                    {"value": "23_30", "label": "到 23:30 停止"},
-                    {"value": "none", "label": "不设总上限（手动停）"},
+                    {"value": "2h", "label": "最多运行 2 小时"},
+                    {"value": "1500_stamina", "label": "最多消耗 1500 体力"},
+                    {"value": "23_30", "label": "23:30 停止"},
+                    {"value": "none", "label": "不设总上限"},
                 ],
                 "selected": sel,
             }
@@ -985,12 +1002,13 @@ def _build_questions_and_apply_answers(
                 "id": qid,
                 "severity": "recommended",
                 "highlight": frag,
-                "title": f"这半句没完全看懂：「{frag}」",
-                "reason": "可以忽略它，或直接修改上面的描述换一种更明确的说法。",
+                "title": f"未识别片段：「{frag}」",
+                "reason": "可直接忽略，或改写该片段",
+                "suggestion": {"value": "ignore", "label": "忽略该片段"},
                 "options": [
-                    {"value": "ignore", "label": "忽略这半句，按已识别内容生成"},
-                    {"value": "return_courtyard", "label": "当作「结束后回庭院」"},
-                    {"value": "shutdown", "label": "当作「结束后关模拟器」"},
+                    {"value": "ignore", "label": "忽略该片段"},
+                    {"value": "return_courtyard", "label": "视为「结束后回庭院」"},
+                    {"value": "shutdown", "label": "视为「结束后关模拟器」"},
                 ],
                 "selected": sel,
             }
@@ -1343,9 +1361,10 @@ def translate_natural_language(
     text: str,
     *,
     answers: Optional[dict[str, Any]] = None,
-    output_style: str = "zh",
+    output_style: str = "en",
 ) -> dict[str, Any]:
     """Translate free-form Chinese text into an intent preview, clarification questions, and validated `.oas`."""
+    style = "zh" if output_style == "zh" else "en"
     raw_text = (text or "").strip()
     if not raw_text:
         return {
@@ -1357,11 +1376,9 @@ def translate_natural_language(
             "unrecognized": [],
             "code": "",
             "code_valid": False,
-            "validation_error": "请先输入你想让它做什么",
-            "output_style": "en" if output_style == "en" else "zh",
+            "validation_error": "请输入任务指令",
+            "output_style": style,
         }
-
-    style = "en" if output_style == "en" else "zh"
     ans_map = dict(answers or {})
 
     intent = _parse_freeform_chinese(raw_text)
@@ -1383,7 +1400,7 @@ def translate_natural_language(
             "unrecognized": intent.unrecognized_clauses,
             "code": "",
             "code_valid": False,
-            "validation_error": "还没识别到具体的副本或动作（比如：刷困难探索、清突破、刷魂土、回庭院）",
+            "validation_error": "未识别到有效副本或动作",
             "output_style": style,
         }
 

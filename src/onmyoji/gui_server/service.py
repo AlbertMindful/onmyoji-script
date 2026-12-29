@@ -18,7 +18,6 @@ from onmyoji.controller import create_controller
 from onmyoji.debug_recorder import DebugFlightRecorder
 from onmyoji.device import connect_adb_device
 from onmyoji.dsl import (
-    CHINESE_SCRIPT_TEMPLATE,
     DEFAULT_SCRIPTS_FILE,
     DEFAULT_SCRIPT_TEMPLATE,
     SCRIPT_API_DOCS,
@@ -32,7 +31,6 @@ from onmyoji.dsl import (
     get_completions,
     validate_script,
 )
-from onmyoji.dsl_chinese import is_chinese_dsl
 from onmyoji.dsl_frontend import is_high_level_dsl
 from onmyoji.dsl_nl_translator import translate_natural_language
 from onmyoji.logger import DEFAULT_LOG_FILE, ROOT_LOGGER_NAME, get_logger
@@ -975,9 +973,6 @@ class GuiBackendService:
     def get_default_template(self) -> str:
         return DEFAULT_SCRIPT_TEMPLATE
 
-    def get_chinese_template(self) -> str:
-        return CHINESE_SCRIPT_TEMPLATE
-
     def save_script(self, name: str, code: str, description: str = "") -> dict[str, Any]:
         del description
         clean_name = name.strip()
@@ -1054,9 +1049,8 @@ class GuiBackendService:
             return {"ok": True, "mode": "", "error": None, "diagnostics": []}
         try:
             validate_script(code)
-            zh_mode = is_chinese_dsl(code)
             high_level = is_high_level_dsl(code)
-            mode = "中文 .oas" if zh_mode else ("高层 .oas" if high_level else "底层 IR")
+            mode = "高层 .oas" if high_level else "底层 IR"
             warnings = _lint_oas_warnings(code) if high_level else []
             return {"ok": True, "mode": mode, "error": None, "diagnostics": warnings}
         except ScriptError as exc:
@@ -1080,7 +1074,7 @@ class GuiBackendService:
         text: str,
         *,
         answers: Optional[dict[str, Any]] = None,
-        output_style: str = "zh",
+        output_style: str = "en",
     ) -> dict[str, Any]:
         return translate_natural_language(
             text, answers=answers, output_style=output_style

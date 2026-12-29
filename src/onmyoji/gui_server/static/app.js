@@ -146,7 +146,6 @@
     presets: {},
     scripts: [],
     defaultTemplate: "",
-    chineseTemplate: "",
     selectedScript: null,
     isNewScript: false,
     modalTaskType: null,
@@ -2413,7 +2412,6 @@
       const data = await apiFetch("/api/scripts");
       state.scripts = data.scripts || [];
       state.defaultTemplate = data.default_template || "";
-      state.chineseTemplate = data.chinese_template || "";
       renderScriptsList();
       if (state.snapshot) {
         renderTaskGrids(state.snapshot.tasks || [], Boolean(state.snapshot.is_running));
@@ -2737,9 +2735,8 @@
     $("#script-name-input").focus();
   }
 
-  function insertDefaultTemplate(kind = "en") {
-    const isZh = kind === "zh";
-    const tpl = (isZh ? state.chineseTemplate : state.defaultTemplate) || state.defaultTemplate || "";
+  function insertDefaultTemplate() {
+    const tpl = state.defaultTemplate || "";
     if (!tpl) {
       showToast("暂无可用示例模板");
       return;
@@ -2762,7 +2759,7 @@
     syncCodeEditorVisuals();
     scheduleLiveValidate(true);
     ta.focus();
-    showToast(isZh ? "已插入中文脚本示例" : "已插入英文 .oas 示例");
+    showToast("已插入默认 .oas 模板");
   }
 
   async function saveCurrentScript() {
@@ -3405,108 +3402,164 @@
       startNewScript();
     });
 
-    // 一句话建任务（零代码自然语言弹窗）
+    // 自然语言任务编辑（全页工作区 + Vim 浮动单建议弹窗）
     const nlState = {
       answers: {},
+      dismissed: new Set(),
       result: null,
       nameTouched: false,
       timer: null,
       seq: 0,
+      prevView: "overview",
     };
 
     const nlInput = $("#nl-input");
     const nlNameInput = $("#nl-name-input");
-    const nlResultArea = $("#nl-result-area");
-    const nlSummaryCard = $("#nl-summary-card");
+    const nlVimFloat = $("#nl-vim-float");
+    const nlSummaryStrip = $("#nl-summary-strip");
     const nlSummaryList = $("#nl-summary-list");
-    const nlQuestionsBox = $("#nl-questions-box");
-    const nlErrorBox = $("#nl-error-box");
+    const nlStatusText = $("#nl-status-text");
+    const nlFloatCounter = $("#nl-float-counter");
+    const btnNlBack = $("#btn-nl-back");
     const btnNlSaveOnly = $("#btn-nl-save-only");
     const btnNlSaveQueue = $("#btn-nl-save-queue");
+
+    const getPendingNlQuestions = (res) => {
+      const all = Array.isArray(res?.questions) ? res.questions : [];
+      const pending = all.filter(
+        (q) => !nlState.dismissed.has(q.id) && !(q.id in nlState.answers)
+      );
+      pending.sort((a, b) => {
+        const ar = a.severity === "required" ? 0 : 1;
+        const br = b.severity === "required" ? 0 : 1;
+        return ar - br;
+      });
+      return pending;
+    };
+
+    const getActiveNlQuestion = (res) => {
+      const pending = getPendingNlQuestions(res);
+      return pending.length ? pending[0] : null;
+    };
+
+    const getSingleSuggestion = (q) => {
+      if (!q) return null;
+      if (q.suggestion && q.suggestion.value !== undefined) return q.suggestion;
+      if (Array.isArray(q.options) && q.options.length) return q.options[0];
+      return null;
+    };
+
+    const acceptActiveNlSuggestion = () => {
+      const q = getActiveNlQuestion(nlState.result);
+      const sug = getSingleSuggestion(q);
+      if (!q || !sug) return false;
+      nlState.answers[q.id] = sug.value;
+      nlState.dismissed.delete(q.id);
+      requestNlTranslate(true);
+      return true;
+    };
+
+    const dismissActiveNlQuestion = () => {
+      const q = getActiveNlQuestion(nlState.result);
+      if (!q) return false;
+      nlState.dismissed.add(q.id);
+      renderNlFloat(nlState.result);
+      return true;
+    };
+
+    const renderNlFloat = (res) => {
+      if (!nlVimFloat) return;
+      const pending = getPendingNlQuestions(res);
+      const totalUnanswered = (Array.isArray(res?.questions) ? res.questions : []).filter(
+        (q) => !(q.id in nlState.answers)
+      ).length;
+
+      if (nlFloatCounter) {
+        if (totalUnanswered > 0) {
+          nlFloatCounter.textContent = pending.length
+            ? `${pending.length} 项待确认`
+            : `${totalUnanswered} 项已折叠`;
+          nlFloatCounter.classList.remove("hidden");
+        } else {
+          nlFloatCounter.classList.add("hidden");
+        }
+      }
+
+      if (!pending.length) {
+        nlVimFloat.classList.add("hidden");
+        nlVimFloat.innerHTML = "";
+        return;
+      }
+
+      const q = pending[0];
+      const sug = getSingleSuggestion(q);
+      const isReq = q.severity === "required";
+      nlVimFloat.className = `nl-vim-float${isReq ? " required" : ""}`;
+      nlVimFloat.innerHTML = `
+        <div class="nl-float-section">
+          <div class="nl-float-head">
+            <span class="nl-float-title">${escapeHtml(q.title || "待确认")}</span>
+            <span class="nl-float-badge">${isReq ? "必需" : "建议"}</span>
+          </div>
+          ${q.reason ? `<div class="nl-float-reason">${escapeHtml(q.reason)}</div>` : ""}
+        </div>
+        <div class="nl-float-suggest-row">
+          <span class="nl-float-suggest-text" title="${escapeHtml(sug?.label || "")}">${escapeHtml(sug?.label || "")}</span>
+          <div class="nl-float-actions">
+            <button type="button" class="nl-float-btn primary" data-nl-act="accept" title="Tab / Alt+Enter">采用</button>
+            <button type="button" class="nl-float-btn" data-nl-act="dismiss" title="Esc">忽略</button>
+          </div>
+        </div>
+      `;
+      nlVimFloat.querySelector('[data-nl-act="accept"]')?.addEventListener("click", () => {
+        acceptActiveNlSuggestion();
+        nlInput?.focus();
+      });
+      nlVimFloat.querySelector('[data-nl-act="dismiss"]')?.addEventListener("click", () => {
+        dismissActiveNlQuestion();
+        nlInput?.focus();
+      });
+    };
 
     const renderNlResult = (res) => {
       nlState.result = res;
       if (!nlInput?.value.trim()) {
-        nlResultArea?.classList.add("hidden");
+        nlSummaryStrip?.classList.add("hidden");
+        nlVimFloat?.classList.add("hidden");
+        nlFloatCounter?.classList.add("hidden");
+        if (nlStatusText) nlStatusText.textContent = "就绪";
         if (btnNlSaveOnly) btnNlSaveOnly.disabled = true;
         if (btnNlSaveQueue) btnNlSaveQueue.disabled = true;
         return;
       }
-      nlResultArea?.classList.remove("hidden");
 
       const summary = Array.isArray(res?.summary) ? res.summary : [];
-      if (summary.length && nlSummaryCard && nlSummaryList) {
+      if (summary.length && nlSummaryStrip && nlSummaryList) {
         nlSummaryList.innerHTML = summary
           .map(
             (item) => `
-              <div class="nl-summary-row">
+              <span class="nl-summary-item">
                 <span class="nl-summary-label">${escapeHtml(item.label || "")}</span>
                 <span class="nl-summary-val">${escapeHtml(item.value || "")}</span>
-              </div>
+              </span>
             `
           )
           .join("");
-        nlSummaryCard.classList.remove("hidden");
+        nlSummaryStrip.classList.remove("hidden");
       } else {
-        nlSummaryCard?.classList.add("hidden");
+        nlSummaryStrip?.classList.add("hidden");
       }
 
-      const questions = Array.isArray(res?.questions) ? res.questions : [];
-      if (questions.length && nlQuestionsBox) {
-        nlQuestionsBox.innerHTML = "";
-        questions.forEach((q) => {
-          const card = document.createElement("div");
-          const needsClick = q.severity === "required" && !q.selected;
-          card.className = `nl-question-card${needsClick ? " required" : ""}`;
+      renderNlFloat(res);
 
-          const top = document.createElement("div");
-          top.className = "nl-question-top";
-          const title = document.createElement("div");
-          title.className = "nl-question-title";
-          title.textContent = q.title || "请确认";
-          top.append(title);
-          if (q.highlight) {
-            const tag = document.createElement("span");
-            tag.className = "nl-highlight-tag";
-            tag.textContent = `原文：${q.highlight}`;
-            tag.title = q.highlight;
-            top.append(tag);
-          }
-          card.append(top);
-
-          if (q.reason) {
-            const reason = document.createElement("div");
-            reason.className = "nl-question-reason";
-            reason.textContent = q.reason;
-            card.append(reason);
-          }
-
-          const optsRow = document.createElement("div");
-          optsRow.className = "nl-options-row";
-          (q.options || []).forEach((opt) => {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = `nl-option-btn${q.selected === opt.value ? " active" : ""}`;
-            btn.textContent = opt.label;
-            btn.addEventListener("click", () => {
-              nlState.answers[q.id] = opt.value;
-              requestNlTranslate(true);
-            });
-            optsRow.append(btn);
-          });
-          card.append(optsRow);
-          nlQuestionsBox.append(card);
-        });
-        nlQuestionsBox.classList.remove("hidden");
-      } else {
-        nlQuestionsBox?.classList.add("hidden");
-      }
-
-      if ((!res?.ok || res?.validation_error) && nlErrorBox) {
-        nlErrorBox.textContent = res?.validation_error || "还没看懂这句话，可以换种说法试试";
-        nlErrorBox.classList.remove("hidden");
-      } else {
-        nlErrorBox?.classList.add("hidden");
+      if (nlStatusText) {
+        if (!res?.ok || res?.validation_error) {
+          nlStatusText.textContent = res?.validation_error || "未识别到有效指令";
+        } else if (!res?.ready) {
+          nlStatusText.textContent = "需确认必选项后保存";
+        } else {
+          nlStatusText.textContent = "已就绪";
+        }
       }
 
       if (!nlState.nameTouched && nlNameInput && res?.suggested_name) {
@@ -3518,7 +3571,7 @@
       if (btnNlSaveOnly) btnNlSaveOnly.disabled = !canSave;
       if (btnNlSaveQueue) {
         btnNlSaveQueue.disabled = !canSave || isRunning;
-        btnNlSaveQueue.title = isRunning ? "运行中暂不支持加入队列，可先点「仅保存」" : "";
+        btnNlSaveQueue.title = isRunning ? "运行中暂不可加入队列" : "";
       }
     };
 
@@ -3537,7 +3590,7 @@
             body: JSON.stringify({
               text,
               answers: nlState.answers,
-              output_style: "zh",
+              output_style: "en",
             }),
           });
           if (seq !== nlState.seq) return;
@@ -3557,22 +3610,30 @@
       else nlState.timer = setTimeout(run, 220);
     };
 
-    const openNlModal = () => {
+    const openNlView = () => {
+      const activeView = document.querySelector(".view.active");
+      const activeId = activeView?.id?.replace(/^view-/, "") || "overview";
+      if (activeId !== "nl") nlState.prevView = activeId;
       nlState.answers = {};
+      nlState.dismissed = new Set();
       nlState.result = null;
       nlState.nameTouched = false;
       clearTimeout(nlState.timer);
       if (nlInput) nlInput.value = "";
       if (nlNameInput) nlNameInput.value = "";
       renderNlResult(null);
-      openModal("modal-nl-script");
+      switchView("nl");
       nlInput?.focus();
+    };
+
+    const closeNlView = () => {
+      switchView(nlState.prevView || "overview");
     };
 
     const saveNlPlan = async (addToQueue) => {
       const res = nlState.result;
       if (!res?.ready || !res?.code) return;
-      let name = (nlNameInput?.value || "").trim() || res.suggested_name || "自动托管任务";
+      let name = (nlNameInput?.value || "").trim() || res.suggested_name || "自然语言任务";
       if (!nlState.nameTouched) {
         const existing = new Set(state.scripts.map((s) => s.name));
         if (existing.has(name)) {
@@ -3589,31 +3650,56 @@
         await loadScripts();
         if (addToQueue && !state.snapshot?.is_running) {
           await addTaskToQueue("custom_script", { name });
-          closeModal("modal-nl-script");
-          showToast(`已创建「${name}」并加入队列`);
+          closeNlView();
+          showToast(`已保存「${name}」并加入队列`);
         } else {
-          closeModal("modal-nl-script");
-          showToast(`已保存托管方案「${name}」`);
+          closeNlView();
+          showToast(`已保存「${name}」`);
         }
       } catch (err) {
         showToast(err.message);
       }
     };
 
-    $("#btn-open-nl-overview")?.addEventListener("click", openNlModal);
-    $("#btn-open-nl-scripts")?.addEventListener("click", openNlModal);
+    $("#btn-open-nl-overview")?.addEventListener("click", openNlView);
+    $("#btn-open-nl-scripts")?.addEventListener("click", openNlView);
+    btnNlBack?.addEventListener("click", closeNlView);
+    nlFloatCounter?.addEventListener("click", () => {
+      nlState.dismissed.clear();
+      renderNlFloat(nlState.result);
+      nlInput?.focus();
+    });
     nlInput?.addEventListener("input", () => {
       nlState.answers = {};
+      nlState.dismissed.clear();
       requestNlTranslate(false);
+    });
+    nlInput?.addEventListener("keydown", (ev) => {
+      const floatOpen = nlVimFloat && !nlVimFloat.classList.contains("hidden");
+      if (floatOpen && (ev.key === "Tab" || (ev.altKey && ev.key === "Enter"))) {
+        ev.preventDefault();
+        acceptActiveNlSuggestion();
+        return;
+      }
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (floatOpen) {
+          dismissActiveNlQuestion();
+        } else {
+          closeNlView();
+        }
+      }
     });
     nlNameInput?.addEventListener("input", () => {
       nlState.nameTouched = Boolean(nlNameInput.value.trim());
     });
-    $$(".nl-example-chip[data-nl-example]").forEach((chip) => {
-      chip.addEventListener("click", () => {
+    $$(".nl-preset-btn[data-nl-example]").forEach((btn) => {
+      btn.addEventListener("click", () => {
         if (!nlInput) return;
-        nlInput.value = chip.dataset.nlExample || "";
+        nlInput.value = btn.dataset.nlExample || "";
         nlState.answers = {};
+        nlState.dismissed.clear();
         nlState.nameTouched = false;
         requestNlTranslate(true);
         nlInput.focus();
@@ -3675,28 +3761,7 @@
 
     // 脚本工坊与 Vim 模式
     $("#btn-new-script").addEventListener("click", startNewScript);
-    $("#btn-insert-template")?.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      const btn = ev.currentTarget;
-      const rect = btn.getBoundingClientRect();
-      openContextMenu(
-        rect.left,
-        rect.bottom + 6,
-        [
-          {
-            label: "中文脚本示例",
-            hint: "零基础",
-            onSelect: () => insertDefaultTemplate("zh"),
-          },
-          {
-            label: "英文 .oas 示例",
-            hint: "标准",
-            onSelect: () => insertDefaultTemplate("en"),
-          },
-        ],
-        btn
-      );
-    });
+    $("#btn-insert-template")?.addEventListener("click", insertDefaultTemplate);
     $("#script-hint-text")?.addEventListener("click", jumpToFirstDiagnostic);
 
     const ta = $("#script-code-input");
@@ -4622,7 +4687,6 @@
         if (!$("#drawer-docs").classList.contains("hidden")) closeDocsDrawer();
         closeModal("modal-remote");
         closeModal("modal-task-config");
-        closeModal("modal-nl-script");
         return;
       }
       if (!inInput) {
@@ -4671,7 +4735,6 @@
       }
       state.scripts = scriptsData.scripts || [];
       state.defaultTemplate = scriptsData.default_template || "";
-      state.chineseTemplate = scriptsData.chinese_template || "";
       renderState(snap);
       connectSSE();
     } catch {
