@@ -5,7 +5,7 @@
 :root {
   --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --font-mono: "JetBrains Mono", "SF Mono", Menlo, Monaco, Consolas, monospace;
+  --font-mono: "JetBrains Mono", "JetBrainsMono Nerd Font", "Fira Code", "Cascadia Code", "SF Mono", Menlo, Monaco, Consolas, monospace;
 
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -1718,8 +1718,9 @@ button:disabled {
   font-family: var(--editor-font);
   font-size: var(--editor-font-size);
   line-height: 1.42;
-  font-variant-ligatures: contextual common-ligatures;
-  font-feature-settings: "liga" 1, "calt" 1;
+  font-variant-ligatures: contextual common-ligatures discretionary-ligatures;
+  font-feature-settings: "liga" 1, "calt" 1, "dlig" 1;
+  text-rendering: optimizeLegibility;
   tab-size: 4;
   white-space: pre;
   overflow: auto;
@@ -1865,8 +1866,9 @@ button:disabled {
   font-family: var(--editor-font, var(--font-mono));
   font-size: 12.5px;
   line-height: 1.48;
-  font-variant-ligatures: contextual common-ligatures;
-  font-feature-settings: "liga" 1, "calt" 1;
+  font-variant-ligatures: contextual common-ligatures discretionary-ligatures;
+  font-feature-settings: "liga" 1, "calt" 1, "dlig" 1;
+  text-rendering: optimizeLegibility;
   color: var(--text);
   overflow: hidden;
   animation: pop-in 110ms var(--ease-spring) both;
@@ -2460,8 +2462,9 @@ button:disabled {
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.62;
-  font-variant-ligatures: contextual common-ligatures;
-  font-feature-settings: "liga" 1, "calt" 1;
+  font-variant-ligatures: contextual common-ligatures discretionary-ligatures;
+  font-feature-settings: "liga" 1, "calt" 1, "dlig" 1;
+  text-rendering: optimizeLegibility;
   color: var(--text);
   background: transparent;
 }

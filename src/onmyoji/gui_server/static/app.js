@@ -8,10 +8,10 @@
   const SEEN_TEMPLATE_KEY = "onmyoji_gui_seen_template";
 
   const EDITOR_FONTS = {
-    jetbrains: '"JetBrains Mono", "SF Mono", Menlo, monospace',
+    jetbrains: '"JetBrains Mono", "JetBrainsMono Nerd Font", "JetBrainsMono NF", "Cascadia Code", "SF Mono", Menlo, monospace',
     sfmono: '"SF Mono", ui-monospace, Menlo, monospace',
     menlo: 'Menlo, Monaco, Consolas, monospace',
-    firacode: '"Fira Code", "Cascadia Code", "SF Mono", monospace',
+    firacode: '"Fira Code", "FiraCode Nerd Font", "FiraCode NF", "Cascadia Code", "SF Mono", monospace',
     monaco: 'Monaco, Menlo, Consolas, monospace',
   };
 
@@ -1328,7 +1328,7 @@
   const WORD_OPS = new Set(["and", "or", "not", "in", "is"]);
 
   const OAS_TOKEN_SRC =
-    "(#[^\\n]*)|([fF]?(?:\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'))|\\b(stop\\s+when|return\\s+courtyard|shutdown\\s+emulator|tickets\\s+full|tickets\\s+empty)\\b|\\b(\\d{1,2}:\\d{2})\\b|\\b(\\d+(?:\\.\\d+)?(?:ms|min|s|m|h|x))\\b|\\b(\\d+\\.\\d+|\\d+)\\b|(->|>=|<=|==|!=|[+\\-*/%<>=])|\\b([A-Za-z_][A-Za-z0-9_]*)\\b";
+    "(#[^\\n]*)|([fF]?(?:\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'))|\\b(stop\\s+when|return\\s+courtyard|shutdown\\s+emulator|tickets\\s+full|tickets\\s+empty)\\b|\\b(\\d{1,2}:\\d{2})\\b|\\b(\\d+(?:\\.\\d+)?(?:ms|min|s|m|h|x))\\b|\\b(\\d+\\.\\d+|\\d+)\\b|(->|=>|===|!==|>=|<=|==|!=|:=|::|\\*\\*|//|\\+=|-=|\\*=|/=|%=|<<|>>|\\.\\.\\.|[+\\-*/%<>=])|\\b([A-Za-z_][A-Za-z0-9_]*)\\b";
 
   function getStringContext(lineBefore) {
     let inQuote = null;
