@@ -3639,7 +3639,10 @@
         });
         if (seq !== nlState.seq) return;
         nlState.analyzed = true;
-        renderNlResult(res, openFloat);
+        if (!res?.ok && res?.validation_error) {
+          showToast(res.validation_error);
+        }
+        renderNlResult(res, Boolean(openFloat && res?.ok));
       } catch (err) {
         if (seq !== nlState.seq) return;
         nlState.analyzed = true;

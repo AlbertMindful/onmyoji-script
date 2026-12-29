@@ -2760,38 +2760,78 @@ button:disabled {
 }
 
 .nl-vim-float {
+  position: relative;
   pointer-events: auto;
   width: min(336px, calc(100% - 32px));
-  padding: 18px 20px 14px;
-  border-radius: 24px;
-  background: color-mix(in srgb, var(--glass-popover) 50%, transparent);
-  border: 1px solid rgba(255, 255, 255, 0.62);
+  padding: 20px 22px 15px;
+  border-radius: 26px;
+  background:
+    linear-gradient(
+      145deg,
+      rgba(255, 255, 255, 0.52) 0%,
+      rgba(255, 255, 255, 0.22) 48%,
+      color-mix(in srgb, var(--accent) 9%, rgba(255, 255, 255, 0.34)) 100%
+    );
+  border: 1px solid rgba(255, 255, 255, 0.72);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.78),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.16),
-    0 20px 48px rgba(15, 23, 42, 0.12),
-    0 2px 10px rgba(15, 23, 42, 0.05);
-  backdrop-filter: blur(32px) saturate(1.9);
-  -webkit-backdrop-filter: blur(32px) saturate(1.9);
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.28),
+    inset 1px 0 0 rgba(255, 255, 255, 0.45),
+    0 24px 56px -8px rgba(15, 23, 42, 0.16),
+    0 8px 22px -6px color-mix(in srgb, var(--accent) 18%, transparent),
+    0 1px 3px rgba(15, 23, 42, 0.06);
+  backdrop-filter: blur(34px) saturate(2.15) contrast(1.03);
+  -webkit-backdrop-filter: blur(34px) saturate(2.15) contrast(1.03);
   color: var(--text);
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 12px;
-  animation: nl-float-in 160ms var(--ease-spring) both;
+  gap: 13px;
+  overflow: hidden;
+  animation: nl-float-in 180ms var(--ease-spring) both;
+}
+
+.nl-vim-float::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    radial-gradient(120% 65% at 18% 0%, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0) 62%),
+    radial-gradient(85% 60% at 88% 100%, color-mix(in srgb, var(--accent) 14%, transparent) 0%, transparent 70%);
+}
+
+.nl-vim-float > * {
+  position: relative;
+  z-index: 1;
 }
 
 [data-scheme="dark"] .nl-vim-float {
-  background: color-mix(in srgb, var(--glass-popover) 54%, transparent);
-  border-color: rgba(255, 255, 255, 0.18);
+  background:
+    linear-gradient(
+      145deg,
+      rgba(255, 255, 255, 0.14) 0%,
+      rgba(22, 26, 36, 0.44) 50%,
+      color-mix(in srgb, var(--accent) 14%, rgba(18, 22, 32, 0.50)) 100%
+    );
+  border-color: rgba(255, 255, 255, 0.22);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    0 22px 52px rgba(0, 0, 0, 0.42);
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 26px 60px rgba(0, 0, 0, 0.50),
+    0 8px 24px -6px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+[data-scheme="dark"] .nl-vim-float::before {
+  background:
+    radial-gradient(120% 65% at 18% 0%, rgba(255, 255, 255, 0.16) 0%, transparent 60%),
+    radial-gradient(85% 60% at 88% 100%, color-mix(in srgb, var(--accent) 18%, transparent) 0%, transparent 70%);
 }
 
 @keyframes nl-float-in {
-  from { opacity: 0; transform: translateY(-4px) scale(0.96); }
+  from { opacity: 0; transform: translateY(-4px) scale(0.95); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
@@ -2837,8 +2877,13 @@ button:disabled {
   height: 34px;
   padding: 0 14px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--rim-border);
-  background: color-mix(in srgb, var(--glass-control) 70%, transparent);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.52), rgba(255, 255, 255, 0.28));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 2px 8px rgba(15, 23, 42, 0.05);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   color: var(--text);
   font-size: 13px;
   font-weight: 600;
@@ -2846,18 +2891,33 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background-color 130ms ease, filter 130ms ease;
+  transition: transform 120ms ease, filter 130ms ease, background 130ms ease;
 }
 .nl-float-btn:hover {
-  background: var(--glass-control-hover);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.68), rgba(255, 255, 255, 0.40));
+}
+.nl-float-btn:active {
+  transform: scale(0.97);
+}
+[data-scheme="dark"] .nl-float-btn {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.06));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 .nl-float-btn.primary {
-  background: var(--accent);
-  border-color: transparent;
+  border-color: rgba(255, 255, 255, 0.26);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 84%, #ffffff) 0%,
+    var(--accent) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    0 6px 18px -4px color-mix(in srgb, var(--accent) 44%, transparent);
   color: #ffffff;
 }
 .nl-float-btn.primary:hover {
-  filter: brightness(1.06);
+  filter: brightness(1.05);
 }
 
 .nl-float-sub-row {
