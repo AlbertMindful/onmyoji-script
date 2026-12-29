@@ -1773,6 +1773,9 @@ button:disabled {
 
 /* Vim NORMAL 模式方块光标（聚焦静止时闪烁） */
 .code-editor-shell.vim-normal .code-textarea { caret-color: transparent; }
+.code-editor-shell.vim-normal:focus-within .code-textarea:placeholder-shown {
+  text-indent: 1.5ch;
+}
 .vim-block-caret {
   display: inline;
   border-radius: 2px;

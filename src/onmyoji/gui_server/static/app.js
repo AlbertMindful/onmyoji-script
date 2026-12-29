@@ -1579,7 +1579,12 @@
     const gutter = $("#code-gutter");
     const val = ta.value;
     const { row, col } = getCursorRowCol(ta);
-    const showBlockCaret = Boolean(state.vim && state.vim.enabled && state.vim.mode === "NORMAL");
+    const showBlockCaret = Boolean(
+      state.vim &&
+        state.vim.enabled &&
+        state.vim.mode === "NORMAL" &&
+        (val.length > 0 || document.activeElement === ta)
+    );
     pre.innerHTML =
       highlightOasCode(
         val,
