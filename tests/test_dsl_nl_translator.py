@@ -150,7 +150,7 @@ def test_polite_fuzzy_guess_for_colloquial_unrecognized_fragment():
     assert res1["ok"] is True
     assert len(res1["questions"]) == 1
     q = res1["questions"][0]
-    assert "你想表达的是" in q["title"]
+    assert "是指「结束后关闭模拟器」吗" in q["title"]
     assert q["suggestion"]["value"] == "shutdown"
 
     res2 = translate_natural_language("刷20场魂土，打完下线睡觉", answers={q["id"]: "shutdown"})
@@ -179,6 +179,8 @@ def test_space_delimited_telegraphic_shorthands():
 def test_natural_hierarchy_team_phrases_bind_without_duplicate_action():
     cases = [
         ("刷两小时探索，用默认里的探索阵容", 'explore hard with "默认/探索" for 1 chapters'),
+        ("刷十小时困28，阵容用默认分组里中的探索", 'explore hard with "默认/探索" for 1 chapters'),
+        ("刷20场魂土，阵容选常用里的魂土", 'orochi "悲鸣" with "常用/魂土" for 20 battles'),
         ("刷两小时探索，用默认分组里面的探索队", 'explore hard with "默认/探索" for 1 chapters'),
         ("刷20场魂土，用常用中的魂土阵容", 'orochi "悲鸣" with "常用/魂土" for 20 battles'),
         ("刷20场魂土，用魂土队", 'orochi "悲鸣" with "魂土" for 20 battles'),

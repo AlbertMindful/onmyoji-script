@@ -308,44 +308,44 @@ def _split_clauses(text: str) -> list[str]:
 
 
 def _extract_team(text: str) -> tuple[str, Optional[str]]:
-    # Quoted team name: 用"默认/探索" / 切'魂土队'
-    m_q = re.search(r'(?:先|改|再)?(?:用|使用|带|切|换成?|上)\s*(["\'])(.+?)\1(?:阵容|队)?', text)
+    lead = r"(?:(?:阵容|队伍|御魂预设|御魂|预设)\s*)?(?:先|改|再)?(?:用|使用|选|选择|带|切|换成?|上|是|为|设为)"
+
+    # Quoted team name: 用"默认/探索" / 阵容用'魂土队'
+    m_q = re.search(rf'{lead}\s*(["\'])(.+?)\1(?:阵容|队伍|队|预设)?', text)
     if m_q:
         team = m_q.group(2).strip()
         rest = (text[: m_q.start()] + " " + text[m_q.end() :]).strip()
         return rest, team
 
-    # Unquoted slash-formatted preset name: 默认/探索, 常用/魂土
-    m_slash = re.search(r"(?:先|改|再)?(?:用|使用|带|切|换成?|上)?\s*([^\s,，、。;；]+/[^\s,，、。;；刷打清去开把将给]+)", text)
+    # Unquoted slash-formatted preset name: 默认/探索, 常用/魂土, 阵容用默认/探索
+    m_slash = re.search(rf"(?:{lead})?\s*([^\s,，、。;；]+/[^\s,，、。;；刷打清去开把将给]+)", text)
     if m_slash:
         team = m_slash.group(1).strip()
-        # Trim trailing verb/particle accidentally glued to team name
-        team = re.sub(r"(?:阵容|队伍|队|去|来)?$", "", team).strip() or m_slash.group(1).strip()
+        team = re.sub(r"(?:阵容|队伍|队|预设|去|来)?$", "", team).strip() or m_slash.group(1).strip()
         rest = (text[: m_slash.start()] + " " + text[m_slash.end() :]).strip()
         return rest, team
 
-    # Natural hierarchy phrasing: "用默认里的探索阵容" / "用常用分组中的魂土队" / "切默认下的突破"
+    # Natural hierarchy phrasing: "阵容用默认分组里中的探索" / "用默认里的探索阵容" / "用常用中的魂土队"
     m_hier = re.search(
-        r"(?:先|改|再)?(?:用|使用|带|切|换成?|上)\s*"
-        r"([^\s,，、。;；里中下的]{1,12}?)(?:分组|分类|组)?(?:里面的|里的|之中的|中的|下面的|下的|里面|里|之中|中|下面|下|的)\s*"
+        rf"{lead}\s*"
+        r"([^\s,，、。;；里中下的]{1,12}?)(?:分组|分类|组)?(?:里中的|里面的|里的|之中的|中的|下面的|下的|里中|里面|里|之中|中|下面|下|的)\s*"
         r"([^\s,，、。;；]{1,12}?)(?:阵容|队伍|队|御魂预设|预设)?(?:\s|$|[，,。；;])",
         text,
     )
     if m_hier:
         grp = m_hier.group(1).strip()
         name = re.sub(r"^的", "", re.sub(r"(?:阵容|队伍|队|御魂预设|预设)$", "", m_hier.group(2).strip()).strip()).strip()
-        # Only treat as group/preset if it looks like a preset reference (not "用这里的体力刷探索")
         if grp and name and not re.search(r"(?:这里|那里|剩下|剩余|多余)", grp) and not re.search(r"(?:体力|券|加成)", name):
             if re.search(r"(?:阵容|队伍|队|预设)$", m_hier.group(0).strip()) or re.search(
-                r"(?:默认|常用|探索|突破|魂土|挖土|神罚|魂王|魂十|御魂|觉醒|秘闻|悬赏|日轮|永生|业原火|挑战)",
-                grp + name,
+                r"(?:默认|常用|分组|探索|突破|魂土|挖土|神罚|魂王|魂十|御魂|觉醒|秘闻|悬赏|日轮|永生|业原火|挑战)",
+                m_hier.group(0),
             ):
                 team = f"{grp}/{name}"
                 rest = (text[: m_hier.start()] + " " + text[m_hier.end() :]).strip()
                 return rest, team
 
-    # Explicit "用 XXX 阵容/队" (allow dungeon keywords when explicitly suffixed with 阵容/队伍/队)
-    m_named = re.search(r"(?:先|改|再)?(?:用|使用|带|切|换成?|上)\s*([^\s,，、。;；]{1,16}?)(?:阵容|队伍|队)", text)
+    # Explicit "用 XXX 阵容/队"
+    m_named = re.search(rf"{lead}\s*([^\s,，、。;；]{{1,16}}?)(?:阵容|队伍|队|预设)", text)
     if m_named:
         candidate = m_named.group(1).strip()
         if candidate and not re.search(r"(?:加成|体力)", candidate):
@@ -353,7 +353,6 @@ def _extract_team(text: str) -> tuple[str, Optional[str]]:
             return rest, candidate
 
     return text, None
-
 
 def _extract_bonuses(text: str) -> tuple[str, list[str]]:
     bonuses: list[str] = []
@@ -1059,7 +1058,7 @@ def _build_questions_and_apply_answers(
                     "id": qid,
                     "severity": "required",
                     "highlight": act.raw_clause,
-                    "title": "探索想刷多少章或打多久？",
+                    "title": "探索按每次刷 2 章执行吗？",
                     "reason": "可以指定章数、场数，或直接写刷多久",
                     "suggestion": {"value": "2_chapters", "label": "每次刷 2 章"},
                     "options": [
@@ -1105,6 +1104,7 @@ def _build_questions_and_apply_answers(
                         {"value": "wall", "label": "算上防封控休息，到点即停"},
                         {"value": "net", "label": "只算净刷本时长（不含休息）"},
                     ],
+                    "no_value": "net",
                     "selected": dur_sel,
                 }
             )
@@ -1168,7 +1168,7 @@ def _build_questions_and_apply_answers(
                     "id": qid,
                     "severity": "recommended",
                     "highlight": raw_clause,
-                    "title": f"阵容「{team_name}」是给所有任务一起用吗？",
+                    "title": f"阵容「{team_name}」给所有任务一起用吗？",
                     "reason": "如果只给某个副本用，可以补充说明",
                     "suggestion": {"value": "all", "label": f"全部使用「{team_name}」"},
                     "options": options,
@@ -1203,9 +1203,10 @@ def _build_questions_and_apply_answers(
                     "title": "这些任务需要循环执行吗？",
                     "reason": "默认按顺序执行 1 轮，也可以一直循环",
                     "suggestion": {
-                        "value": "once",
-                        "label": "按顺序执行 1 轮",
+                        "value": "loop",
+                        "label": "循环执行",
                     },
+                    "no_value": "once",
                     "options": [
                         {"value": "loop", "label": "循环执行"},
                         {"value": "once", "label": "按顺序执行 1 轮"},
@@ -1224,9 +1225,10 @@ def _build_questions_and_apply_answers(
                 "id": qid,
                 "severity": "recommended",
                 "highlight": "循环执行",
-                "title": "需要给循环加个停止条件吗？",
+                "title": "循环任务加上「最多运行 2 小时」的上限吗？",
                 "reason": "建议设置时长或体力上限，避免无限挂机",
                 "suggestion": {"value": "2h", "label": "最多运行 2 小时"},
+                "no_value": "none",
                 "options": [
                     {"value": "2h", "label": "最多运行 2 小时"},
                     {"value": "1500_stamina", "label": "最多消耗 1500 体力"},
@@ -1253,14 +1255,14 @@ def _build_questions_and_apply_answers(
         guess = _guess_unrecognized_intent(frag)
         if guess:
             g_val, g_label = guess
-            title = f"不太确定「{frag}」的意思，你想表达的是这项吗？"
+            title = f"「{frag}」是指「{g_label}」吗？"
             suggestion = {"value": g_val, "label": g_label}
             options = [
                 {"value": g_val, "label": g_label},
                 {"value": "ignore", "label": "先略过这句，只执行已识别的任务"},
             ]
         else:
-            title = f"不太确定「{frag}」的意思，可以先略过它吗？"
+            title = f"不太确定「{frag}」的意思，先略过这句可以吗？"
             suggestion = {"value": "ignore", "label": "先略过这句，只执行已识别的任务"}
             options = [
                 {"value": "ignore", "label": "先略过这句，只执行已识别的任务"},
@@ -1275,6 +1277,7 @@ def _build_questions_and_apply_answers(
                 "title": title,
                 "reason": "如果理解不对，可以跳过或补充说明",
                 "suggestion": suggestion,
+                "no_value": "ignore",
                 "options": options,
                 "selected": sel,
             }

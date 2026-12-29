@@ -3521,11 +3521,10 @@
           <span class="nl-float-prefix mono">?</span>
           <div class="nl-float-body">
             <div class="nl-float-title">${escapeHtml(q.title || "请确认")}${stepSuffix}</div>
-            <div class="nl-float-suggestion">${sug?.label ? `建议：${escapeHtml(sug.label)}` : ""}</div>
           </div>
           <div class="nl-float-actions">
-            <button type="button" class="nl-float-btn primary" data-nl-act="accept" title="Enter">采用</button>
-            <button type="button" class="nl-float-btn" data-nl-act="dismiss" title="Esc">跳过</button>
+            <button type="button" class="nl-float-btn primary" data-nl-act="accept" title="Enter">Yes</button>
+            <button type="button" class="nl-float-btn" data-nl-act="dismiss" title="Esc">No</button>
             <button type="button" class="nl-float-custom-link" data-nl-act="toggle-custom">补充</button>
           </div>
         </div>
@@ -3697,6 +3696,12 @@
     const dismissActiveNlQuestion = () => {
       const q = getActiveNlQuestion(nlState.result);
       if (!q) return false;
+      if (q.no_value !== undefined && q.no_value !== null) {
+        nlState.answers[q.id] = q.no_value;
+        nlState.dismissed.delete(q.id);
+        runNlCheckAndMaybeSave({ openFloat: true });
+        return true;
+      }
       nlState.dismissed.add(q.id);
       const remaining = getPendingNlQuestions(nlState.result);
       if (remaining.length) {
