@@ -304,11 +304,12 @@
     const target = document.getElementById(`view-${viewName}`);
     if (target) target.classList.add("active");
 
+    const navView = viewName === "nl" ? "scripts" : viewName;
     $$(".nav-item[data-view]").forEach((btn) =>
-      btn.classList.toggle("active", btn.dataset.view === viewName)
+      btn.classList.toggle("active", btn.dataset.view === navView)
     );
     $$(".mobile-tab[data-view]").forEach((btn) =>
-      btn.classList.toggle("active", btn.dataset.view === viewName)
+      btn.classList.toggle("active", btn.dataset.view === navView)
     );
     syncNavIndicator();
 
@@ -3506,30 +3507,23 @@
 
       const q = pending[0];
       const sug = getSingleSuggestion(q);
-      const isReq = q.severity === "required";
       const totalSteps = Math.max(allQuestions.length, pending.length);
       const currentStep = Math.min(totalSteps, totalSteps - pending.length + 1);
 
       nlVimFloat.innerHTML = `
-        <div class="nl-float-topbar">
-          <div class="nl-float-meta">
-            <span class="nl-float-prefix">${isReq ? "必需" : "建议"}</span>
-          </div>
-          <span class="nl-float-step mono">${currentStep} / ${totalSteps}</span>
-        </div>
+        ${totalSteps > 1 ? `<div class="nl-float-step mono">${currentStep} / ${totalSteps}</div>` : ""}
         <div class="nl-float-center">
-          <div class="nl-float-title">${escapeHtml(q.title || "待确认")}</div>
-          ${q.reason ? `<div class="nl-float-reason">${escapeHtml(q.reason)}</div>` : ""}
+          <div class="nl-float-title">${escapeHtml(q.title || "请确认")}</div>
           <div class="nl-float-suggestion">${escapeHtml(sug?.label || "")}</div>
         </div>
         <div class="nl-float-primary-actions">
-          <button type="button" class="nl-float-btn primary" data-nl-act="accept" title="Enter">采用建议</button>
-          <button type="button" class="nl-float-btn" data-nl-act="dismiss" title="Esc">暂不采用</button>
+          <button type="button" class="nl-float-btn primary" data-nl-act="accept" title="Enter">采用</button>
+          <button type="button" class="nl-float-btn" data-nl-act="dismiss" title="Esc">跳过</button>
         </div>
         <div class="nl-float-sub-row">
-          <button type="button" class="nl-float-custom-link" data-nl-act="toggle-custom">自行补充说明</button>
+          <button type="button" class="nl-float-custom-link" data-nl-act="toggle-custom">补充说明</button>
           <div class="nl-float-custom-box hidden" data-nl-custom-box>
-            <input type="text" class="nl-float-custom-input" data-nl-custom-input placeholder="输入补充说明，按 Enter 确认" />
+            <input type="text" class="nl-float-custom-input" data-nl-custom-input placeholder="补充说明，按 Enter 确认" />
             <button type="button" class="nl-float-custom-submit" data-nl-act="submit-custom">确认</button>
           </div>
         </div>
@@ -3714,7 +3708,6 @@
       }
     };
 
-    $("#btn-open-nl-overview")?.addEventListener("click", openNlView);
     $("#btn-open-nl-scripts")?.addEventListener("click", openNlView);
     btnNlBack?.addEventListener("click", closeNlView);
     btnNlAnalyze?.addEventListener("click", () => {

@@ -1746,11 +1746,11 @@ button:disabled {
   gap: 8px;
   padding: 8px 14px;
   border-radius: 16px;
-  background: var(--glass-popover);
+  background: color-mix(in srgb, var(--glass-popover) 68%, transparent);
   border: 1px solid var(--rim-border);
-  box-shadow: var(--rim-inset), var(--shadow-modal);
-  backdrop-filter: blur(24px) saturate(1.25);
-  -webkit-backdrop-filter: blur(24px) saturate(1.25);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), var(--shadow-modal);
+  backdrop-filter: blur(28px) saturate(1.75);
+  -webkit-backdrop-filter: blur(28px) saturate(1.75);
   animation: cmd-bar-in 140ms var(--ease-spring) both;
 }
 
@@ -2153,13 +2153,13 @@ button:disabled {
   width: min(500px, 100%);
   max-height: 88vh;
   overflow-y: auto;
-  background: var(--glass-popover);
+  background: color-mix(in srgb, var(--glass-popover) 74%, transparent);
   border: 1px solid var(--rim-border);
   border-radius: 26px;
   padding: 22px;
-  box-shadow: var(--rim-inset), var(--shadow-modal);
-  backdrop-filter: blur(28px);
-  -webkit-backdrop-filter: blur(28px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), var(--shadow-modal);
+  backdrop-filter: blur(30px) saturate(1.75);
+  -webkit-backdrop-filter: blur(30px) saturate(1.75);
   animation: modal-in 240ms var(--ease-spring) both;
 }
 
@@ -2678,23 +2678,7 @@ button:disabled {
   .toast { bottom: calc(78px + env(safe-area-inset-bottom)); }
 }
 
-/* 自然语言任务工作区与 Vim 浮动建议弹窗 */
-.section-heading-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.nl-entry-btn {
-  background: var(--accent-soft);
-  color: var(--accent);
-  padding: 4px 10px;
-  border-radius: var(--radius-pill);
-}
-.nl-entry-btn:hover {
-  filter: brightness(1.06);
-}
-
+/* 自然语言任务工作区与 Apple Liquid Glass 悬浮询问窗 */
 #view-nl.active {
   display: flex;
   flex-direction: column;
@@ -2714,25 +2698,24 @@ button:disabled {
 .nl-presets-bar {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   flex-wrap: wrap;
 }
 
 .nl-preset-btn {
-  border: 1px solid var(--rim-border);
-  background: var(--glass-control);
+  border: none;
+  background: transparent;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 550;
   padding: 4px 10px;
-  border-radius: var(--radius-pill);
+  border-radius: 8px;
   cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 .nl-preset-btn:hover {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
+  background: var(--glass-control);
+  color: var(--text);
 }
 
 .nl-editor-stage {
@@ -2769,145 +2752,121 @@ button:disabled {
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: rgba(15, 23, 42, 0.05);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
+  background: transparent;
+  pointer-events: none;
 }
 .nl-float-overlay.hidden {
   display: none;
 }
 
 .nl-vim-float {
-  width: min(500px, calc(100% - 24px));
-  padding: 20px 24px 18px;
-  border-radius: 20px;
-  background: var(--glass-popover);
-  border: 1px solid var(--rim-border);
-  box-shadow: var(--rim-inset), var(--shadow-modal);
-  backdrop-filter: blur(24px) saturate(1.25);
-  -webkit-backdrop-filter: blur(24px) saturate(1.25);
+  pointer-events: auto;
+  width: min(336px, calc(100% - 32px));
+  padding: 18px 20px 14px;
+  border-radius: 24px;
+  background: color-mix(in srgb, var(--glass-popover) 50%, transparent);
+  border: 1px solid rgba(255, 255, 255, 0.62);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.16),
+    0 20px 48px rgba(15, 23, 42, 0.12),
+    0 2px 10px rgba(15, 23, 42, 0.05);
+  backdrop-filter: blur(32px) saturate(1.9);
+  -webkit-backdrop-filter: blur(32px) saturate(1.9);
   color: var(--text);
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  animation: nl-float-in 150ms var(--ease-spring) both;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  animation: nl-float-in 160ms var(--ease-spring) both;
+}
+
+[data-scheme="dark"] .nl-vim-float {
+  background: color-mix(in srgb, var(--glass-popover) 54%, transparent);
+  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 22px 52px rgba(0, 0, 0, 0.42);
 }
 
 @keyframes nl-float-in {
-  from { opacity: 0; transform: translateY(-6px) scale(0.97); }
+  from { opacity: 0; transform: translateY(-4px) scale(0.96); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-.nl-float-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.nl-float-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.nl-float-prefix {
-  display: inline-grid;
-  place-items: center;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 7px;
-  border-radius: 8px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 700;
-}
-
 .nl-float-step {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--text-muted);
+  margin-bottom: -6px;
 }
 
 .nl-float-center {
   display: flex;
   flex-direction: column;
   align-items: center;
-  text-align: center;
-  gap: 8px;
-  padding: 4px 6px 2px;
+  gap: 5px;
+  padding: 2px 4px;
 }
 
 .nl-float-title {
-  font-size: 16px;
-  font-weight: 680;
+  font-size: 14.5px;
+  font-weight: 650;
   color: var(--text);
   line-height: 1.4;
 }
 
-.nl-float-reason {
-  font-size: 13px;
-  color: var(--text-muted);
-  line-height: 1.5;
-  max-width: 400px;
-}
-
 .nl-float-suggestion {
-  margin-top: 4px;
-  padding: 8px 16px;
-  border-radius: 12px;
-  background: var(--glass-well);
-  border: 1px solid var(--hairline);
-  font-size: 14px;
-  font-weight: 620;
-  color: var(--text);
-  max-width: 100%;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.45;
 }
 
 .nl-float-primary-actions {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
-  margin-top: 4px;
+  gap: 10px;
+  width: 100%;
+  margin-top: 2px;
 }
 
 .nl-float-btn {
-  min-width: 116px;
-  height: 38px;
-  padding: 0 20px;
+  flex: 1 1 0;
+  max-width: 128px;
+  height: 34px;
+  padding: 0 14px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--rim-border);
-  background: var(--glass-control);
+  background: color-mix(in srgb, var(--glass-control) 70%, transparent);
   color: var(--text);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  transition: background-color 130ms ease, border-color 130ms ease, transform 120ms ease, filter 130ms ease;
+  transition: background-color 130ms ease, filter 130ms ease;
 }
 .nl-float-btn:hover {
   background: var(--glass-control-hover);
 }
 .nl-float-btn.primary {
   background: var(--accent);
-  border-color: var(--accent);
+  border-color: transparent;
   color: #ffffff;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.10);
 }
 .nl-float-btn.primary:hover {
   filter: brightness(1.06);
 }
 
 .nl-float-sub-row {
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding-top: 2px;
+  gap: 6px;
+  margin-top: -2px;
 }
 
 .nl-float-custom-link {
@@ -2916,24 +2875,23 @@ button:disabled {
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 500;
-  padding: 4px 8px;
-  border-radius: 8px;
+  padding: 2px 8px;
+  border-radius: 6px;
   cursor: pointer;
-  transition: color 120ms ease, background-color 120ms ease;
+  transition: color 120ms ease;
 }
 .nl-float-custom-link:hover {
   color: var(--text);
-  background: var(--glass-control);
 }
 
 .nl-float-custom-box {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px 6px 12px;
+  gap: 6px;
+  padding: 5px 6px 5px 11px;
   border-radius: 12px;
-  background: var(--glass-well);
+  background: color-mix(in srgb, var(--glass-well) 72%, transparent);
   border: 1px solid var(--rim-border);
 }
 .nl-float-custom-box.hidden {
@@ -2947,7 +2905,7 @@ button:disabled {
   outline: none;
   background: transparent;
   color: var(--text);
-  font-size: 13px;
+  font-size: 12.5px;
   font-family: inherit;
 }
 .nl-float-custom-input::placeholder {
@@ -2960,14 +2918,10 @@ button:disabled {
   background: var(--accent-soft);
   color: var(--accent);
   font-size: 12px;
-  font-weight: 650;
-  padding: 5px 12px;
+  font-weight: 600;
+  padding: 4px 10px;
   border-radius: 8px;
   cursor: pointer;
-  transition: filter 120ms ease;
-}
-.nl-float-custom-submit:hover {
-  filter: brightness(1.06);
 }
 
 .nl-summary-strip {
