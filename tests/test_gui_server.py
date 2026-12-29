@@ -296,7 +296,32 @@ def test_scripts_crud_and_dsl_validation(gui_env):
     assert st == 200
     assert "items" in comp
 
-    st, _, deleted = _dispatch(server_stub, "DELETE", "/api/scripts/my_gui_test")
+    # 加入队列后重命名脚本，队列中引用应同步更新
+    st, _, queued = _dispatch(
+        server_stub,
+        "POST",
+        "/api/queue/tasks",
+        payload={"task_type": "custom_script", "config": {"name": "my_gui_test"}},
+    )
+    assert st == 201
+    assert queued["tasks"][0]["config"]["name"] == "my_gui_test"
+
+    st, _, renamed = _dispatch(
+        server_stub,
+        "POST",
+        "/api/scripts/my_gui_test/rename",
+        payload={"new_name": "renamed_gui_test"},
+    )
+    assert st == 200
+    assert renamed["name"] == "renamed_gui_test"
+    st, _, state_after = _dispatch(server_stub, "GET", "/api/state")
+    assert st == 200
+    assert state_after["tasks"][0]["config"]["name"] == "renamed_gui_test"
+
+    st_old, _, _ = _dispatch(server_stub, "GET", "/api/scripts/my_gui_test")
+    assert st_old == 404
+
+    st, _, deleted = _dispatch(server_stub, "DELETE", "/api/scripts/renamed_gui_test")
     assert st == 200
     assert deleted["deleted"] is True
 

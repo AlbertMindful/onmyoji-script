@@ -997,6 +997,48 @@ class GuiBackendService:
             "code": saved.code,
         }
 
+    def rename_script(self, old_name: str, new_name: str) -> dict[str, Any]:
+        old_clean = old_name.strip()
+        new_clean = new_name.strip()
+        if not old_clean:
+            raise ValueError("原脚本名称不能为空")
+        if not new_clean:
+            raise ValueError("新脚本名称不能为空")
+        with self._lock:
+            self._sync_external_scripts_locked()
+            existing = self._script_store.get(old_clean)
+            if existing is None:
+                raise ValueError(f"未找到脚本: {old_clean}")
+            if new_clean == existing.name:
+                return {
+                    "name": existing.name,
+                    "old_name": existing.name,
+                    "description": "",
+                    "readonly": False,
+                    "code": existing.code,
+                }
+            if self._script_store.get(new_clean) is not None:
+                raise ValueError(f"已存在同名脚本: {new_clean}")
+            saved = self._script_store.save(new_clean, existing.code)
+            self._script_store.delete(existing.name)
+            for t in self._tasks:
+                if (
+                    t.task_type is TaskType.CUSTOM_SCRIPT
+                    and isinstance(t.config, CustomScriptConfig)
+                    and t.config.name == existing.name
+                ):
+                    t.config = CustomScriptConfig(name=saved.name, code=saved.code)
+            self._persist_queue()
+            state = self.get_state()
+        self._broadcast("state", state)
+        return {
+            "name": saved.name,
+            "old_name": existing.name,
+            "description": "",
+            "readonly": False,
+            "code": saved.code,
+        }
+
     def delete_script(self, name: str) -> bool:
         with self._lock:
             return bool(self._script_store.delete(name))

@@ -406,6 +406,60 @@ class TuiRemoteBridge:
         self.push_state()
         return saved_item
 
+    def rename_script(self, old_name: str, new_name: str) -> dict[str, Any]:
+        old_clean = old_name.strip()
+        new_clean = new_name.strip()
+        if not old_clean:
+            raise ValueError("原脚本名称不能为空")
+        if not new_clean:
+            raise ValueError("新脚本名称不能为空")
+
+        def _do() -> dict[str, Any]:
+            from textual.widgets import Select
+
+            self._app._sync_external_scripts()
+            existing = self._app._script_store.get(old_clean)
+            if existing is None:
+                raise ValueError(f"未找到脚本: {old_clean}")
+            if new_clean == existing.name:
+                return {
+                    "name": existing.name,
+                    "old_name": existing.name,
+                    "description": "",
+                    "readonly": False,
+                    "code": existing.code,
+                }
+            if self._app._script_store.get(new_clean) is not None:
+                raise ValueError(f"已存在同名脚本: {new_clean}")
+            saved = self._app._script_store.save(new_clean, existing.code)
+            self._app._script_store.delete(existing.name)
+            for t in self._app._tasks:
+                if (
+                    t.task_type is TaskType.CUSTOM_SCRIPT
+                    and isinstance(t.config, CustomScriptConfig)
+                    and t.config.name == existing.name
+                ):
+                    t.config = CustomScriptConfig(name=saved.name, code=saved.code)
+            if self._app.is_mounted:
+                try:
+                    sel = self._app.query_one("#select-task-type", Select)
+                    sel.set_options(self._app._build_task_type_options())
+                except Exception:
+                    pass
+                self._app._refresh_queue_view()
+            self._app._persist_queue()
+            return {
+                "name": saved.name,
+                "old_name": existing.name,
+                "description": "",
+                "readonly": False,
+                "code": saved.code,
+            }
+
+        renamed = self._run_on_ui(_do)
+        self.push_state()
+        return renamed
+
     def delete_script(self, name: str) -> bool:
         def _do() -> bool:
             from textual.widgets import Select

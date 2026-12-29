@@ -638,6 +638,11 @@ class _GuiRequestHandler(BaseHTTPRequestHandler):
                     )
                 )
                 return
+            if path.startswith("/api/scripts/") and path.endswith("/rename"):
+                old_name = unquote(path[len("/api/scripts/") : -len("/rename")])
+                renamed = svc.rename_script(old_name, str(body.get("new_name", "")))
+                self._send_json(renamed)
+                return
         except (ValueError, KeyError, json.JSONDecodeError) as exc:
             self._send_error_json(HTTPStatus.BAD_REQUEST, str(exc))
             return

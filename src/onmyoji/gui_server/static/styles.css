@@ -1498,7 +1498,9 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 9px 12px;
+  gap: 8px;
+  min-height: 38px;
+  padding: 8px 12px;
   border: 1px solid transparent;
   border-radius: 14px;
   background: transparent;
@@ -1506,16 +1508,45 @@ button:disabled {
   font-size: 13px;
   cursor: pointer;
   text-align: left;
-  transition: all 150ms ease;
+  user-select: none;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
 }
 
-.script-row:hover { background: var(--tile-tint); color: var(--text); }
+.script-row:hover,
+.script-row.context-open { background: var(--tile-tint); color: var(--text); }
 .script-row.active {
   background: var(--glass-tile-lit);
   border-color: var(--rim-border);
   color: var(--text);
   font-weight: 650;
   box-shadow: var(--rim-inset);
+}
+
+.script-row-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.script-row.renaming {
+  padding: 4px 6px;
+  background: var(--glass-tile-lit);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.script-row-rename-input {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 4px 6px;
+  outline: none;
 }
 
 .editor-header-bar {
@@ -2480,6 +2511,65 @@ button:disabled {
 .pairing-badge.kind-lan { background: var(--ok-soft); color: var(--ok); }
 .pairing-url { font-size: 12px; word-break: break-all; color: var(--tok-state); }
 .pairing-token-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 4px; }
+
+/* 通用液态玻璃右键菜单 */
+.context-menu {
+  position: fixed;
+  z-index: 85;
+  min-width: 168px;
+  padding: 6px;
+  border-radius: 16px;
+  background: var(--glass-popover);
+  border: 1px solid var(--rim-border);
+  box-shadow: var(--rim-inset), var(--shadow-modal);
+  backdrop-filter: blur(26px) saturate(1.25);
+  -webkit-backdrop-filter: blur(26px) saturate(1.25);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: pop-in 130ms var(--ease-spring) both;
+}
+
+.context-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 7px 11px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.context-menu-item:hover:not(:disabled) {
+  background: var(--tile-tint);
+}
+
+.context-menu-item.danger {
+  color: var(--danger);
+}
+
+.context-menu-item.danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+
+.context-menu-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.context-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--hairline);
+}
 
 /* Toast */
 .toast {

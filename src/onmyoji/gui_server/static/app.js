@@ -462,6 +462,10 @@
     });
 
     tile.addEventListener("click", onToggle);
+    tile.addEventListener("contextmenu", (ev) => {
+      ev.preventDefault();
+      onConfigure();
+    });
     tile.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" || ev.key === " ") {
         ev.preventDefault();
@@ -715,12 +719,7 @@
       const actions = document.createElement("div");
       actions.className = "queue-actions";
 
-      const editBtn = document.createElement("button");
-      editBtn.className = "icon-pill";
-      editBtn.title = "编辑参数";
-      editBtn.textContent = "✎";
-      editBtn.disabled = isRunning;
-      editBtn.addEventListener("click", () => {
+      const openRowConfig = () => {
         const curTask = (state.snapshot?.tasks || [])[idx] || task;
         if (curTask.task_type === "custom_script") {
           switchView("scripts");
@@ -728,7 +727,19 @@
         } else {
           openTaskConfigModal(curTask.task_type, idx, curTask.config || {});
         }
+      };
+
+      row.addEventListener("contextmenu", (ev) => {
+        ev.preventDefault();
+        openRowConfig();
       });
+
+      const editBtn = document.createElement("button");
+      editBtn.className = "icon-pill";
+      editBtn.title = "编辑参数";
+      editBtn.textContent = "✎";
+      editBtn.disabled = isRunning;
+      editBtn.addEventListener("click", openRowConfig);
 
       const dupBtn = document.createElement("button");
       dupBtn.className = "icon-pill";
@@ -2300,7 +2311,196 @@
     }
   }
 
+  let contextMenuAnchor = null;
+
+  function hideContextMenu() {
+    const menu = $("#context-menu");
+    if (menu) {
+      menu.classList.add("hidden");
+      menu.innerHTML = "";
+    }
+    if (contextMenuAnchor) {
+      contextMenuAnchor.classList.remove("context-open");
+      contextMenuAnchor = null;
+    }
+  }
+
+  function openContextMenu(x, y, items, anchorEl = null) {
+    hideContextMenu();
+    const menu = $("#context-menu");
+    if (!menu || !items.length) return;
+    items.forEach((item) => {
+      if (item.separator) {
+        const sep = document.createElement("div");
+        sep.className = "context-menu-sep";
+        sep.setAttribute("role", "separator");
+        menu.append(sep);
+        return;
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `context-menu-item${item.danger ? " danger" : ""}`;
+      btn.setAttribute("role", "menuitem");
+      const labelEl = document.createElement("span");
+      labelEl.textContent = item.label;
+      btn.append(labelEl);
+      if (item.hint) {
+        const hintEl = document.createElement("span");
+        hintEl.className = "context-menu-hint";
+        hintEl.textContent = item.hint;
+        btn.append(hintEl);
+      }
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        hideContextMenu();
+        item.onSelect?.();
+      });
+      menu.append(btn);
+    });
+    if (anchorEl) {
+      anchorEl.classList.add("context-open");
+      contextMenuAnchor = anchorEl;
+    }
+    menu.style.left = "0px";
+    menu.style.top = "0px";
+    menu.classList.remove("hidden");
+    const rect = menu.getBoundingClientRect();
+    const left = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8));
+    const top = Math.max(8, Math.min(y, window.innerHeight - rect.height - 8));
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+  }
+
+  function findScriptRow(name) {
+    return Array.from($$("#scripts-list .script-row")).find(
+      (el) => el.dataset.scriptName === name
+    ) || null;
+  }
+
+  async function renameScriptByName(oldName, newName) {
+    const trimmed = String(newName || "").trim();
+    if (!trimmed) {
+      showToast("脚本名称不能为空");
+      return false;
+    }
+    if (trimmed === oldName) return true;
+    try {
+      const res = await apiFetch(`/api/scripts/${encodeURIComponent(oldName)}/rename`, {
+        method: "POST",
+        body: JSON.stringify({ new_name: trimmed }),
+      });
+      if (state.selectedScript === oldName && !state.isNewScript) {
+        state.selectedScript = res.name;
+        $("#script-name-input").value = res.name;
+      }
+      await loadScripts();
+      showToast(`已重命名为「${res.name}」`);
+      return true;
+    } catch (err) {
+      showToast(err.message);
+      return false;
+    }
+  }
+
+  async function duplicateScriptByName(sourceName) {
+    const found = state.scripts.find((s) => s.name === sourceName);
+    if (!found) return;
+    const existing = new Set(state.scripts.map((s) => s.name));
+    let candidate = `${sourceName}_copy`;
+    let n = 2;
+    while (existing.has(candidate)) {
+      candidate = `${sourceName}_copy${n}`;
+      n += 1;
+    }
+    try {
+      await apiFetch("/api/scripts", {
+        method: "POST",
+        body: JSON.stringify({ name: candidate, code: found.code || "" }),
+      });
+      await loadScripts();
+      selectScript(candidate);
+      showToast(`已创建副本「${candidate}」`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function deleteScriptByName(name) {
+    if (!name) return;
+    try {
+      await apiFetch(`/api/scripts/${encodeURIComponent(name)}`, { method: "DELETE" });
+      if (state.selectedScript === name) {
+        state.selectedScript = null;
+      }
+      await loadScripts();
+      if (!state.scripts.length && !state.isNewScript) {
+        $("#script-name-input").value = "";
+        $("#script-code-input").value = "";
+        $("#btn-delete-script").disabled = true;
+        syncCodeEditorVisuals();
+      }
+      showToast(`已删除脚本「${name}」`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  function startInlineRenameScript(rowEl, oldName) {
+    hideContextMenu();
+    if (!rowEl || rowEl.classList.contains("renaming")) return;
+    rowEl.classList.add("renaming");
+    rowEl.innerHTML = "";
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "script-row-rename-input";
+    input.value = oldName;
+    input.setAttribute("aria-label", "重命名脚本");
+    rowEl.append(input);
+    input.focus();
+    input.select();
+
+    let finished = false;
+    const finish = async (commit) => {
+      if (finished) return;
+      finished = true;
+      if (!commit) {
+        renderScriptsList();
+        return;
+      }
+      const next = input.value.trim();
+      if (!next) {
+        showToast("脚本名称不能为空");
+        renderScriptsList();
+        return;
+      }
+      if (next === oldName) {
+        renderScriptsList();
+        return;
+      }
+      input.disabled = true;
+      const ok = await renameScriptByName(oldName, next);
+      if (!ok) renderScriptsList();
+    };
+
+    input.addEventListener("keydown", (ev) => {
+      ev.stopPropagation();
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        finish(true);
+      } else if (ev.key === "Escape") {
+        ev.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener("click", (ev) => ev.stopPropagation());
+    input.addEventListener("dblclick", (ev) => ev.stopPropagation());
+    input.addEventListener("contextmenu", (ev) => ev.stopPropagation());
+    input.addEventListener("blur", () => finish(true));
+  }
+
   function renderScriptsList() {
+    hideContextMenu();
     const list = $("#scripts-list");
     list.innerHTML = "";
     if (!state.scripts.length) {
@@ -2308,11 +2508,75 @@
       return;
     }
     state.scripts.forEach((item) => {
-      const btn = document.createElement("button");
-      btn.className = `script-row${state.selectedScript === item.name && !state.isNewScript ? " active" : ""}`;
-      btn.textContent = item.name;
-      btn.addEventListener("click", () => selectScript(item.name));
-      list.append(btn);
+      const row = document.createElement("div");
+      row.className = `script-row${state.selectedScript === item.name && !state.isNewScript ? " active" : ""}`;
+      row.setAttribute("role", "button");
+      row.tabIndex = 0;
+      row.dataset.scriptName = item.name;
+      row.title = "双击重命名 · 右键更多操作";
+
+      const label = document.createElement("span");
+      label.className = "script-row-label";
+      label.textContent = item.name;
+      row.append(label);
+
+      row.addEventListener("click", () => {
+        if (row.classList.contains("renaming")) return;
+        selectScript(item.name);
+      });
+      row.addEventListener("dblclick", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (row.classList.contains("renaming")) return;
+        if (state.selectedScript !== item.name || state.isNewScript) {
+          selectScript(item.name);
+        }
+        startInlineRenameScript(findScriptRow(item.name), item.name);
+      });
+      row.addEventListener("keydown", (ev) => {
+        if (row.classList.contains("renaming")) return;
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          selectScript(item.name);
+        }
+      });
+      row.addEventListener("contextmenu", (ev) => {
+        if (row.classList.contains("renaming")) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        openContextMenu(
+          ev.clientX,
+          ev.clientY,
+          [
+            {
+              label: "重命名",
+              hint: "双击",
+              onSelect: () => {
+                if (state.selectedScript !== item.name || state.isNewScript) {
+                  selectScript(item.name);
+                }
+                startInlineRenameScript(findScriptRow(item.name), item.name);
+              },
+            },
+            {
+              label: "创建副本",
+              onSelect: () => duplicateScriptByName(item.name),
+            },
+            {
+              label: "加入执行队列",
+              onSelect: () => addTaskToQueue("custom_script", { name: item.name }),
+            },
+            { separator: true },
+            {
+              label: "删除",
+              danger: true,
+              onSelect: () => deleteScriptByName(item.name),
+            },
+          ],
+          row
+        );
+      });
+      list.append(row);
     });
   }
 
@@ -2922,6 +3186,7 @@
         lookPop.classList.add("hidden");
         lookBtn?.setAttribute("aria-expanded", "false");
       }
+      hideContextMenu();
     });
     $("#btn-mobile-look")?.addEventListener("click", () => {
       const nextIdx = (LOOK_ORDER.indexOf(state.look) + 1) % LOOK_ORDER.length;
@@ -3923,18 +4188,7 @@
     });
 
     $("#btn-save-script").addEventListener("click", saveCurrentScript);
-    $("#btn-delete-script").addEventListener("click", async () => {
-      const name = state.selectedScript;
-      if (!name) return;
-      try {
-        await apiFetch(`/api/scripts/${encodeURIComponent(name)}`, { method: "DELETE" });
-        state.selectedScript = null;
-        await loadScripts();
-        showToast(`已删除脚本「${name}」`);
-      } catch (err) {
-        showToast(err.message);
-      }
-    });
+    $("#btn-delete-script").addEventListener("click", () => deleteScriptByName(state.selectedScript));
 
     // 日志事件
     $("#log-level-select").addEventListener("change", loadLogs);
@@ -3994,6 +4248,11 @@
         }
       }
       if (ev.key === "Escape") {
+        const ctxMenu = $("#context-menu");
+        if (ctxMenu && !ctxMenu.classList.contains("hidden")) {
+          hideContextMenu();
+          return;
+        }
         if (state.cmdBar.open) {
           closeCommandBar({ refocusEditor: true });
           return;
@@ -4015,7 +4274,21 @@
       }
     });
 
-    window.addEventListener("resize", syncNavIndicator);
+    window.addEventListener("resize", () => {
+      syncNavIndicator();
+      hideContextMenu();
+    });
+    window.addEventListener("blur", hideContextMenu);
+    document.addEventListener(
+      "scroll",
+      (ev) => {
+        const menu = $("#context-menu");
+        if (menu && !menu.classList.contains("hidden") && !menu.contains(ev.target)) {
+          hideContextMenu();
+        }
+      },
+      true
+    );
   }
 
   async function bootstrap() {
