@@ -324,11 +324,31 @@ def _extract_team(text: str) -> tuple[str, Optional[str]]:
         rest = (text[: m_slash.start()] + " " + text[m_slash.end() :]).strip()
         return rest, team
 
-    # Explicit "用 XXX 阵容/队"
-    m_named = re.search(r"(?:先|改|再)?(?:用|使用|带|切|换成?)\s*([^\s,，、。;；]{1,16}?)(?:阵容|队伍|队)", text)
+    # Natural hierarchy phrasing: "用默认里的探索阵容" / "用常用分组中的魂土队" / "切默认下的突破"
+    m_hier = re.search(
+        r"(?:先|改|再)?(?:用|使用|带|切|换成?|上)\s*"
+        r"([^\s,，、。;；里中下的]{1,12}?)(?:分组|分类|组)?(?:里面的|里的|之中的|中的|下面的|下的|里面|里|之中|中|下面|下|的)\s*"
+        r"([^\s,，、。;；]{1,12}?)(?:阵容|队伍|队|御魂预设|预设)?(?:\s|$|[，,。；;])",
+        text,
+    )
+    if m_hier:
+        grp = m_hier.group(1).strip()
+        name = re.sub(r"^的", "", re.sub(r"(?:阵容|队伍|队|御魂预设|预设)$", "", m_hier.group(2).strip()).strip()).strip()
+        # Only treat as group/preset if it looks like a preset reference (not "用这里的体力刷探索")
+        if grp and name and not re.search(r"(?:这里|那里|剩下|剩余|多余)", grp) and not re.search(r"(?:体力|券|加成)", name):
+            if re.search(r"(?:阵容|队伍|队|预设)$", m_hier.group(0).strip()) or re.search(
+                r"(?:默认|常用|探索|突破|魂土|挖土|神罚|魂王|魂十|御魂|觉醒|秘闻|悬赏|日轮|永生|业原火|挑战)",
+                grp + name,
+            ):
+                team = f"{grp}/{name}"
+                rest = (text[: m_hier.start()] + " " + text[m_hier.end() :]).strip()
+                return rest, team
+
+    # Explicit "用 XXX 阵容/队" (allow dungeon keywords when explicitly suffixed with 阵容/队伍/队)
+    m_named = re.search(r"(?:先|改|再)?(?:用|使用|带|切|换成?|上)\s*([^\s,，、。;；]{1,16}?)(?:阵容|队伍|队)", text)
     if m_named:
         candidate = m_named.group(1).strip()
-        if candidate and not re.search(r"(?:探索|突破|魂土|神罚|御魂|觉醒|秘闻|悬赏|加成)", candidate):
+        if candidate and not re.search(r"(?:加成|体力)", candidate):
             rest = (text[: m_named.start()] + " " + text[m_named.end() :]).strip()
             return rest, candidate
 
@@ -931,6 +951,13 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
                         intent.stop_conditions_en.append(en_c)
                         intent.stop_conditions_zh.append(zh_c)
                 continue
+
+        # Standalone team clause FIRST (e.g. "用默认里的探索阵容" / "切默认/突破队")
+        # so dungeon names inside a team label never spawn a duplicate task.
+        team_rest, early_team = _extract_team(c)
+        if early_team and (not team_rest.strip(" ，,。") or _FILLER_ONLY_RE.match(team_rest.strip(" ，,。"))):
+            intent.orphan_teams.append((early_team, c))
+            continue
 
         # Action clause (also extract inline stop conditions like "刷两个小时困28" / "挂到23:30探索")
         c_action, inline_stops = _extract_inline_stop_conditions(c)

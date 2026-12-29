@@ -176,3 +176,19 @@ def test_space_delimited_telegraphic_shorthands():
         for part in expected_parts:
             assert part in res["code"], (text, part, res["code"])
         validate_script(res["code"])
+def test_natural_hierarchy_team_phrases_bind_without_duplicate_action():
+    cases = [
+        ("刷两小时探索，用默认里的探索阵容", 'explore hard with "默认/探索" for 1 chapters'),
+        ("刷两小时探索，用默认分组里面的探索队", 'explore hard with "默认/探索" for 1 chapters'),
+        ("刷20场魂土，用常用中的魂土阵容", 'orochi "悲鸣" with "常用/魂土" for 20 battles'),
+        ("刷20场魂土，用魂土队", 'orochi "悲鸣" with "魂土" for 20 battles'),
+        ("困28 2h 用默认里的探索", 'explore hard with "默认/探索" for 1 chapters'),
+        ("刷两小时探索，用默认下的探索阵容，结束后回庭院", 'explore hard with "默认/探索" for 1 chapters'),
+    ]
+    for text, expected_line in cases:
+        res = translate_natural_language(text)
+        assert res["ok"] is True, text
+        assert res["code_valid"] is True, text
+        assert expected_line in res["code"], (text, res["code"])
+        assert res["code"].count("explore ") <= 1, (text, res["code"])
+        validate_script(res["code"])

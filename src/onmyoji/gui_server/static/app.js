@@ -3521,7 +3521,7 @@
           <span class="nl-float-prefix mono">?</span>
           <div class="nl-float-body">
             <div class="nl-float-title">${escapeHtml(q.title || "请确认")}${stepSuffix}</div>
-            <div class="nl-float-suggestion">${escapeHtml(sug?.label || "")}</div>
+            <div class="nl-float-suggestion">${sug?.label ? `建议：${escapeHtml(sug.label)}` : ""}</div>
           </div>
           <div class="nl-float-actions">
             <button type="button" class="nl-float-btn primary" data-nl-act="accept" title="Enter">采用</button>
