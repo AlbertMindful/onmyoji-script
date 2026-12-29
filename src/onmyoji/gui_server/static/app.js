@@ -7,19 +7,19 @@
   const LOOKS = {
     glacier: { label: "冰川晴空", scheme: "light", themeColor: "#9fd0f6" },
     aurora: { label: "极光深海", scheme: "dark", themeColor: "#091c30" },
-    mint: { label: "晴空薄荷", scheme: "light", themeColor: "#a8e4db" },
-    twilight: { label: "霓虹暮夜", scheme: "dark", themeColor: "#111433" },
     sakura: { label: "绯樱晴光", scheme: "light", themeColor: "#fbd0de" },
-    moonlit: { label: "墨蓝月夜", scheme: "dark", themeColor: "#0d1834" },
     "pure-light": { label: "纯净素白", scheme: "light", themeColor: "#f5f7fa" },
     "pure-dark": { label: "曜石纯黑", scheme: "dark", themeColor: "#090a0d" },
   };
-  const LOOK_ORDER = ["glacier", "aurora", "mint", "twilight", "sakura", "moonlit", "pure-light", "pure-dark"];
+  const LOOK_ORDER = ["glacier", "aurora", "sakura", "pure-light", "pure-dark"];
   const LEGACY_LOOK_MAP = {
     sky: "glacier",
     seiran: "glacier",
+    mint: "glacier",
     night: "aurora",
-    heian: "moonlit",
+    heian: "aurora",
+    twilight: "aurora",
+    moonlit: "aurora",
     light: "pure-light",
     washi: "pure-light",
     dark: "pure-dark",

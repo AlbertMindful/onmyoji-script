@@ -1,5 +1,5 @@
 /* =========================================================================
-   阴阳师控制台 · 原创高通透液态玻璃外观（8 套主题）
+   阴阳师控制台 · 原创高通透液态玻璃外观（5 套主题）
    ========================================================================= */
 
 :root {
@@ -162,153 +162,7 @@
   --tok-func: #b7bdf8;
 }
 
-/* ---------- 3. 晴空薄荷（macOS 壁纸感：清透青碧 + 苹果蓝） ---------- */
-:root[data-look="mint"] {
-  --bg-base: linear-gradient(148deg, #7cd4c8 0%, #a8e4db 30%, #d4f1ec 58%, #eff8f7 82%, #f4f7fb 100%);
-  --glow-1: radial-gradient(ellipse at 82% 10%, rgba(255, 255, 255, 0.90), transparent 56%);
-  --glow-2: radial-gradient(ellipse at 10% 44%, rgba(72, 202, 186, 0.42), transparent 56%);
-  --glow-3: radial-gradient(ellipse at 88% 88%, rgba(138, 198, 252, 0.46), transparent 56%);
-  --glow-4: radial-gradient(ellipse at 40% 80%, rgba(186, 238, 228, 0.44), transparent 54%);
-
-  --text: #102024;
-  --text-secondary: #344d54;
-  --text-muted: #567078;
-
-  --glass-bg: rgba(255, 255, 255, 0.50);
-  --glass-bg-strong: rgba(255, 255, 255, 0.74);
-  --glass-bg-hover: rgba(255, 255, 255, 0.82);
-  --glass-tile-lit: rgba(255, 255, 255, 0.88);
-  --glass-well: rgba(255, 255, 255, 0.46);
-  --glass-popover: rgba(248, 253, 252, 0.94);
-  --glass-control: rgba(255, 255, 255, 0.66);
-  --glass-control-hover: rgba(255, 255, 255, 0.95);
-
-  --rim-border: rgba(255, 255, 255, 0.78);
-  --rim-inset: inset 1px 1px 0 rgba(255, 255, 255, 0.96), inset -1px -1px 0 rgba(255, 255, 255, 0.44), inset 0 10px 24px rgba(255, 255, 255, 0.24);
-  --hairline: rgba(16, 78, 86, 0.11);
-  --shadow-glass: 0 12px 32px rgba(16, 86, 94, 0.10), 0 2px 8px rgba(16, 86, 94, 0.05);
-  --shadow-lift: 0 18px 40px rgba(16, 86, 94, 0.15), 0 4px 12px rgba(16, 86, 94, 0.07);
-  --shadow-modal: 0 28px 72px rgba(12, 62, 70, 0.22);
-
-  --tile-tint: rgba(0, 113, 227, 0.09);
-  --icon-disc-off: rgba(16, 78, 86, 0.10);
-  --icon-fg-off: #274a52;
-  --icon-disc-on: #102024;
-  --icon-fg-on: #ffffff;
-  --check-bg: #0071e3;
-  --check-fg: #ffffff;
-
-  --pill-bg: linear-gradient(180deg, #1a2d32 0%, #0f1c20 100%);
-  --pill-fg: #ffffff;
-
-  --go-bg: linear-gradient(180deg, #1b86f5 0%, #0071e3 100%);
-  --go-hover: #1b86f5;
-  --go-fg: #ffffff;
-  --go-shadow: 0 8px 22px rgba(0, 113, 227, 0.34);
-
-  --accent: #0071e3;
-  --accent-soft: rgba(0, 113, 227, 0.12);
-  --gold: #b45309;
-  --ok: #0f766e;
-  --ok-soft: rgba(20, 184, 166, 0.16);
-  --warn: #b45309;
-  --warn-soft: rgba(245, 158, 11, 0.15);
-  --danger: #dc2626;
-  --danger-soft: rgba(239, 68, 68, 0.14);
-
-  --switch-track: rgba(16, 78, 86, 0.18);
-  --switch-on: #0071e3;
-  --switch-knob: #ffffff;
-  --scrim: rgba(12, 42, 48, 0.32);
-
-  --tok-comment: #698088;
-  --tok-string: #0f766e;
-  --tok-keyword: #6d28d9;
-  --tok-cond: #c2410c;
-  --tok-repeat: #be123c;
-  --tok-action: #0071e3;
-  --tok-state: #0e7490;
-  --tok-modifier: #b45309;
-  --tok-number: #c2410c;
-  --tok-op: #0284c7;
-  --tok-class: #7e22ce;
-  --tok-func: #4338ca;
-}
-
-/* ---------- 4. 霓虹暮夜（午夜靛蓝 → 电光青紫） ---------- */
-:root[data-look="twilight"] {
-  --bg-base: linear-gradient(148deg, #070818 0%, #111433 32%, #1d2154 60%, #2f2d73 84%, #463c8f 100%);
-  --glow-1: radial-gradient(ellipse at 84% 12%, rgba(124, 212, 255, 0.24), transparent 54%);
-  --glow-2: radial-gradient(ellipse at 10% 56%, rgba(154, 108, 255, 0.28), transparent 56%);
-  --glow-3: radial-gradient(ellipse at 82% 90%, rgba(244, 134, 196, 0.20), transparent 56%);
-  --glow-4: radial-gradient(ellipse at 42% 78%, rgba(84, 132, 248, 0.22), transparent 54%);
-
-  --text: #f4f5ff;
-  --text-secondary: #cfd4f0;
-  --text-muted: #9aa2ca;
-
-  --glass-bg: rgba(20, 22, 54, 0.46);
-  --glass-bg-strong: rgba(28, 30, 72, 0.66);
-  --glass-bg-hover: rgba(38, 42, 92, 0.66);
-  --glass-tile-lit: rgba(235, 240, 255, 0.14);
-  --glass-well: rgba(10, 12, 34, 0.50);
-  --glass-popover: rgba(18, 20, 48, 0.93);
-  --glass-control: rgba(255, 255, 255, 0.10);
-  --glass-control-hover: rgba(255, 255, 255, 0.18);
-
-  --rim-border: rgba(226, 232, 255, 0.17);
-  --rim-inset: inset 1px 1px 0 rgba(234, 238, 255, 0.26), inset -1px -1px 0 rgba(226, 232, 255, 0.09), inset 0 10px 22px rgba(226, 232, 255, 0.05);
-  --hairline: rgba(255, 255, 255, 0.11);
-  --shadow-glass: 0 14px 36px rgba(4, 4, 20, 0.46), 0 2px 10px rgba(4, 4, 20, 0.26);
-  --shadow-lift: 0 20px 44px rgba(4, 4, 20, 0.60);
-  --shadow-modal: 0 28px 72px rgba(0, 0, 0, 0.70);
-
-  --tile-tint: rgba(255, 255, 255, 0.12);
-  --icon-disc-off: rgba(255, 255, 255, 0.12);
-  --icon-fg-off: #dce0f8;
-  --icon-disc-on: #f6f7ff;
-  --icon-fg-on: #121530;
-  --check-bg: #8aa4ff;
-  --check-fg: #0b1024;
-
-  --pill-bg: linear-gradient(180deg, #f6f7ff 0%, #e0e4f8 100%);
-  --pill-fg: #121530;
-
-  --go-bg: linear-gradient(180deg, #8aa4ff 0%, #637df5 100%);
-  --go-hover: #8aa4ff;
-  --go-fg: #0b1024;
-  --go-shadow: 0 8px 24px rgba(114, 140, 255, 0.34);
-
-  --accent: #9bb4ff;
-  --accent-soft: rgba(155, 180, 255, 0.18);
-  --gold: #f4cf8e;
-  --ok: #8be8c2;
-  --ok-soft: rgba(139, 232, 194, 0.16);
-  --warn: #f4cf8e;
-  --warn-soft: rgba(244, 207, 142, 0.16);
-  --danger: #ff9eb5;
-  --danger-soft: rgba(255, 158, 181, 0.16);
-
-  --switch-track: rgba(255, 255, 255, 0.20);
-  --switch-on: #8aa4ff;
-  --switch-knob: #ffffff;
-  --scrim: rgba(4, 4, 18, 0.58);
-
-  --tok-comment: #858eb8;
-  --tok-string: #a6e3a1;
-  --tok-keyword: #c6a0f6;
-  --tok-cond: #f5a97f;
-  --tok-repeat: #ed8796;
-  --tok-action: #8aadf4;
-  --tok-state: #8bd5ca;
-  --tok-modifier: #eed49f;
-  --tok-number: #f5a97f;
-  --tok-op: #91d7e3;
-  --tok-class: #f4dbd6;
-  --tok-func: #b7bdf8;
-}
-
-/* ---------- 5. 绯樱晴光（高明度樱霞 + 冷白 + 绯红） ---------- */
+/* ---------- 3. 绯樱晴光（高明度樱霞 + 冷白 + 绯红） ---------- */
 :root[data-look="sakura"] {
   --bg-base: linear-gradient(152deg, #f7b8cc 0%, #fbd0de 28%, #fde6ee 56%, #f8f3f7 80%, #eef2fa 100%);
   --glow-1: radial-gradient(ellipse at 84% 10%, rgba(255, 255, 255, 0.92), transparent 58%);
@@ -381,80 +235,7 @@
   --tok-func: #4338ca;
 }
 
-/* ---------- 6. 墨蓝月夜（高对比深湛蓝 + 月白高光） ---------- */
-:root[data-look="moonlit"] {
-  --bg-base: linear-gradient(152deg, #060a16 0%, #0d1834 30%, #172b58 58%, #26437a 82%, #3a5d96 100%);
-  --glow-1: radial-gradient(ellipse at 84% 10%, rgba(214, 228, 255, 0.26), transparent 54%);
-  --glow-2: radial-gradient(ellipse at 10% 54%, rgba(72, 134, 232, 0.26), transparent 56%);
-  --glow-3: radial-gradient(ellipse at 84% 92%, rgba(246, 168, 184, 0.18), transparent 54%);
-  --glow-4: radial-gradient(ellipse at 42% 76%, rgba(124, 156, 236, 0.22), transparent 54%);
-
-  --text: #f5f4f0;
-  --text-secondary: #cfd8ec;
-  --text-muted: #98a6c4;
-
-  --glass-bg: rgba(16, 28, 56, 0.44);
-  --glass-bg-strong: rgba(22, 38, 74, 0.64);
-  --glass-bg-hover: rgba(32, 52, 96, 0.64);
-  --glass-tile-lit: rgba(255, 250, 238, 0.14);
-  --glass-well: rgba(8, 16, 36, 0.48);
-  --glass-popover: rgba(15, 24, 48, 0.93);
-  --glass-control: rgba(255, 255, 255, 0.09);
-  --glass-control-hover: rgba(255, 255, 255, 0.17);
-
-  --rim-border: rgba(255, 252, 244, 0.17);
-  --rim-inset: inset 1px 1px 0 rgba(255, 252, 244, 0.28), inset -1px -1px 0 rgba(255, 252, 244, 0.09), inset 0 10px 22px rgba(255, 250, 238, 0.05);
-  --hairline: rgba(255, 255, 255, 0.11);
-  --shadow-glass: 0 14px 36px rgba(2, 6, 20, 0.44), 0 2px 10px rgba(2, 6, 20, 0.24);
-  --shadow-lift: 0 20px 44px rgba(2, 6, 20, 0.58);
-  --shadow-modal: 0 28px 72px rgba(0, 0, 0, 0.68);
-
-  --tile-tint: rgba(255, 255, 255, 0.12);
-  --icon-disc-off: rgba(255, 255, 255, 0.12);
-  --icon-fg-off: #dce4f5;
-  --icon-disc-on: #fbf8f1;
-  --icon-fg-on: #121724;
-  --check-bg: #eac682;
-  --check-fg: #1d1508;
-
-  --pill-bg: linear-gradient(180deg, #fbf8f1 0%, #eae3d4 100%);
-  --pill-fg: #121724;
-
-  --go-bg: linear-gradient(180deg, #f7e0b0 0%, #e1ba74 100%);
-  --go-hover: #f7e0b0;
-  --go-fg: #1d1508;
-  --go-shadow: 0 8px 24px rgba(230, 192, 122, 0.30);
-
-  --accent: #f2cf8d;
-  --accent-soft: rgba(242, 207, 141, 0.16);
-  --gold: #f2cf8d;
-  --ok: #96ddb8;
-  --ok-soft: rgba(150, 221, 184, 0.16);
-  --warn: #f2cf8d;
-  --warn-soft: rgba(242, 207, 141, 0.16);
-  --danger: #ffaba4;
-  --danger-soft: rgba(255, 171, 164, 0.16);
-
-  --switch-track: rgba(255, 255, 255, 0.20);
-  --switch-on: #eac682;
-  --switch-knob: #ffffff;
-  --scrim: rgba(2, 6, 18, 0.56);
-
-  --tok-comment: #8192b5;
-  --tok-string: #a6e3a1;
-  --tok-keyword: #c6a0f6;
-  --tok-cond: #f5a97f;
-  --tok-repeat: #ed8796;
-  --tok-action: #8aadf4;
-  --tok-state: #8bd5ca;
-  --tok-modifier: #eed49f;
-  --tok-number: #f5a97f;
-  --tok-op: #91d7e3;
-  --tok-class: #f4dbd6;
-  --tok-func: #b7bdf8;
-}
-
-/* ---------- 7. 纯净素白 ---------- */
+/* ---------- 4. 纯净素白 ---------- */
 :root[data-look="pure-light"] {
   --bg-base: #f5f7fa;
   --glow-1: none;
@@ -527,7 +308,7 @@
   --tok-func: #4338ca;
 }
 
-/* ---------- 8. 曜石纯黑 ---------- */
+/* ---------- 5. 曜石纯黑 ---------- */
 :root[data-look="pure-dark"] {
   --bg-base: #090a0d;
   --glow-1: none;
@@ -859,10 +640,7 @@ button, input, select, textarea {
 }
 .swatch-glacier { background: linear-gradient(145deg, #74b9f0, #edf5fc); }
 .swatch-aurora { background: linear-gradient(145deg, #091c30, #296b88); }
-.swatch-mint { background: linear-gradient(145deg, #7cd4c8, #eff8f7); }
-.swatch-twilight { background: linear-gradient(145deg, #111433, #5848a8); }
 .swatch-sakura { background: linear-gradient(145deg, #f7b8cc, #f8f3f7); }
-.swatch-moonlit { background: linear-gradient(145deg, #0d1834, #3a5d96); }
 .swatch-pure-light { background: #f5f7fa; }
 .swatch-pure-dark { background: #0f1117; }
 
