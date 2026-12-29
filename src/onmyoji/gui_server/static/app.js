@@ -454,7 +454,7 @@
     const chev = document.createElement("button");
     chev.type = "button";
     chev.className = "tile-chevron";
-    chev.title = "设置";
+    chev.title = "配置";
     chev.innerHTML = ICONS.chevron;
     chev.addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -468,7 +468,7 @@
       const menuItems =
         Array.isArray(contextItems) && contextItems.length
           ? contextItems
-          : [{ label: "设置", onSelect: onConfigure }];
+          : [{ label: "配置", onSelect: onConfigure }];
       openContextMenu(ev.clientX, ev.clientY, menuItems, tile);
     });
     tile.addEventListener("keydown", (ev) => {
@@ -548,7 +548,7 @@
         },
         contextItems: [
           {
-            label: "设置",
+            label: "配置",
             onSelect: () => {
               if (matches.length === 1) {
                 openTaskConfigModal(item.type, matches[0].idx, matches[0].task.config || {});
@@ -808,7 +808,7 @@
           ev.clientY,
           [
             {
-              label: curTask.task_type === "custom_script" ? "编辑" : "设置",
+              label: curTask.task_type === "custom_script" ? "编辑" : "配置",
               onSelect: openRowConfig,
             },
             {
@@ -840,7 +840,7 @@
 
       const editBtn = document.createElement("button");
       editBtn.className = "icon-pill";
-      editBtn.title = "设置";
+      editBtn.title = "配置";
       editBtn.textContent = "✎";
       editBtn.disabled = isRunning;
       editBtn.addEventListener("click", openRowConfig);
