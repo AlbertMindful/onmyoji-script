@@ -36,7 +36,7 @@ pnpm tauri build  # 打包为 macOS .app / Windows .exe / Linux AppImage
 
 </details>
 
-## 循序渐进：三种使用方式
+## 三种使用方式
 
 1. **零门槛托管（概览与编排）**：勾选探索、结界突破、御魂、觉醒、秘闻、式神挑战、悬赏封印等日常任务，在右上角选择 **`保守` / `标准` / `高强`** 托管模式即可启动；运行中切换模式会立即生效。
 2. **自然语言生成脚本（脚本工坊）**：在 Web GUI 的「脚本工坊」点击「自然语言」，直接输入你的想法（例如 *“刷 30 分钟困难探索，满券自动清结界突破，结束后关闭模拟器”*），系统会自动追问补全关键细节并生成可直接运行的 `.oas` 脚本。
@@ -70,9 +70,10 @@ finally:
 
 建议按以下顺序阅读：
 
-1. **[`.oas` 脚本编写指南](docs/dsl_guide.md)** — 从自然语言生成、5 行入门脚本到高阶编排的 5 阶渐进教程
-2. **[脚本 API 与状态速查手册](docs/script_api.md)** — 高层语法、8 大任务对象参数、实时状态与快捷键完整参考
-3. **[外部脚本目录说明](configs/scripts/README.md)** — 本地 `.oas` 文件命名、分组热重载与 Neovim LSP 配置
+1. **[自然语言生成脚本指南](docs/nl_guide.md)** — 一句话写好脚本的公式与 5 个常见误区避坑
+2. **[`.oas` 脚本编写指南](docs/dsl_guide.md)** — 从自然语言生成、5 行入门脚本到高阶编排的 5 阶渐进教程
+3. **[脚本 API 与状态速查手册](docs/script_api.md)** — 高层语法、8 大任务对象参数、实时状态与快捷键完整参考
+4. **[外部脚本目录说明](configs/scripts/README.md)** — 本地 `.oas` 文件命名、分组热重载与 Neovim LSP 配置
 
 ## 常用环境变量
 
@@ -89,7 +90,7 @@ finally:
 ## 项目结构
 
 ```text
-├── configs/                  # 本地队列与自定义 .oas 脚本（忽略提交）
+├── configs/                  # 本地队列与自定义 .oas 脚本
 ├── desktop/                  # Tauri v2 原生桌面客户端
 ├── docs/                     # DSL 教程与 API 速查文档
 ├── editor/nvim/              # Neovim 语法高亮与 LSP 配置
@@ -104,7 +105,7 @@ finally:
 │   ├── bot.py / device.py    # 场景识别、图导航、断线重连与模拟器生命周期管理
 │   ├── controller.py         # EvdevController / ADBController 触控实现
 │   ├── dsl_frontend.py       # .oas 高层语法前端解析与降级编译器
-│   ├── dsl_lsp.py            # .oas 语言服务器（LSP）
+│   ├── dsl_lsp.py            # .oas 语言服务器
 │   ├── humanizer.py          # 注意力状态机、休整、Rage Click 与连击熔断
 │   ├── scheduler.py          # 全自动托管节律与跨天状态持久化
 │   └── debug_recorder.py     # 静默故障录屏黑匣子（输出至 logs/incidents/）
