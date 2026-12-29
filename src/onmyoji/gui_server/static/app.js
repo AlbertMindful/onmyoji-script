@@ -1690,33 +1690,262 @@
     if (card) card.classList.add("hidden");
   }
 
+  const HOVER_TYPE_NAMES = new Set([
+    "int", "float", "str", "bool", "None", "list", "dict", "tuple",
+    "Result", "Any", "Optional", "Literal", "Duration", "Stamina",
+  ]);
+
+  function highlightHoverSignature(sig) {
+    const re =
+      /([fF]?(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))|(<[^>\n]+>)|\b(stop\s+when|return\s+courtyard|shutdown\s+emulator|tickets\s+full|tickets\s+empty)\b|\b(\d{1,2}:\d{2}|\d+(?:\.\d+)?(?:ms|min|s|m|h|x)|\d+\.\d+|\d+)\b|(->|>=|<=|==|!=|\||[+\-*/%<>=])|([\[\](){},:])|\b([A-Za-z_][A-Za-z0-9_]*)\b/g;
+    let out = "";
+    let last = 0;
+    let m;
+    while ((m = re.exec(sig)) !== null) {
+      if (m.index > last) {
+        out += escapeHtml(sig.slice(last, m.index));
+      }
+      const raw = m[0];
+      const after = sig.slice(m.index + raw.length);
+      if (m[1] && (raw[0] === "f" || raw[0] === "F") && (raw[1] === "'" || raw[1] === '"')) {
+        out += highlightFString(raw, 0, -1, null, null);
+      } else if (m[1]) {
+        out += `<span class="tok-string">${escapeHtml(raw)}</span>`;
+      } else if (m[2]) {
+        out += `<span class="tok-placeholder">${escapeHtml(raw)}</span>`;
+      } else if (m[3]) {
+        const cls = m[3].startsWith("tickets") ? "tok-state" : "tok-keyword";
+        out += `<span class="${cls}">${escapeHtml(raw)}</span>`;
+      } else if (m[4]) {
+        out += `<span class="tok-number">${escapeHtml(raw)}</span>`;
+      } else if (m[5]) {
+        out += `<span class="tok-op">${escapeHtml(raw)}</span>`;
+      } else if (m[6]) {
+        out += `<span class="tok-punct">${escapeHtml(raw)}</span>`;
+      } else if (m[7]) {
+        const id = m[7];
+        const nextChar = after[0] || "";
+        const isParamName = /^\s*=[^=]/.test(after);
+        let cls = "";
+        if (id === "True" || id === "False" || id === "true" || id === "false") cls = "tok-number";
+        else if (HOVER_TYPE_NAMES.has(id)) cls = "tok-class";
+        else if (isParamName) cls = "tok-param";
+        else if (COND_KW.has(id)) cls = "tok-cond";
+        else if (REPEAT_KW.has(id)) cls = "tok-repeat";
+        else if (WORD_OPS.has(id) || DSL_KW.has(id)) cls = "tok-keyword";
+        else if (DSL_TASK_NAMES.has(id) && nextChar === ".") cls = "tok-class";
+        else if (DSL_ACTION_NAMES.has(id)) cls = "tok-action";
+        else if (DSL_STATE_NAMES.has(id)) cls = "tok-state";
+        else if (DSL_MODIFIERS.has(id)) cls = "tok-modifier";
+        else if (nextChar === "(") cls = "tok-func";
+        else if (/^[A-Z]/.test(id)) cls = "tok-class";
+        out += cls ? `<span class="${cls}">${escapeHtml(raw)}</span>` : escapeHtml(raw);
+      } else {
+        out += escapeHtml(raw);
+      }
+      last = m.index + raw.length;
+    }
+    if (last < sig.length) out += escapeHtml(sig.slice(last));
+    return out;
+  }
+
+  function formatHoverSignatureLines(sig, kind) {
+    const trimmed = String(sig || "").trim();
+    if (!trimmed) return "";
+
+    // 函数签名多参数自动分行（类似 Neovim pyright）
+    const fnMatch = trimmed.match(/^([A-Za-z_][A-Za-z0-9_.]*)\((.+)\)(\s*->\s*.+)?$/);
+    if (fnMatch && trimmed.length > 44) {
+      const args = [];
+      let cur = "";
+      let depth = 0;
+      let q = null;
+      for (let i = 0; i < fnMatch[2].length; i++) {
+        const c = fnMatch[2][i];
+        if (q) {
+          cur += c;
+          if (c === q && fnMatch[2][i - 1] !== "\\") q = null;
+        } else if (c === "'" || c === '"') {
+          q = c;
+          cur += c;
+        } else if (c === "(" || c === "[" || c === "{") {
+          depth += 1;
+          cur += c;
+        } else if (c === ")" || c === "]" || c === "}") {
+          depth -= 1;
+          cur += c;
+        } else if (c === "," && depth === 0) {
+          if (cur.trim()) args.push(cur.trim());
+          cur = "";
+        } else {
+          cur += c;
+        }
+      }
+      if (cur.trim()) args.push(cur.trim());
+      if (args.length >= 2) {
+        const ret = fnMatch[3] ? fnMatch[3].trim() : "";
+        return `${fnMatch[1]}(\n${args.map((a) => `    ${a},`).join("\n")}\n)${ret ? ` ${ret}` : ""}`;
+      }
+    }
+
+    // 高层 DSL 长语法模板（如 explore [hard|normal] [with ...] ...）按可选子句优雅换行
+    if (kind === "syntax" && trimmed.length > 46 && /^[^\s[]+\s+\[/.test(trimmed)) {
+      const parts = [];
+      let headEnd = trimmed.indexOf("[");
+      const head = trimmed.slice(0, headEnd).trim();
+      let i = headEnd;
+      while (i < trimmed.length) {
+        while (i < trimmed.length && /\s/.test(trimmed[i])) i++;
+        if (i >= trimmed.length) break;
+        if (trimmed[i] === "[") {
+          let depth = 0;
+          let j = i;
+          while (j < trimmed.length) {
+            if (trimmed[j] === "[") depth++;
+            else if (trimmed[j] === "]") {
+              depth--;
+              if (depth === 0) { j++; break; }
+            }
+            j++;
+          }
+          parts.push(trimmed.slice(i, j));
+          i = j;
+        } else {
+          parts.push(trimmed.slice(i).trim());
+          break;
+        }
+      }
+      if (parts.length >= 2) {
+        return `${head}\n${parts.map((p) => `    ${p}`).join("\n")}`;
+      }
+    }
+    return trimmed;
+  }
+
+  function parseHoverDoc(doc) {
+    const kind = doc.kind || "doc";
+    const title = doc.title || "";
+    const rawDetail = String(doc.detail || "").trim();
+    const kindMap = {
+      fn: "function",
+      param: "parameter",
+      state: "state",
+      syntax: "syntax",
+      keyword: "keyword",
+      modifier: "modifier",
+    };
+    const kindLabel = kindMap[kind] || kind;
+
+    let signature = "";
+    let example = "";
+    let description = "";
+
+    if (rawDetail.includes(" — ")) {
+      const idx = rawDetail.indexOf(" — ");
+      let left = rawDetail.slice(0, idx).trim();
+      description = rawDetail.slice(idx + 3).trim();
+      if (kind === "state") {
+        const sm = left.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]+)\)$/);
+        if (sm) left = `${sm[1]}: ${sm[2]}`;
+      }
+      signature = left;
+    } else if (/\s+例:\s*/.test(rawDetail)) {
+      const [left, right] = rawDetail.split(/\s+例:\s*/);
+      signature = left.trim();
+      const noteMatch = right.match(/^(.+?)\s*（([^）]+)）\s*$/);
+      if (noteMatch) {
+        example = noteMatch[1].trim();
+        description = noteMatch[2].trim();
+      } else {
+        example = right.trim();
+      }
+    } else if (/\s{2,}/.test(rawDetail)) {
+      const idx = rawDetail.search(/\s{2,}/);
+      signature = rawDetail.slice(0, idx).trim();
+      description = rawDetail.slice(idx).trim();
+    } else if (kind === "syntax" && title && rawDetail.startsWith(`${title}: `)) {
+      signature = `${title}:`;
+      description = rawDetail.slice(title.length + 2).trim();
+    } else if (kind === "syntax" || kind === "fn" || kind === "param") {
+      signature = rawDetail || title;
+    } else {
+      signature = title;
+      description = rawDetail;
+    }
+
+    return {
+      kindLabel,
+      signature: formatHoverSignatureLines(signature, kind),
+      example,
+      description,
+    };
+  }
+
+  function formatHoverRichText(text) {
+    return String(text || "")
+      .split(/(`[^`]+`|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")/g)
+      .map((part, idx) => {
+        if (idx % 2 === 1) {
+          if (part.startsWith("`") && part.endsWith("`")) {
+            return `<code class="hover-inline-code">${highlightHoverSignature(part.slice(1, -1))}</code>`;
+          }
+          return `<span class="tok-string">${escapeHtml(part)}</span>`;
+        }
+        return escapeHtml(part);
+      })
+      .join("");
+  }
+
   function showHoverCard(info, xInStage, yInStage, lineHeight) {
     const card = $("#editor-hover-card");
     const stage = card?.parentElement;
     if (!card || !stage) return;
 
-    const parts = [];
-    for (const d of info.diags) {
-      const isErr = d.severity === "error";
-      parts.push(`
-        <div class="hover-diag-item">
-          <span class="hover-badge ${isErr ? "err" : "warn"}">${isErr ? "ERR" : "WARN"}</span>
-          <span>${escapeHtml(d.message)}</span>
-        </div>
-      `);
+    const sections = [];
+
+    if (info.diags && info.diags.length) {
+      const diagHtml = info.diags
+        .map((d) => {
+          const isErr = d.severity === "error";
+          return `
+            <div class="hover-meta-head">
+              <span class="hover-source ${isErr ? "err" : "warn"}">${isErr ? "✕" : "▲"} ${isErr ? "error" : "warning"}</span>
+              <span class="muted">oas-lint</span>
+            </div>
+            <div class="hover-diag-msg">${formatHoverRichText(d.message)}</div>
+          `;
+        })
+        .join("");
+      sections.push(`<div class="hover-section">${diagHtml}</div>`);
     }
+
     if (info.doc) {
-      parts.push(`
-        <div class="hover-doc-block">
-          <div style="display:flex;align-items:center;gap:6px">
-            <span class="hover-badge doc">${escapeHtml(info.doc.kind || "doc")}</span>
-            <span class="hover-sig">${escapeHtml(info.doc.title || "")}</span>
-          </div>
-          <div class="hover-desc">${escapeHtml(info.doc.detail || "")}</div>
+      const parsed = parseHoverDoc(info.doc);
+      let docBody = `
+        <div class="hover-meta-head">
+          <span class="hover-source">ⓘ oas-lsp</span>
         </div>
-      `);
+        <div class="hover-lang">◈ oas</div>
+      `;
+      if (parsed.signature) {
+        const prefix = `<span class="hover-kind-tag">(${escapeHtml(parsed.kindLabel)})</span> `;
+        docBody += `<pre class="hover-code">${prefix}${highlightHoverSignature(parsed.signature)}</pre>`;
+      }
+      sections.push(`<div class="hover-section">${docBody}</div>`);
+
+      if (parsed.example || parsed.description) {
+        let extra = "";
+        if (parsed.example) {
+          extra += `<div class="hover-example-label">示例</div><pre class="hover-code">${highlightOasCode(parsed.example)}</pre>`;
+        }
+        if (parsed.description) {
+          extra += `<div class="hover-desc">${formatHoverRichText(parsed.description)}</div>`;
+        }
+        sections.push(`<div class="hover-section">${extra}</div>`);
+      }
     }
-    card.innerHTML = parts.join("");
+
+    card.innerHTML = sections.join("");
     card.classList.remove("hidden");
 
     const stageW = stage.clientWidth;
@@ -1724,10 +1953,12 @@
     const cardW = card.offsetWidth;
     const cardH = card.offsetHeight;
 
-    let left = Math.max(12, Math.min(xInStage, stageW - cardW - 12));
-    let top = yInStage - cardH - 10;
-    if (top < 8) {
-      top = Math.min(stageH - cardH - 8, yInStage + lineHeight + 6);
+    let left = Math.max(8, Math.min(xInStage, stageW - cardW - 10));
+    let top = yInStage + lineHeight + 2;
+    if (top + cardH > stageH - 8) {
+      const above = yInStage - cardH - 4;
+      if (above >= 8) top = above;
+      else top = Math.max(8, stageH - cardH - 8);
     }
     card.style.left = `${left}px`;
     card.style.top = `${Math.max(8, top)}px`;
