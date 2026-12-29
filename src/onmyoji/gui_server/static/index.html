@@ -10,7 +10,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.png?v=2" type="image/png" />
   <link rel="apple-touch-icon" href="/icon.png?v=2" />
-  <link rel="stylesheet" href="/styles.css?v=25" />
+  <link rel="stylesheet" href="/styles.css?v=26" />
 </head>
 <body>
   <!-- 弥散天空渐变底与柔光层 -->
@@ -342,8 +342,9 @@
           </div>
           <div class="page-head-right">
             <button id="btn-nl-back" class="glass-btn sm">返回</button>
+            <button id="btn-nl-analyze" class="primary-pill sm" title="快捷键 Ctrl/Cmd + Enter">解析</button>
             <button id="btn-nl-save-only" class="glass-btn sm" disabled>保存</button>
-            <button id="btn-nl-save-queue" class="primary-pill sm" disabled>保存并加入队列</button>
+            <button id="btn-nl-save-queue" class="glass-btn sm" disabled>保存并加入队列</button>
           </div>
         </header>
 
@@ -363,7 +364,9 @@
               class="nl-editor-textarea"
               placeholder="输入任务指令，例如：循环刷困难探索2章，突破券满了清突破，最多2小时，保留300体力，结束后回庭院"
             ></textarea>
-            <div id="nl-vim-float" class="nl-vim-float hidden" role="dialog" aria-label="建议"></div>
+            <div id="nl-float-overlay" class="nl-float-overlay hidden">
+              <div id="nl-vim-float" class="nl-vim-float" role="dialog" aria-modal="true" aria-label="确认建议"></div>
+            </div>
           </div>
 
           <div id="nl-summary-strip" class="nl-summary-strip hidden">
@@ -467,6 +470,6 @@
   </div>
 
   <script src="/vim.js?v=15"></script>
-  <script src="/app.js?v=27"></script>
+  <script src="/app.js?v=28"></script>
 </body>
 </html>
