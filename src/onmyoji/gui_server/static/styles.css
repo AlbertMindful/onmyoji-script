@@ -1659,8 +1659,8 @@ button:disabled {
 
 .code-cursorline {
   position: absolute;
-  left: 0;
-  right: 0;
+  left: 6px;
+  right: 10px;
   top: 2px;
   height: calc(var(--editor-font-size) * 1.42);
   pointer-events: none;
