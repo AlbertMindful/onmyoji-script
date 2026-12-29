@@ -1733,6 +1733,37 @@
     card.style.top = `${Math.max(8, top)}px`;
   }
 
+  function showHoverAtCursor() {
+    const card = $("#editor-hover-card");
+    if (card && !card.classList.contains("hidden")) {
+      hideHoverCard();
+      return;
+    }
+    const ta = $("#script-code-input");
+    if (!ta) return;
+    ensureCursorVisible(ta);
+    syncCodeScroll();
+    const { row, col } = getCursorRowCol(ta);
+    const info = lookupHoverAt(row, col);
+    if (!info) {
+      hideHoverCard();
+      return;
+    }
+    const style = getComputedStyle(ta);
+    const padTop = parseFloat(style.paddingTop) || 2;
+    const padLeft = parseFloat(style.paddingLeft) || 6;
+    const fontSize = parseFloat(style.fontSize) || 13;
+    const computedLh = parseFloat(style.lineHeight);
+    const lineHeight = Number.isFinite(computedLh) ? computedLh : fontSize * 1.42;
+    const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const lines = ta.value.split("\n");
+    const line = lines[row] || "";
+    const prefix = line.slice(0, col).replace(/\t/g, "    ");
+    const xInStage = padLeft + measureTextWidth(prefix, font) - ta.scrollLeft;
+    const yInStage = padTop + row * lineHeight - ta.scrollTop;
+    showHoverCard(info, xInStage, yInStage, lineHeight);
+  }
+
   function jumpToFirstDiagnostic() {
     if (!state.diagnostics.length) return;
     const first = state.diagnostics.find((d) => d.severity === "error") || state.diagnostics[0];
@@ -3147,6 +3178,7 @@
       state.vim = new window.OnmyojiVim.VimController(ta, {
         enabled: localStorage.getItem(VIM_KEY) !== "off",
         onModeChange: (info) => {
+          hideHoverCard();
           syncVimUi(info);
           syncCodeEditorVisuals({ scrollIntoView: true });
         },
@@ -3159,6 +3191,7 @@
           scheduleLiveValidate(false);
         },
         onCursorMove: () => {
+          hideHoverCard();
           syncCodeEditorVisuals({ scrollIntoView: true });
         },
         onValidate: (immediate) => scheduleLiveValidate(Boolean(immediate)),
@@ -3168,6 +3201,7 @@
         onSearchWord: (word, forward) => searchWordUnderCursor(word, forward !== false),
         onClearSearch: clearSearch,
         onCenterCursor: centerCursorInViewport,
+        onHover: showHoverAtCursor,
       });
     }
 
@@ -3233,6 +3267,7 @@
           ev.key
         )
       ) {
+        hideHoverCard();
         syncCodeEditorVisuals({ scrollIntoView: true });
       }
     });
@@ -3619,6 +3654,11 @@
       if (ev.key === "Escape") {
         if (state.cmdBar.open) {
           closeCommandBar({ refocusEditor: true });
+          return;
+        }
+        const hoverCard = $("#editor-hover-card");
+        if (hoverCard && !hoverCard.classList.contains("hidden")) {
+          hideHoverCard();
           return;
         }
         if (!$("#drawer-docs").classList.contains("hidden")) closeDocsDrawer();

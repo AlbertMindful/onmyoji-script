@@ -1689,6 +1689,13 @@
         this._notifyMode();
       }
 
+      // 悬浮文档与诊断（Neovim LSP 习惯：Shift+K）
+      if (ch === "K") {
+        ev.preventDefault();
+        this.cb.onHover?.();
+        return true;
+      }
+
       // 命令栏与搜索
       if (ch === ":" || ch === "/" || ch === "?") {
         ev.preventDefault();
