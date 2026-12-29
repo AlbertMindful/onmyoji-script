@@ -9,7 +9,7 @@
   <title>阴阳师控制台</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/styles.css?v=8" />
+  <link rel="stylesheet" href="/styles.css?v=9" />
 </head>
 <body>
   <!-- 弥散天空渐变底与柔光层 -->
@@ -345,9 +345,15 @@
   <!-- DSL 帮助文档侧边抽屉（F1） -->
   <div id="drawer-docs" class="drawer-backdrop hidden">
     <aside class="drawer-panel">
-      <div class="modal-head">
-        <h3>.oas 脚本参考文档</h3>
-        <button class="glass-btn sm" id="btn-close-docs">关闭 (Esc)</button>
+      <div class="docs-head">
+        <div class="docs-head-top">
+          <h3>.oas 语法参考手册</h3>
+          <button class="glass-btn sm" id="btn-close-docs">关闭 (Esc)</button>
+        </div>
+        <div class="docs-toolbar">
+          <input id="docs-search-input" class="glass-input docs-search" placeholder="搜索语法、关键词、状态变量..." />
+          <div id="docs-toc" class="docs-toc" role="navigation" aria-label="目录跳转"></div>
+        </div>
       </div>
       <div id="docs-content" class="docs-content"></div>
     </aside>
@@ -387,7 +393,7 @@
     <span id="toast-text"></span>
   </div>
 
-  <script src="/vim.js?v=8"></script>
-  <script src="/app.js?v=8"></script>
+  <script src="/vim.js?v=9"></script>
+  <script src="/app.js?v=9"></script>
 </body>
 </html>

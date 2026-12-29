@@ -1458,27 +1458,198 @@
     }
   }
 
-  function renderSimpleMarkdown(md) {
-    const escaped = escapeHtml(md || "");
-    const blocks = escaped.split(/```[\w]*\n([\s\S]*?)```/g);
-    let html = "";
-    for (let i = 0; i < blocks.length; i++) {
-      if (i % 2 === 1) {
-        html += `<pre><code>${blocks[i]}</code></pre>`;
+  function formatDocInline(text) {
+    const parts = String(text || "").split(/(`[^`]+`)/g);
+    return parts
+      .map((part, idx) => {
+        if (idx % 2 === 1) {
+          return `<code>${escapeHtml(part.slice(1, -1))}</code>`;
+        }
+        return escapeHtml(part).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      })
+      .join("");
+  }
+
+  function renderDocSectionBody(lines) {
+    const out = [];
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line.trim()) {
+        i += 1;
+        continue;
+      }
+      if (line.trim().startsWith("```")) {
+        const codeLines = [];
+        i += 1;
+        while (i < lines.length && !lines[i].trim().startsWith("```")) {
+          codeLines.push(lines[i]);
+          i += 1;
+        }
+        if (i < lines.length) i += 1;
+        const rawCode = codeLines.join("\n").replace(/\n+$/, "");
+        const encoded = encodeURIComponent(rawCode);
+        out.push(`
+          <div class="doc-code-card">
+            <div class="doc-code-head">
+              <span class="mono">.oas</span>
+              <div class="doc-code-actions">
+                <button type="button" class="doc-code-btn" data-doc-copy="${encoded}">复制</button>
+                <button type="button" class="doc-code-btn" data-doc-insert="${encoded}">插入编辑器</button>
+              </div>
+            </div>
+            <pre class="doc-code-pre"><code>${highlightOasCode(rawCode)}</code></pre>
+          </div>
+        `);
+        continue;
+      }
+      if (/^\s*-\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*-\s+/.test(lines[i])) {
+          const m = lines[i].match(/^(\s*)-\s+(.*)$/);
+          const indent = m[1].length;
+          const text = m[2];
+          if (indent >= 2 && items.length) {
+            items[items.length - 1].sub.push(text);
+          } else {
+            items.push({ text, sub: [] });
+          }
+          i += 1;
+        }
+        const listHtml = items
+          .map((it) => {
+            const subHtml = it.sub.length
+              ? `<ul class="doc-sublist">${it.sub.map((s) => `<li>${formatDocInline(s)}</li>`).join("")}</ul>`
+              : "";
+            return `<li>${formatDocInline(it.text)}${subHtml}</li>`;
+          })
+          .join("");
+        out.push(`<ul class="doc-list">${listHtml}</ul>`);
+        continue;
+      }
+      const paraLines = [];
+      while (i < lines.length && lines[i].trim() && !lines[i].trim().startsWith("```") && !/^\s*-\s+/.test(lines[i])) {
+        paraLines.push(lines[i].trim());
+        i += 1;
+      }
+      out.push(`<p class="doc-p">${formatDocInline(paraLines.join(" "))}</p>`);
+    }
+    return out.join("");
+  }
+
+  function renderDocsDrawer(query = "") {
+    const md = state.meta.script_api_docs || "";
+    const container = $("#docs-content");
+    const toc = $("#docs-toc");
+    if (!container || !toc) return;
+
+    const lines = md.replace(/\r\n/g, "\n").split("\n");
+    const sections = [];
+    let current = null;
+    for (const line of lines) {
+      if (line.startsWith("# ") && !current) continue;
+      if (line.startsWith("## ")) {
+        current = { title: line.slice(3).trim(), lines: [] };
+        sections.push(current);
       } else {
-        html += blocks[i]
-          .replace(/^### (.+)$/gm, "<h3>$1</h3>")
-          .replace(/^## (.+)$/gm, "<h2>$1</h2>")
-          .replace(/^# (.+)$/gm, "<h1>$1</h1>")
-          .replace(/`([^`]+)`/g, "<code>$1</code>")
-          .replace(/\n/g, "<br/>");
+        if (!current) {
+          current = { title: "概览", lines: [] };
+          sections.push(current);
+        }
+        current.lines.push(line);
       }
     }
-    return html;
+
+    const q = query.trim().toLowerCase();
+    const filtered = q
+      ? sections.filter(
+          (sec) =>
+            sec.title.toLowerCase().includes(q) ||
+            sec.lines.join("\n").toLowerCase().includes(q)
+        )
+      : sections;
+
+    toc.innerHTML = "";
+    sections.forEach((sec, idx) => {
+      const shortTitle = sec.title
+        .replace(/^\d+\.\s*/, "")
+        .replace(/（[^）]*）/g, "")
+        .slice(0, 8);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "docs-toc-btn";
+      btn.textContent = `${idx + 1}. ${shortTitle}`;
+      btn.addEventListener("click", () => {
+        const search = $("#docs-search-input");
+        if (search && search.value) {
+          search.value = "";
+          renderDocsDrawer("");
+        }
+        const target = document.getElementById(`doc-sec-${idx}`);
+        target?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+      toc.append(btn);
+    });
+
+    if (!filtered.length) {
+      container.innerHTML = '<div class="docs-empty">未找到匹配的语法或关键词</div>';
+      return;
+    }
+
+    container.innerHTML = filtered
+      .map((sec) => {
+        const origIdx = sections.indexOf(sec);
+        const numMatch = sec.title.match(/^(\d+)\.\s*(.*)$/);
+        const num = numMatch ? numMatch[1] : String(origIdx + 1);
+        const heading = numMatch ? numMatch[2] : sec.title;
+        return `
+          <section id="doc-sec-${origIdx}" class="doc-section">
+            <h4 class="doc-section-title">
+              <span class="doc-section-num">${escapeHtml(num)}</span>
+              <span>${formatDocInline(heading)}</span>
+            </h4>
+            ${renderDocSectionBody(sec.lines)}
+          </section>
+        `;
+      })
+      .join("");
+
+    container.querySelectorAll("[data-doc-copy]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const code = decodeURIComponent(btn.getAttribute("data-doc-copy") || "");
+        try {
+          await navigator.clipboard.writeText(code);
+          showToast("示例代码已复制");
+        } catch {
+          showToast("复制失败");
+        }
+      });
+    });
+
+    container.querySelectorAll("[data-doc-insert]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const snippet = decodeURIComponent(btn.getAttribute("data-doc-insert") || "");
+        const ta = $("#script-code-input");
+        if (!ta) return;
+        const pos = ta.selectionStart ?? ta.value.length;
+        const prefix = pos > 0 && ta.value[pos - 1] !== "\n" ? "\n" : "";
+        const suffix = pos < ta.value.length && ta.value[pos] !== "\n" ? "\n" : "";
+        ta.value = ta.value.slice(0, pos) + prefix + snippet + suffix + ta.value.slice(pos);
+        const nextPos = pos + prefix.length + snippet.length;
+        ta.setSelectionRange(nextPos, nextPos);
+        syncCodeEditorVisuals();
+        scheduleLiveValidate(true);
+        closeDocsDrawer();
+        ta.focus();
+        showToast("已插入示例代码");
+      });
+    });
   }
 
   function openDocsDrawer() {
-    $("#docs-content").innerHTML = renderSimpleMarkdown(state.meta.script_api_docs || "暂无文档");
+    const search = $("#docs-search-input");
+    if (search) search.value = "";
+    renderDocsDrawer("");
     $("#drawer-docs").classList.remove("hidden");
   }
 
@@ -1808,6 +1979,9 @@
 
     $("#btn-open-docs").addEventListener("click", openDocsDrawer);
     $("#btn-close-docs").addEventListener("click", closeDocsDrawer);
+    $("#docs-search-input")?.addEventListener("input", (ev) => {
+      renderDocsDrawer(ev.target.value || "");
+    });
     $("#drawer-docs").addEventListener("click", (ev) => {
       if (ev.target.id === "drawer-docs") closeDocsDrawer();
     });
