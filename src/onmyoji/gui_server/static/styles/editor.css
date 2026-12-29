@@ -30,6 +30,15 @@
   overflow-y: auto;
 }
 
+.scripts-empty {
+  padding: 28px 12px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 13px;
+  opacity: 0.72;
+  user-select: none;
+}
+
 .script-row {
   display: flex;
   align-items: center;

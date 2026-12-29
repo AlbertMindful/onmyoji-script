@@ -1323,7 +1323,7 @@
     const list = $("#scripts-list");
     list.innerHTML = "";
     if (!state.scripts.length) {
-      list.innerHTML = '<div class="queue-empty" style="padding:20px 12px">暂无脚本</div>';
+      list.innerHTML = '<div class="scripts-empty">暂无脚本</div>';
       return;
     }
     state.scripts.forEach((item) => {
