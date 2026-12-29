@@ -1661,6 +1661,8 @@ button:disabled {
   font-family: var(--editor-font);
   font-size: var(--editor-font-size);
   line-height: 1.65;
+  font-variant-ligatures: contextual common-ligatures;
+  font-feature-settings: "liga" 1, "calt" 1;
   tab-size: 4;
   white-space: pre;
   overflow: auto;
@@ -2263,6 +2265,8 @@ button:disabled {
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.62;
+  font-variant-ligatures: contextual common-ligatures;
+  font-feature-settings: "liga" 1, "calt" 1;
   color: var(--text);
   background: transparent;
 }

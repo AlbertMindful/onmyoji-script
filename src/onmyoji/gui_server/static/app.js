@@ -1236,7 +1236,47 @@
     if (lbl) lbl.textContent = `${size}px`;
   }
 
-  function syncCodeEditorVisuals() {
+  function ensureCursorVisible(ta) {
+    if (!ta || !ta.clientHeight || !ta.clientWidth) return;
+    const { row, col } = getCursorRowCol(ta);
+    const style = getComputedStyle(ta);
+    const padTop = parseFloat(style.paddingTop) || 16;
+    const padBottom = parseFloat(style.paddingBottom) || 16;
+    const padLeft = parseFloat(style.paddingLeft) || 18;
+    const padRight = parseFloat(style.paddingRight) || 18;
+    const fontSize = parseFloat(style.fontSize) || 13;
+    const computedLh = parseFloat(style.lineHeight);
+    const lineHeight = Number.isFinite(computedLh) ? computedLh : fontSize * 1.65;
+    const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+
+    // 纵向跟随光标
+    const caretTop = padTop + row * lineHeight;
+    const caretBottom = caretTop + lineHeight;
+    const marginY = Math.min(lineHeight, Math.floor(ta.clientHeight / 4));
+    if (caretTop < ta.scrollTop + marginY) {
+      ta.scrollTop = Math.max(0, caretTop - marginY);
+    } else if (caretBottom > ta.scrollTop + ta.clientHeight - marginY) {
+      ta.scrollTop = Math.max(0, caretBottom - ta.clientHeight + marginY + padBottom * 0.25);
+    }
+
+    // 横向跟随光标（兼容中英文混排宽度）
+    const lines = ta.value.split("\n");
+    const line = lines[row] || "";
+    const prefix = line.slice(0, col).replace(/\t/g, "    ");
+    const curCh = (line[col] || " ") === "\t" ? "    " : (line[col] || " ");
+    const caretLeft = padLeft + measureTextWidth(prefix, font);
+    const caretRight = caretLeft + Math.max(8, measureTextWidth(curCh, font));
+    const marginX = Math.min(48, Math.floor(ta.clientWidth / 6));
+    if (col === 0 || caretLeft <= padLeft + marginX) {
+      ta.scrollLeft = 0;
+    } else if (caretLeft < ta.scrollLeft + marginX) {
+      ta.scrollLeft = Math.max(0, caretLeft - marginX);
+    } else if (caretRight > ta.scrollLeft + ta.clientWidth - marginX) {
+      ta.scrollLeft = Math.max(0, caretRight - ta.clientWidth + marginX + padRight);
+    }
+  }
+
+  function syncCodeEditorVisuals({ scrollIntoView = false } = {}) {
     const ta = $("#script-code-input");
     const pre = $("#code-highlight");
     const gutter = $("#code-gutter");
@@ -1271,6 +1311,7 @@
 
     const posEl = $("#editor-cursor-pos");
     if (posEl) posEl.textContent = `Ln ${row + 1}, Col ${col + 1}`;
+    if (scrollIntoView) ensureCursorVisible(ta);
     syncCodeScroll();
   }
 
@@ -1549,7 +1590,7 @@
     ta.setSelectionRange(newPos, newPos);
 
     hideCompletions();
-    syncCodeEditorVisuals();
+    syncCodeEditorVisuals({ scrollIntoView: true });
     scheduleLiveValidate(false);
   }
 
@@ -2458,19 +2499,19 @@
     $("#editor-font-select")?.addEventListener("change", (ev) => {
       localStorage.setItem(EDITOR_FONT_KEY, ev.target.value);
       applyEditorTypography();
-      syncCodeEditorVisuals();
+      syncCodeEditorVisuals({ scrollIntoView: true });
     });
     $("#btn-font-dec")?.addEventListener("click", () => {
       const cur = Number(localStorage.getItem(EDITOR_SIZE_KEY)) || 13;
       localStorage.setItem(EDITOR_SIZE_KEY, String(Math.max(11, cur - 1)));
       applyEditorTypography();
-      syncCodeEditorVisuals();
+      syncCodeEditorVisuals({ scrollIntoView: true });
     });
     $("#btn-font-inc")?.addEventListener("click", () => {
       const cur = Number(localStorage.getItem(EDITOR_SIZE_KEY)) || 13;
       localStorage.setItem(EDITOR_SIZE_KEY, String(Math.min(22, cur + 1)));
       applyEditorTypography();
-      syncCodeEditorVisuals();
+      syncCodeEditorVisuals({ scrollIntoView: true });
     });
 
     if (window.OnmyojiVim) {
@@ -2478,15 +2519,15 @@
         enabled: localStorage.getItem(VIM_KEY) !== "off",
         onModeChange: (info) => {
           syncVimUi(info);
-          syncCodeEditorVisuals();
+          syncCodeEditorVisuals({ scrollIntoView: true });
         },
         onChange: () => {
           hideHoverCard();
-          syncCodeEditorVisuals();
+          syncCodeEditorVisuals({ scrollIntoView: true });
           scheduleLiveValidate(false);
         },
         onCursorMove: () => {
-          syncCodeEditorVisuals();
+          syncCodeEditorVisuals({ scrollIntoView: true });
         },
         onValidate: (immediate) => scheduleLiveValidate(Boolean(immediate)),
         onHideCompletions: hideCompletions,
@@ -2498,14 +2539,14 @@
       const next = !state.vim.enabled;
       state.vim.setEnabled(next);
       localStorage.setItem(VIM_KEY, next ? "on" : "off");
-      syncCodeEditorVisuals();
+      syncCodeEditorVisuals({ scrollIntoView: true });
       showToast(next ? "已开启 Vim 模式" : "已切换为常规编辑模式");
     };
     $("#btn-toggle-vim")?.addEventListener("click", toggleVimMode);
 
     ta.addEventListener("input", () => {
       hideHoverCard();
-      syncCodeEditorVisuals();
+      syncCodeEditorVisuals({ scrollIntoView: true });
       scheduleLiveValidate(false);
       if (!state.vim || !state.vim.enabled || state.vim.mode === "INSERT") {
         requestCompletions(false, false);
@@ -2544,14 +2585,18 @@
       if (state.vim && state.vim.enabled && state.vim.mode === "VISUAL") {
         state.vim.setMode("NORMAL");
       }
-      syncCodeEditorVisuals();
+      syncCodeEditorVisuals({ scrollIntoView: true });
     });
     ta.addEventListener("keyup", (ev) => {
-      if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(ev.key)) {
-        syncCodeEditorVisuals();
+      if (
+        ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(
+          ev.key
+        )
+      ) {
+        syncCodeEditorVisuals({ scrollIntoView: true });
       }
     });
-    ta.addEventListener("focus", syncCodeEditorVisuals);
+    ta.addEventListener("focus", () => syncCodeEditorVisuals());
     ta.addEventListener("blur", () => {
       hideHoverCard();
       syncCodeEditorVisuals();
@@ -2604,7 +2649,7 @@
         const end = ta.selectionEnd;
         ta.value = ta.value.slice(0, start) + "    " + ta.value.slice(end);
         ta.setSelectionRange(start + 4, start + 4);
-        syncCodeEditorVisuals();
+        syncCodeEditorVisuals({ scrollIntoView: true });
         return;
       }
       if (ev.key === "Enter") {
@@ -2620,7 +2665,7 @@
         ta.value = ta.value.slice(0, start) + insertion + ta.value.slice(end);
         const nextPos = start + insertion.length;
         ta.setSelectionRange(nextPos, nextPos);
-        syncCodeEditorVisuals();
+        syncCodeEditorVisuals({ scrollIntoView: true });
         scheduleLiveValidate(false);
       }
     });
