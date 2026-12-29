@@ -320,7 +320,7 @@ def _extract_team(text: str) -> tuple[str, Optional[str]]:
         return rest, team
 
     # Unquoted slash-formatted preset name: 默认/探索, 常用/魂土, 阵容用默认/探索
-    m_slash = re.search(rf"(?:{lead})?\s*([^\s,，、。;；]+/[^\s,，、。;；刷打清去开把将给]+)", text)
+    m_slash = re.search(rf"(?:{lead})?\s*([^\s,，、。;；]+/[^\s,，、。;；去开把将给]+?(?:阵容|队伍|队|预设)?)(?=\s|$|[，,。；;去开把将给]|(?:刷|打|清)(?!队|阵容|队伍|预设))", text)
     if m_slash:
         team = m_slash.group(1).strip()
         team = re.sub(r"(?:阵容|队伍|队|预设|去|来)?$", "", team).strip() or m_slash.group(1).strip()
@@ -795,6 +795,105 @@ _WALL_DURATION_RE = re.compile(
 _REPEAT_COUNT_RE = re.compile(r"(?:重复|循环|跑)\s*(\d+)\s*(?:轮|遍)")
 
 
+_TOTAL_ABORT_RE = re.compile(
+    r"^(?:算了|行了|好吧)?[，,]?\s*(?:全不要了|全部取消|都不刷了|都不打了|全部撤回|全撤销|算了不刷了|算了不打了|不刷了|不打了|全算了)$"
+)
+_UNDO_LAST_RE = re.compile(
+    r"^(?:算了|行了|好吧)?[，,]?\s*(?:没事了|不用了|不要了|算了|撤销(?:上一句|刚才那个|上一个)?|撤回(?:上一句|刚才那个|上一个)?|当我没说|前面(?:那个|那句)?(?:算了|不要了|不用了)|刚才(?:那个|那句)?(?:算了|不要了|不用了)|上一句(?:算了|不要了|不用了))$"
+)
+_CORRECTION_LEAD_RE = re.compile(
+    r"^(?:(?:不对|不是|算了|不行|其实|等等|哎呀)[，,]?\s*)*"
+    r"(?:还是换成|还是改成|还是用|还是刷|还是打|改成用|改成刷|改成打|换成刷|换成打|其实用|其实是|改为|改成|换成|用回|改用|改刷|改打|还是|改|换|是)\s*"
+)
+_CORRECTION_BRIDGE_RE = re.compile(r"^(?:不对|不行|等等|哎呀|其实|不好意思|说错了|写错了)[啊呀吧呢]?$")
+
+
+def _stop_category(en_cond: str) -> str:
+    if en_cond.startswith(("elapsed ", "wall_elapsed ")):
+        return "duration"
+    if en_cond.startswith(("after ", "before ", "between ")):
+        return "clock"
+    if en_cond.startswith("spent "):
+        return "spent"
+    if en_cond.startswith(("battles ", "wins ")):
+        return "count"
+    return "other"
+
+
+def _upsert_stop(intent: ParsedIntent, en_c: str, zh_c: str, replace_same_cat: bool) -> None:
+    if replace_same_cat:
+        cat = _stop_category(en_c)
+        if cat != "other":
+            for i in range(len(intent.stop_conditions_en) - 1, -1, -1):
+                if _stop_category(intent.stop_conditions_en[i]) == cat:
+                    intent.stop_conditions_en[i] = en_c
+                    intent.stop_conditions_zh[i] = zh_c
+                    return
+    if en_c not in intent.stop_conditions_en:
+        intent.stop_conditions_en.append(en_c)
+        intent.stop_conditions_zh.append(zh_c)
+
+
+def _undo_last_mutation(intent: ParsedIntent, mutations: list[tuple[str, Any]]) -> bool:
+    if not mutations:
+        return False
+    kind, payload = mutations.pop()
+    if kind == "main_action":
+        if payload in intent.main_actions:
+            intent.main_actions.remove(payload)
+        return True
+    if kind == "whenever":
+        if payload in intent.whenever_rules:
+            intent.whenever_rules.remove(payload)
+        return True
+    if kind == "on_stamina_low":
+        if payload in intent.on_stamina_low:
+            intent.on_stamina_low.remove(payload)
+        return True
+    if kind == "on_storage_full":
+        if payload in intent.on_storage_full:
+            intent.on_storage_full.remove(payload)
+        return True
+    if kind == "finally":
+        for fa in payload:
+            if fa in intent.finally_actions:
+                intent.finally_actions.remove(fa)
+        return True
+    if kind == "stop":
+        for en_c in payload:
+            if en_c in intent.stop_conditions_en:
+                idx = intent.stop_conditions_en.index(en_c)
+                intent.stop_conditions_en.pop(idx)
+                intent.stop_conditions_zh.pop(idx)
+        return True
+    if kind == "keep_stamina":
+        intent.keep_stamina = payload
+        return True
+    if kind == "schedule":
+        intent.schedule_en, intent.schedule_zh = payload
+        return True
+    if kind == "team_orphan":
+        if payload in intent.orphan_teams:
+            intent.orphan_teams.remove(payload)
+        return True
+    if kind == "team_bound":
+        act, prev_team = payload
+        act.team = prev_team
+        return True
+    if kind == "bonuses":
+        act, prev_bonuses = payload
+        act.bonuses = prev_bonuses
+        return True
+    if kind == "buffs":
+        act, prev_buffs = payload
+        act.buffs = prev_buffs
+        return True
+    if kind == "repeat_count":
+        intent.repeat_count, intent.loop_explicit = payload
+        return True
+    return False
+
+
 def _parse_freeform_chinese(text: str) -> ParsedIntent:
     norm = _normalize_colloquial_chinese(text)
     intent = ParsedIntent()
@@ -806,68 +905,205 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
 
     clauses = _split_clauses(norm)
     in_finally_tail = False
+    pending_correction = False
+    mutations: list[tuple[str, Any]] = []
 
     for clause in clauses:
         c = clause.strip()
         if not c or _FILLER_ONLY_RE.match(c):
             continue
 
-        # Pure execution-mode hints already captured globally (e.g. "仅执行1轮", "只跑一次", "一直循环")
-        if (re.fullmatch(r"(?:仅|只)?(?:执行|跑|刷|打)?\s*(?:1|一)\s*(?:轮|次|遍)(?:即可|就行)?", c) or _ONCE_HINT_RE.fullmatch(c) or _LOOP_HINT_RE.fullmatch(c)):
+        # 0a. Total abort ("算了全不要了" / "算了不刷了")
+        if _TOTAL_ABORT_RE.match(c):
+            intent.main_actions.clear()
+            intent.whenever_rules.clear()
+            intent.on_stamina_low.clear()
+            intent.on_storage_full.clear()
+            intent.finally_actions.clear()
+            intent.stop_conditions_en.clear()
+            intent.stop_conditions_zh.clear()
+            intent.orphan_teams.clear()
+            intent.keep_stamina = None
+            intent.repeat_count = None
+            mutations.clear()
             continue
 
-        # Explicit duration mode preference: net active time vs total time with anti-detection breaks
-        if _NET_DURATION_RE.search(c):
-            intent.duration_mode_explicit = "net"
-            c = _NET_DURATION_RE.sub(" ", c).strip(" ，,。")
-            if not c or _FILLER_ONLY_RE.match(c):
+        # 0b. Single-step retraction / undo ("算了没事了" / "算了不用了" / "撤销上一句" / "前面那个不要了")
+        if _UNDO_LAST_RE.match(c):
+            _undo_last_mutation(intent, mutations)
+            continue
+
+        # 0c. Explicit negative / cancellation clauses (remove earlier state too!)
+        if re.search(r"(?:别关|不要关|不用关|不关|取消关)\s*(?:模拟器|游戏)", c):
+            intent.forbid_shutdown = True
+            intent.finally_actions = [a for a in intent.finally_actions if a.kind != "shutdown"]
+            continue
+        if re.search(r"(?:别回|不要回|不用回|不回|取消回)\s*庭院", c):
+            intent.forbid_return_courtyard = True
+            intent.finally_actions = [a for a in intent.finally_actions if a.kind != "return_courtyard"]
+            continue
+
+        # Cancel team ("算了不用它了" / "不用这个阵容了" / "不换阵容了" / "取消阵容" / "不用默认/探索了")
+        if re.search(
+            r"^(?:算了|还是)?[，,]?\s*(?:不用|不要|别用|不换|取消|去掉)\s*(?:它|这个|那个|刚才那个|上面那个|前面那个|该)?\s*(?:阵容|队伍|队|御魂预设|预设)?了?$",
+            c,
+        ) or re.search(r"^(?:算了|还是)?[，,]?\s*(?:阵容|队伍)(?:不用|不要|取消)了?$", c):
+            if intent.orphan_teams:
+                intent.orphan_teams.pop()
+            elif intent.main_actions and intent.main_actions[-1].team:
+                prev_t = intent.main_actions[-1].team
+                intent.main_actions[-1].team = None
+                mutations.append(("team_bound", (intent.main_actions[-1], prev_t)))
+            continue
+
+        # Cancel specific named team ("不用默认/探索了" / "别用默认里的探索阵容了")
+        if re.match(r"^(?:算了|还是)?[，,]?\s*(?:不用|不要|别用)\s*.+", c):
+            neg_inner = re.sub(r"^(?:算了|还是)?[，,]?\s*(?:不用|不要|别用)\s*", "", c).rstrip("了啦吧")
+            _, neg_team = _extract_team("用" + neg_inner)
+            if neg_team:
+                intent.orphan_teams = [ot for ot in intent.orphan_teams if ot[0] != neg_team]
+                for a in intent.main_actions:
+                    if a.team == neg_team:
+                        a.team = None
                 continue
-        elif _WALL_DURATION_RE.search(c):
+
+        # Cancel bonuses ("算了不开加成了" / "不开御魂加成" / "取消加成")
+        if re.search(r"(?:不开|不用|不要|别开|取消|关掉)\s*(?:御魂|经验|金币|觉醒)?加成", c):
+            if intent.main_actions:
+                prev_b = list(intent.main_actions[-1].bonuses)
+                intent.main_actions[-1].bonuses = []
+                mutations.append(("bonuses", (intent.main_actions[-1], prev_b)))
+            continue
+
+        # Cancel keep stamina ("算了不留体力了" / "不用留体力了" / "取消保留体力")
+        if re.search(r"(?:不留|不用留|不要留|别留|取消保留)\s*(?:体力|体)", c):
+            prev_k = intent.keep_stamina
+            intent.keep_stamina = None
+            mutations.append(("keep_stamina", prev_k))
+            continue
+
+        # Cancel duration / stop limits ("算了不限时长了" / "取消时长限制" / "不设上限了")
+        if re.search(r"(?:不限时长|不限时间|取消时长|取消时间限制|不设上限|取消上限|不用停)", c):
+            if "上限" in c or "不用停" in c:
+                intent.stop_conditions_en.clear()
+                intent.stop_conditions_zh.clear()
+            else:
+                kept = [
+                    (en, zh)
+                    for en, zh in zip(intent.stop_conditions_en, intent.stop_conditions_zh)
+                    if _stop_category(en) != "duration"
+                ]
+                intent.stop_conditions_en = [x[0] for x in kept]
+                intent.stop_conditions_zh = [x[1] for x in kept]
+            continue
+
+        # Cancel a specific task ("算了不用清突破了" / "突破不要了" / "别刷探索了" / "不是魂土")
+        m_neg_task = re.match(
+            r"^(?:算了|还是|其实)?[，,]?\s*(?:不是|不要|不用|别|不打|不刷|不清|取消|去掉)\s*(?:去|清|打|刷)?\s*(突破|个突|清突|结界突破|探索|困28|魂土|挖土|神罚|魂王|魂十|御魂|觉醒|秘闻|悬赏)了?$",
+            c,
+        ) or re.match(
+            r"^(?:算了|还是|其实)?[，,]?\s*(突破|个突|结界突破|探索|困28|魂土|神罚|魂王|魂十|御魂|觉醒|秘闻|悬赏)\s*(?:不要了|不用了|不打了|不刷了|不清了|取消|算了)$",
+            c,
+        )
+        if m_neg_task:
+            tok = m_neg_task.group(1)
+            if tok in ("突破", "个突", "清突", "结界突破"):
+                intent.main_actions = [a for a in intent.main_actions if a.kind != "raid"]
+                intent.whenever_rules = [r for r in intent.whenever_rules if r.action.kind != "raid"]
+            elif tok in ("探索", "困28"):
+                intent.main_actions = [a for a in intent.main_actions if a.kind != "explore"]
+            elif tok in ("魂土", "挖土", "神罚", "魂王", "魂十", "御魂"):
+                # If rejecting bare default 魂土 during clarification ("不是魂土"), mark pending soul choice cleanly
+                if tok == "魂土" and any(a.needs_soul_choice for a in intent.main_actions):
+                    pass
+                else:
+                    intent.main_actions = [
+                        a for a in intent.main_actions if a.kind not in ("orochi", "himiko", "sea", "sougenbi")
+                    ]
+            elif tok == "觉醒":
+                intent.main_actions = [a for a in intent.main_actions if a.kind != "awaken"]
+            elif tok == "秘闻":
+                intent.main_actions = [a for a in intent.main_actions if a.kind != "secret"]
+            elif tok == "悬赏":
+                intent.main_actions = [a for a in intent.main_actions if a.kind != "wanted"]
+            continue
+
+        # Pure execution-mode hints already captured globally (e.g. "仅执行1轮", "只跑一次", "一直循环")
+        if (
+            re.fullmatch(r"(?:仅|只)?(?:执行|跑|刷|打)?\s*(?:1|一)\s*(?:轮|次|遍)(?:即可|就行)?", c)
+            or _ONCE_HINT_RE.fullmatch(c)
+            or _LOOP_HINT_RE.fullmatch(c)
+        ):
+            continue
+
+        # Standalone correction bridge ("不对" / "说错了" -> next clause is a correction)
+        if _CORRECTION_BRIDGE_RE.match(c) and (intent.main_actions or intent.orphan_teams or intent.stop_conditions_en):
+            pending_correction = True
+            continue
+
+        # Detect self-correction prefix ("算了还是换成...", "不对改成...", "换成...")
+        is_correction = pending_correction
+        pending_correction = False
+        c_core = c
+        m_corr = _CORRECTION_LEAD_RE.match(c)
+        if m_corr and (intent.main_actions or intent.orphan_teams or intent.stop_conditions_en or intent.keep_stamina is not None or intent.schedule_en):
+            cand_core = c[m_corr.end() :].strip()
+            if cand_core:
+                is_correction = True
+                c_core = cand_core
+
+        # Explicit duration mode preference: net active time vs total time with anti-detection breaks
+        if _NET_DURATION_RE.search(c_core):
+            intent.duration_mode_explicit = "net"
+            c_core = _NET_DURATION_RE.sub(" ", c_core).strip(" ，,。")
+            if not c_core or _FILLER_ONLY_RE.match(c_core):
+                continue
+        elif _WALL_DURATION_RE.search(c_core):
             intent.duration_mode_explicit = "wall"
-            c = _WALL_DURATION_RE.sub(" ", c).strip(" ，,。")
-            if not c or _FILLER_ONLY_RE.match(c):
+            c_core = _WALL_DURATION_RE.sub(" ", c_core).strip(" ，,。")
+            if not c_core or _FILLER_ONLY_RE.match(c_core):
                 continue
 
         # Explicit fixed repeat count: "重复3轮" / "循环5遍"
-        m_rep = _REPEAT_COUNT_RE.search(c)
+        m_rep = _REPEAT_COUNT_RE.search(c_core)
         if m_rep:
+            mutations.append(("repeat_count", (intent.repeat_count, intent.loop_explicit)))
             intent.repeat_count = int(m_rep.group(1))
             intent.loop_explicit = True
-            c = (c[: m_rep.start()] + " " + c[m_rep.end() :]).strip(" ，,。")
-            if not c or _FILLER_ONLY_RE.match(c):
+            c_core = (c_core[: m_rep.start()] + " " + c_core[m_rep.end() :]).strip(" ，,。")
+            if not c_core or _FILLER_ONLY_RE.match(c_core):
                 continue
 
-        # Explicit negative finally instructions
-        if re.search(r"(?:别关|不要关|不用关|不关)\s*(?:模拟器|游戏)", c):
-            intent.forbid_shutdown = True
-            continue
-        if re.search(r"(?:别回|不要回|不用回|不回)\s*庭院", c):
-            intent.forbid_return_courtyard = True
-            continue
-
         # Schedule profile
-        m_sched = re.search(r"(保守|轻度|标准|中度|高强|重度|活动)\s*(?:节奏|模式)?", c)
-        if m_sched and len(c) <= 12 and not re.search(r"(?:探索|困28|狗粮|突破|个突|清突|魂土|挖土|魂11|魂12|魂10|神罚|觉醒|御魂|秘闻|悬赏)", c):
+        m_sched = re.search(r"(保守|轻度|标准|中度|高强|重度|活动)\s*(?:节奏|模式)?", c_core)
+        if m_sched and len(c_core) <= 12 and not re.search(
+            r"(?:探索|困28|狗粮|突破|个突|清突|魂土|挖土|魂11|魂12|魂10|神罚|觉醒|御魂|秘闻|悬赏)", c_core
+        ):
+            mutations.append(("schedule", (intent.schedule_en, intent.schedule_zh)))
             key = m_sched.group(1)
             intent.schedule_en = _SCHEDULE_MAP[key]
-            zh_label = {"light": "保守", "medium": "标准", "heavy": "高强"}[intent.schedule_en]
-            intent.schedule_zh = zh_label
+            intent.schedule_zh = {"light": "保守", "medium": "标准", "heavy": "高强"}[intent.schedule_en]
             continue
 
         # Keep stamina reserve: "体力至少留300" / "留300体力" / "保留500体"
-        m_keep = re.search(r"(?:体力)?(?:至少|最少|记得|要)?(?:保留|留着|留)\s*(\d+)\s*(?:体力|体)?", c)
-        if m_keep and ("体力" in c or "留体" in c or re.search(r"(?:保留|留着|留)\s*\d+\s*体", c) or re.search(r"(?:至少留|最少留|保留)\s*\d+$", c)):
-            if "券" not in c:
+        m_keep = re.search(r"(?:体力)?(?:至少|最少|记得|要)?(?:保留|留着|留)\s*(\d+)\s*(?:体力|体)?", c_core)
+        if m_keep and (
+            "体力" in c_core
+            or "留体" in c_core
+            or re.search(r"(?:保留|留着|留)\s*\d+\s*体", c_core)
+            or re.search(r"(?:至少留|最少留|保留)\s*\d+$", c_core)
+        ):
+            if "券" not in c_core:
+                mutations.append(("keep_stamina", intent.keep_stamina))
                 intent.keep_stamina = int(m_keep.group(1))
-                # Continue checking if the same clause also has a schedule or stop condition
-                rem = (c[: m_keep.start()] + " " + c[m_keep.end() :]).strip(" ，,。")
+                rem = (c_core[: m_keep.start()] + " " + c_core[m_keep.end() :]).strip(" ，,。")
                 if not rem or _FILLER_ONLY_RE.match(rem):
                     continue
 
         # Whenever / event-triggered rules: "突破券满了就去清突破" / "体力不够就停" / "御魂满了就回庭院"
         m_when = re.match(
             r"^(?:如果|要是|一旦|每当|当)?\s*(突破券满|券满|满券|突破券已满|30张券|体力不足|体力不够|没体力|御魂满|御魂已满|御魂上限|满仓)(?:了|时|的时候)?\s*[，,]?\s*(?:就|直接|自动)?\s*(.+)$",
-            c,
+            c_core,
         )
         if m_when:
             trig_raw = m_when.group(1)
@@ -877,10 +1113,14 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
             if act is None and when_stops:
                 act = _parse_action_from_clause(body_raw)
                 when_stops = []
+            added_stops: list[str] = []
             for en_c, zh_c in when_stops:
                 if en_c not in intent.stop_conditions_en:
                     intent.stop_conditions_en.append(en_c)
                     intent.stop_conditions_zh.append(zh_c)
+                    added_stops.append(en_c)
+            if added_stops:
+                mutations.append(("stop", added_stops))
             if act is None and "券" in trig_raw and re.search(r"(?:清完|清光|清掉|打完|全打|打光)", body_raw):
                 _, raid_team = _extract_team(body_raw)
                 act = ActionIntent(
@@ -894,113 +1134,196 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
                 act = ActionIntent(kind="stop", raw_clause=c)
             if act is not None:
                 if "券" in trig_raw:
-                    intent.whenever_rules.append(
-                        RuleIntent(
-                            trigger_en="tickets full",
-                            trigger_zh="突破券满了",
-                            is_event_handler=False,
-                            action=act,
-                            raw_clause=c,
-                        )
+                    rule = RuleIntent(
+                        trigger_en="tickets full",
+                        trigger_zh="突破券满了",
+                        is_event_handler=False,
+                        action=act,
+                        raw_clause=c,
                     )
+                    intent.whenever_rules.append(rule)
+                    mutations.append(("whenever", rule))
                 elif "体力" in trig_raw:
                     intent.on_stamina_low.append(act)
+                    mutations.append(("on_stamina_low", act))
                 else:
                     intent.on_storage_full.append(act)
+                    mutations.append(("on_storage_full", act))
                 continue
 
         # Finally / cleanup clauses: "结束后回庭院关模拟器" / "完事关模拟器" / "最后回庭院"
         m_fin = re.match(
             r"^(?:结束后|结束时|最后|完事后|完事|完了|打完后|刷完后|停了以后|停止后)\s*(.+)$",
-            c,
+            c_core,
         )
         if m_fin:
             in_finally_tail = True
             tail = m_fin.group(1).strip()
-            matched_fin = False
+            added_fin: list[ActionIntent] = []
             if re.search(r"(?:回庭院|返回庭院|回到庭院|回主页)", tail) and not intent.forbid_return_courtyard:
-                intent.finally_actions.append(ActionIntent(kind="return_courtyard", raw_clause=c))
-                matched_fin = True
+                fa = ActionIntent(kind="return_courtyard", raw_clause=c)
+                intent.finally_actions.append(fa)
+                added_fin.append(fa)
             if re.search(r"(?:关模拟器|关闭模拟器|退模拟器|退出模拟器|关掉模拟器)", tail) and not intent.forbid_shutdown:
-                intent.finally_actions.append(ActionIntent(kind="shutdown", raw_clause=c))
-                matched_fin = True
-            if not matched_fin:
+                fa = ActionIntent(kind="shutdown", raw_clause=c)
+                intent.finally_actions.append(fa)
+                added_fin.append(fa)
+            if not added_fin:
                 act = _parse_action_from_clause(tail)
                 if act is not None:
                     intent.finally_actions.append(act)
-                    matched_fin = True
-            if matched_fin:
+                    added_fin.append(act)
+            if added_fin:
+                mutations.append(("finally", added_fin))
                 continue
 
         # Standalone return_courtyard / shutdown (always goes to finally)
-        if re.search(r"(?:回庭院|返回庭院|回到庭院|回主页|关模拟器|关闭模拟器|退模拟器|退出模拟器|关掉模拟器)", c):
-            matched_fin = False
-            if re.search(r"(?:回庭院|返回庭院|回到庭院|回主页)", c) and not intent.forbid_return_courtyard:
-                intent.finally_actions.append(ActionIntent(kind="return_courtyard", raw_clause=c))
-                matched_fin = True
-            if re.search(r"(?:关模拟器|关闭模拟器|退模拟器|退出模拟器|关掉模拟器)", c) and not intent.forbid_shutdown:
-                intent.finally_actions.append(ActionIntent(kind="shutdown", raw_clause=c))
-                matched_fin = True
-            if matched_fin:
+        if re.search(r"(?:回庭院|返回庭院|回到庭院|回主页|关模拟器|关闭模拟器|退模拟器|退出模拟器|关掉模拟器)", c_core):
+            added_fin = []
+            if re.search(r"(?:回庭院|返回庭院|回到庭院|回主页)", c_core) and not intent.forbid_return_courtyard:
+                fa = ActionIntent(kind="return_courtyard", raw_clause=c)
+                intent.finally_actions.append(fa)
+                added_fin.append(fa)
+            if re.search(r"(?:关模拟器|关闭模拟器|退模拟器|退出模拟器|关掉模拟器)", c_core) and not intent.forbid_shutdown:
+                fa = ActionIntent(kind="shutdown", raw_clause=c)
+                intent.finally_actions.append(fa)
+                added_fin.append(fa)
+            if added_fin:
+                mutations.append(("finally", added_fin))
+                continue
+
+        # Correction-only count update: "不对改成50场" / "改成3章" / bare supplement "3章"
+        m_cnt_only = re.fullmatch(r"(?:每次|刷|打)?\s*(\d+)\s*(章|轮|波|场|次|把|局)(?:吧)?", c_core)
+        if m_cnt_only and intent.main_actions:
+            target_act = intent.main_actions[-1]
+            if is_correction or target_act.count_num is None:
+                unit_map = {
+                    "章": "chapters",
+                    "轮": "rounds",
+                    "波": "rounds",
+                    "场": "battles",
+                    "次": "battles",
+                    "把": "battles",
+                    "局": "battles",
+                }
+                target_act.count_num = int(m_cnt_only.group(1))
+                target_act.count_unit = unit_map[m_cnt_only.group(2)]
                 continue
 
         # Stop conditions (when not attached to a specific action)
         if not re.search(
-            r"(?:探索|狗粮|困28|困难28|普通28|困二十八|突破|个突|结界|魂土|挖土|刷土|魂11|魂十一|神罚|魂王|魂12|魂十二|魂十|魂10|八岐大蛇|大蛇|日轮|卑弥呼|日蚀|永生之海|业原火|觉醒|秘闻|悬赏|式神挑战)",
-            c,
+            r"(?:探索|狗粮|困28|困难28|普通28|困二十八|突破|个突|清突|结界|魂土|挖土|刷土|魂11|魂十一|神罚|魂王|魂12|魂十二|魂十|魂10|八岐大蛇|大蛇|日轮|卑弥呼|日蚀|永生之海|业原火|觉醒|秘闻|悬赏|式神挑战)",
+            c_core,
         ):
-            stops = _parse_stop_conditions(c)
+            stops = _parse_stop_conditions(c_core)
             if stops:
+                added_stops = []
                 for en_c, zh_c in stops:
-                    if en_c not in intent.stop_conditions_en:
-                        intent.stop_conditions_en.append(en_c)
-                        intent.stop_conditions_zh.append(zh_c)
+                    _upsert_stop(intent, en_c, zh_c, replace_same_cat=is_correction)
+                    added_stops.append(en_c)
+                if added_stops:
+                    mutations.append(("stop", added_stops))
                 continue
 
-        # Standalone team clause FIRST (e.g. "用默认里的探索阵容" / "切默认/突破队")
-        # so dungeon names inside a team label never spawn a duplicate task.
-        team_rest, early_team = _extract_team(c)
-        if early_team and (not team_rest.strip(" ，,。") or _FILLER_ONLY_RE.match(team_rest.strip(" ，,。"))):
-            intent.orphan_teams.append((early_team, c))
+        # Standalone team clause FIRST (handles both original and correction like "算了还是换成常用/快刷队")
+        team_probe = c if not is_correction else ("用" + c_core if not re.match(r"^(?:用|使用|选|带|切|换|上|阵容|队伍)", c_core) else c_core)
+        team_rest, early_team = _extract_team(team_probe)
+        if early_team and (
+            not team_rest.strip(" ，,。吧啦呀")
+            or _FILLER_ONLY_RE.match(team_rest.strip(" ，,。吧啦呀"))
+        ):
+            if is_correction and intent.main_actions:
+                # Overwrite latest team cleanly
+                if intent.orphan_teams:
+                    intent.orphan_teams[-1] = (early_team, c)
+                else:
+                    prev_t = intent.main_actions[-1].team
+                    intent.main_actions[-1].team = early_team
+                    mutations.append(("team_bound", (intent.main_actions[-1], prev_t)))
+            else:
+                ot = (early_team, c)
+                intent.orphan_teams.append(ot)
+                mutations.append(("team_orphan", ot))
             continue
 
         # Action clause (also extract inline stop conditions like "刷两个小时困28" / "挂到23:30探索")
-        c_action, inline_stops = _extract_inline_stop_conditions(c)
-        act = _parse_action_from_clause(c_action if inline_stops else c)
+        c_action, inline_stops = _extract_inline_stop_conditions(c_core)
+        act = _parse_action_from_clause(c_action if inline_stops else c_core)
         if act is None and inline_stops:
-            act = _parse_action_from_clause(c)
+            act = _parse_action_from_clause(c_core)
             inline_stops = []
         if act is not None:
+            added_stops = []
             for en_c, zh_c in inline_stops:
-                if en_c not in intent.stop_conditions_en:
-                    intent.stop_conditions_en.append(en_c)
-                    intent.stop_conditions_zh.append(zh_c)
+                _upsert_stop(intent, en_c, zh_c, replace_same_cat=is_correction)
+                added_stops.append(en_c)
+            if added_stops:
+                mutations.append(("stop", added_stops))
+
+            # Case A: Refine an earlier ambiguous bare "御魂" when user supplements a concrete soul stage ("神罚"/"日轮")
+            ambig_soul = next((a for a in reversed(intent.main_actions) if a.needs_soul_choice), None)
+            if ambig_soul is not None and act.kind in ("orochi", "himiko", "sea", "sougenbi") and not act.needs_soul_choice:
+                ambig_soul.kind = act.kind
+                ambig_soul.stage = act.stage
+                ambig_soul.needs_soul_choice = False
+                if act.team:
+                    ambig_soul.team = act.team
+                if act.bonuses:
+                    ambig_soul.bonuses = act.bonuses
+                if act.count_num is not None:
+                    ambig_soul.count_num = act.count_num
+                    ambig_soul.count_unit = act.count_unit
+                continue
+
+            # Case B: Explicit self-correction replaces the latest main action in place (inheriting unspecified modifiers)
+            if is_correction and intent.main_actions and not in_finally_tail:
+                prev_act = intent.main_actions[-1]
+                if act.team is None and prev_act.team:
+                    act.team = prev_act.team
+                if not act.bonuses and prev_act.bonuses and act.kind == prev_act.kind:
+                    act.bonuses = list(prev_act.bonuses)
+                if act.count_num is None and prev_act.count_num is not None and act.kind in ("orochi", "himiko", "sea", "sougenbi", prev_act.kind):
+                    act.count_num = prev_act.count_num
+                    act.count_unit = prev_act.count_unit
+                intent.main_actions[-1] = act
+                mutations.append(("main_action", act))
+                continue
+
             if in_finally_tail and act.kind in ("return_courtyard", "shutdown", "wait", "log"):
                 intent.finally_actions.append(act)
+                mutations.append(("finally", [act]))
             else:
                 intent.main_actions.append(act)
+                mutations.append(("main_action", act))
             continue
 
-        # Standalone team clause (e.g. "用默认/探索队" written separately from the action)
-        _, orphan_team = _extract_team(c)
+        # Standalone team clause fallback
+        _, orphan_team = _extract_team(c_core)
         if orphan_team:
-            intent.orphan_teams.append((orphan_team, c))
+            ot = (orphan_team, c)
+            intent.orphan_teams.append(ot)
+            mutations.append(("team_orphan", ot))
             continue
 
         # Standalone bonus clause attached to previous action if unambiguous
-        _, orphan_bonuses = _extract_bonuses(c)
-        if orphan_bonuses and len(intent.main_actions) == 1:
+        _, orphan_bonuses = _extract_bonuses(c_core)
+        if orphan_bonuses and len(intent.main_actions) >= 1:
+            target = intent.main_actions[-1]
+            prev_b = list(target.bonuses)
             for b in orphan_bonuses:
-                if b not in intent.main_actions[0].bonuses:
-                    intent.main_actions[0].bonuses.append(b)
+                if b not in target.bonuses:
+                    target.bonuses.append(b)
+            mutations.append(("bonuses", (target, prev_b)))
             continue
 
         # Standalone explore buff filter attached to single explore action
-        _, orphan_buffs = _extract_explore_buffs(c)
+        _, orphan_buffs = _extract_explore_buffs(c_core)
         if orphan_buffs:
             explore_acts = [a for a in intent.main_actions if a.kind == "explore"]
             if len(explore_acts) == 1:
+                prev_bf = list(explore_acts[0].buffs)
                 explore_acts[0].buffs = orphan_buffs
+                mutations.append(("buffs", (explore_acts[0], prev_bf)))
                 continue
 
         # Anything else: keep conservatively as unrecognized fragment!
@@ -1016,12 +1339,13 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
             dedup_fin.append(fa)
     intent.finally_actions = dedup_fin
 
-    # If there is exactly 1 orphan team and 1 main action without a team, bind it cleanly
-    if len(intent.orphan_teams) == 1 and len(intent.main_actions) == 1 and not intent.main_actions[0].team:
-        intent.main_actions[0].team = intent.orphan_teams.pop(0)[0]
+    # If there is 1+ orphan teams and 1 main action, bind the latest orphan team cleanly
+    if intent.orphan_teams and len(intent.main_actions) == 1:
+        latest_team = intent.orphan_teams[-1][0]
+        intent.orphan_teams.clear()
+        intent.main_actions[0].team = latest_team
 
     return intent
-
 
 def _guess_unrecognized_intent(frag: str) -> Optional[tuple[str, str]]:
     """Offer a polite, concrete intent guess for colloquial/unclear fragments."""

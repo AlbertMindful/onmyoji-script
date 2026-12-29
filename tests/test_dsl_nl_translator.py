@@ -211,3 +211,99 @@ def test_no_intent_returns_playful_prompt():
         assert res["validation_error"] in _NO_INTENT_PROMPTS
         seen.add(res["validation_error"])
     assert len(seen) >= 2
+def test_discourse_self_correction_overrides_and_retractions():
+    # Team replacement & cancellation
+    r1 = translate_natural_language("刷两小时困28，用默认/探索队，算了不用它了，还是换成常用/快刷队")
+    assert r1["ok"] is True and r1["unrecognized"] == []
+    assert 'with "常用/快刷"' in r1["code"]
+    assert "默认/探索" not in r1["code"]
+    validate_script(r1["code"])
+
+    r2 = translate_natural_language("刷两小时困28，用默认/探索队，算了不用这个阵容了")
+    assert r2["ok"] is True and r2["unrecognized"] == []
+    assert "with " not in r2["code"]
+    validate_script(r2["code"])
+
+    r3 = translate_natural_language("刷两小时探索，阵容用默认里的探索，不对，换成常用里的狗粮阵容")
+    assert r3["ok"] is True and r3["unrecognized"] == []
+    assert 'with "常用/狗粮"' in r3["code"]
+    validate_script(r3["code"])
+
+    # Dungeon & soul stage refinement / override (preserving battle count)
+    r4 = translate_natural_language("刷20场魂土，不对，换成神罚")
+    assert r4["ok"] is True and r4["unrecognized"] == [] and r4["questions"] == []
+    assert 'orochi "神罚" for 20 battles' in r4["code"]
+    validate_script(r4["code"])
+
+    r5 = translate_natural_language("刷两小时御魂，神罚")
+    assert r5["ok"] is True and r5["unrecognized"] == []
+    assert 'orochi "神罚"' in r5["code"]
+    assert not any(q["id"].startswith("soul_") for q in r5["questions"])
+    validate_script(r5["code"])
+
+    r6 = translate_natural_language("刷20场御魂，不是魂土，是日轮")
+    assert r6["ok"] is True and r6["unrecognized"] == [] and r6["questions"] == []
+    assert 'himiko "参层" for 20 battles' in r6["code"]
+    validate_script(r6["code"])
+
+    # Duration, count, bonus, keep_stamina, schedule overrides & cancellations
+    r7 = translate_natural_language("刷两小时困28，算了改成3小时")
+    assert "elapsed >= 3h" in r7["code"] and "2h" not in r7["code"]
+    validate_script(r7["code"])
+
+    r8 = translate_natural_language("刷两小时困28，算了不限时长了")
+    assert "elapsed" not in r8["code"]
+    assert any(q["id"] == "explore_0_stop" for q in r8["questions"])
+
+    r9 = translate_natural_language("刷20场魂土，不对改成50场")
+    assert 'orochi "悲鸣" for 50 battles' in r9["code"]
+    validate_script(r9["code"])
+
+    r10 = translate_natural_language("刷20场魂土开御魂加成，算了不开加成了")
+    assert "bonus" not in r10["code"]
+    validate_script(r10["code"])
+
+    r11 = translate_natural_language("刷两小时困28，留500体力，算了改成留300体力")
+    assert "keep 300 stamina" in r11["code"] and "500" not in r11["code"]
+    validate_script(r11["code"])
+
+    r12 = translate_natural_language("刷两小时困28，留500体力，算了不留体力了")
+    assert "keep " not in r12["code"]
+    validate_script(r12["code"])
+
+    r13 = translate_natural_language("刷两小时困28，保守节奏，算了改成高强")
+    assert "schedule heavy" in r13["code"]
+    validate_script(r13["code"])
+
+    # Finally cancellation, targeted task cancellation, single-step undo, total abort
+    r14 = translate_natural_language("刷两小时困28，结束后回庭院关模拟器，算了不关模拟器了")
+    assert "return courtyard" in r14["code"] and "shutdown" not in r14["code"]
+    validate_script(r14["code"])
+
+    r15 = translate_natural_language("刷两小时困28，结束后关模拟器，算了没事了")
+    assert "shutdown" not in r15["code"] and "explore hard" in r15["code"]
+    validate_script(r15["code"])
+
+    r16 = translate_natural_language("困28 2h，满券清突破，算了不用了")
+    assert "whenever" not in r16["code"] and "raid" not in r16["code"] and "explore hard" in r16["code"]
+    validate_script(r16["code"])
+
+    r17 = translate_natural_language("先刷20场魂土，再清突破，算了突破不要了")
+    assert "raid" not in r17["code"] and 'orochi "悲鸣" for 20 battles' in r17["code"]
+    validate_script(r17["code"])
+
+    r18 = translate_natural_language("刷两小时困28，算了没事了")
+    assert r18["ok"] is False and r18["code"] == ""
+
+    r19 = translate_natural_language("刷两小时困28，满券清突破，算了全不要了")
+    assert r19["ok"] is False and r19["code"] == ""
+
+    # Multi-step chained self-correction + bare count supplement
+    r20 = translate_natural_language("刷困难探索，3章")
+    assert r20["ok"] is True and r20["ready"] is True and "explore hard for 3 chapters" in r20["code"]
+    validate_script(r20["code"])
+
+    r21 = translate_natural_language("刷10场魂十，不对改成魂土，算了还是打神罚，不对改成30场")
+    assert r21["ok"] is True and r21["questions"] == []
+    assert 'orochi "神罚" for 30 battles' in r21["code"]
+    validate_script(r21["code"])
