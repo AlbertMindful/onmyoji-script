@@ -156,3 +156,23 @@ def test_polite_fuzzy_guess_for_colloquial_unrecognized_fragment():
     res2 = translate_natural_language("刷20场魂土，打完下线睡觉", answers={q["id"]: "shutdown"})
     assert "shutdown" in res2["code"]
     validate_script(res2["code"])
+def test_space_delimited_telegraphic_shorthands():
+    cases = [
+        ("困28 2h", ["elapsed >= 2h", "explore hard for 1 chapters"]),
+        ("2h困28", ["elapsed >= 2h", "explore hard for 1 chapters"]),
+        ("魂土 20次 完事回庭院", ['orochi "悲鸣" for 20 battles', "return courtyard"]),
+        ("困28 满券清突 2小时 关模拟器", ["elapsed >= 2h", "whenever tickets full:", "raid until tickets empty", "shutdown"]),
+        ("挖土1000体 留300体", ["spent >= 1000 stamina", "keep 300 stamina", 'orochi "悲鸣"']),
+        ("困28 只打经验 23:30停", ["after 23:30", "explore hard (exp) for 1 chapters"]),
+        ("困28 2h 留500体 回庭院 关模拟器", ["elapsed >= 2h", "keep 500 stamina", "return courtyard", "shutdown"]),
+        ("困28 1h 保守", ["elapsed >= 1h", "schedule light", "explore hard for 1 chapters"]),
+        ("清突", ["raid until tickets empty"]),
+    ]
+    for text, expected_parts in cases:
+        res = translate_natural_language(text)
+        assert res["ok"] is True, text
+        assert res["code_valid"] is True, text
+        assert res["unrecognized"] == [], (text, res["unrecognized"])
+        for part in expected_parts:
+            assert part in res["code"], (text, part, res["code"])
+        validate_script(res["code"])

@@ -285,7 +285,26 @@ def _split_clauses(text: str) -> list[str]:
             continue
         merged.append(cur)
         i += 1
-    return merged
+
+    # Also split space-delimited telegraphic clauses before clear independent clause anchors
+    # (never splitting inside quotes or between an action and its inline count/buff/bonus)
+    space_anchor_re = re.compile(
+        r"\s+(?=(?:"
+        r"(?:体力)?(?:至少|最少)?(?:保留|留着|留)\s*\d+\s*(?:点)?(?:体力|体)"
+        r"|满券|突破券满|券满|体力不足|体力不够|御魂满|御魂上限|紫蛇皮满|蛇皮满"
+        r"|完事|结束后|结束时|打完后|刷完后|最后|回庭院|返回庭院|回到庭院|回主页"
+        r"|关模拟器|关闭模拟器|退模拟器|退出模拟器|关掉模拟器|别关|不要关|不用关|别回|不要回"
+        r"|(?:保守|轻度|标准|中度|高强|重度)(?:节奏|模式)?(?:\s|$)"
+        r"))"
+    )
+    final_clauses: list[str] = []
+    for seg in merged:
+        if '"' in seg or "'" in seg:
+            final_clauses.append(seg)
+            continue
+        parts = [pt.strip() for pt in space_anchor_re.split(seg) if pt.strip()]
+        final_clauses.extend(parts)
+    return final_clauses
 
 
 def _extract_team(text: str) -> tuple[str, Optional[str]]:
@@ -475,10 +494,13 @@ def _extract_inline_stop_conditions(clause: str) -> tuple[str, list[tuple[str, s
     if re.search(r"(?:等|等待|暂停|休息)\s*\d+(?:\.\d+)?\s*(?:小时|分钟|分|秒钟|秒|h|m|s|min)", work):
         return work, stops
 
-    # Inline clock cutoff: "刷到23:30困28" / "挂到23:30探索"
-    m_clk = re.search(r"(?:一直)?(?:刷到|挂到|打到|跑到|到)\s*(\d{1,2}:\d{2})(?:停(?:止)?|为止)?", work)
+    # Inline clock cutoff: "刷到23:30困28" / "挂到23:30探索" / "23:30停 困28"
+    m_clk = re.search(
+        r"(?:(?:一直)?(?:刷到|挂到|打到|跑到|到)\s*(\d{1,2}:\d{2})(?:停(?:止)?|为止)?|(\d{1,2}:\d{2})\s*(?:停(?:止)?|为止|结束|收工))",
+        work,
+    )
     if m_clk:
-        t_str = m_clk.group(1)
+        t_str = m_clk.group(1) or m_clk.group(2)
         stops.append((f"after {t_str}", f"到 {t_str}"))
         work = (work[: m_clk.start()] + " " + work[m_clk.end() :]).strip()
 
@@ -585,7 +607,7 @@ def _parse_action_from_clause(clause: str) -> Optional[ActionIntent]:
         )
 
     # 2. Realm Raid
-    if re.search(r"(?:突破|个突|结界|清券|清光券|清完券|把券清|把券打|券清完|券打完)", work):
+    if re.search(r"(?:突破|个突|清突|结界|清券|清光券|清完券|把券清|把券打|券清完|券打完)", work):
         clear_all = bool(
             c_num is None
             and until_en is None
@@ -800,7 +822,7 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
 
         # Schedule profile
         m_sched = re.search(r"(保守|轻度|标准|中度|高强|重度|活动)\s*(?:节奏|模式)?", c)
-        if m_sched and len(c) <= 12 and not re.search(r"(?:探索|突破|魂土|神罚|觉醒|御魂|秘闻|悬赏)", c):
+        if m_sched and len(c) <= 12 and not re.search(r"(?:探索|困28|狗粮|突破|个突|清突|魂土|挖土|魂11|魂12|魂10|神罚|觉醒|御魂|秘闻|悬赏)", c):
             key = m_sched.group(1)
             intent.schedule_en = _SCHEDULE_MAP[key]
             zh_label = {"light": "保守", "medium": "标准", "heavy": "高强"}[intent.schedule_en]
@@ -809,7 +831,7 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
 
         # Keep stamina reserve: "体力至少留300" / "留300体力" / "保留500体"
         m_keep = re.search(r"(?:体力)?(?:至少|最少|记得|要)?(?:保留|留着|留)\s*(\d+)\s*(?:体力|体)?", c)
-        if m_keep and ("体力" in c or "留体" in c or re.search(r"(?:至少留|最少留|保留)\s*\d+$", c)):
+        if m_keep and ("体力" in c or "留体" in c or re.search(r"(?:保留|留着|留)\s*\d+\s*体", c) or re.search(r"(?:至少留|最少留|保留)\s*\d+$", c)):
             if "券" not in c:
                 intent.keep_stamina = int(m_keep.group(1))
                 # Continue checking if the same clause also has a schedule or stop condition
@@ -825,7 +847,15 @@ def _parse_freeform_chinese(text: str) -> ParsedIntent:
         if m_when:
             trig_raw = m_when.group(1)
             body_raw = m_when.group(2).strip()
-            act = _parse_action_from_clause(body_raw)
+            body_clean, when_stops = _extract_inline_stop_conditions(body_raw)
+            act = _parse_action_from_clause(body_clean if when_stops else body_raw)
+            if act is None and when_stops:
+                act = _parse_action_from_clause(body_raw)
+                when_stops = []
+            for en_c, zh_c in when_stops:
+                if en_c not in intent.stop_conditions_en:
+                    intent.stop_conditions_en.append(en_c)
+                    intent.stop_conditions_zh.append(zh_c)
             if act is None and "券" in trig_raw and re.search(r"(?:清完|清光|清掉|打完|全打|打光)", body_raw):
                 _, raid_team = _extract_team(body_raw)
                 act = ActionIntent(
